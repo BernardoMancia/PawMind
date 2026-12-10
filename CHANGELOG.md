@@ -2,6 +2,11 @@
 
 Todas as mudanças notáveis do **PawMind** são documentadas neste arquivo.
 
+## [1.0.3] — 2026-12-10
+
+### Corrigido
+- **Nariz & Boca do Dokkie (e todos os 5 mascotes) com Contorno Anatômico em U (PC + Android):** Atualizada a borda superior da máscara de boca em `desktop/pawmind/body/furry_face.py` e `android/app/src/main/java/com/manciastudios/pawmind/PetView.java` para contornar **por baixo** da ponta inferior do nariz no centro (`mask_mid_y`) enquanto sobe nas laterais para apagar 100% dos cantos do sorriso original — preservando o nariz inteiro do Dokkie (e também de Palacio, Lupy e Delphy) sem nenhum corte, centralizando perfeitamente o filtro nasal e a boca em todas as expressões.
+
 ## [1.0.2] — 2026-12-10
 
 ### Corrigido

@@ -1367,12 +1367,12 @@ public class PetView extends View {
     }
 
     private float[] furryMouthRig(String id) {
-        if ("palacio".equals(id)) return new float[]{7.67f, 10.24f, 5.67f, 3.28f, 13.70f, 15.09f, 9.14f, 3.46f, -999f, 0f};
-        if ("lupy".equals(id)) return new float[]{9.86f, 9.69f, 6.22f, 5.20f, 17.91f, 14.81f, 7.68f, 5.84f, -999f, 1f};
-        if ("dokkie".equals(id)) return new float[]{13.15f, 11.70f, 8.59f, 6.21f, 26.32f, 18.74f, 10.42f, 7.85f, -999f, 1f};
-        if ("delphy".equals(id)) return new float[]{21.20f, 8.96f, 4.94f, 17.73f, 26.69f, 13.53f, 7.86f, 18.27f, -999f, 0f};
-        if ("luke".equals(id)) return new float[]{10.59f, 8.23f, 4.85f, 9.86f, 16.63f, 7.68f, 6.58f, -999f, 9.86f, 1f};
-        return new float[]{13.50f, 10.20f, 6.40f, 10.50f, 22.50f, 13.00f, 9.50f, -999f, -999f, 0f};
+        if ("palacio".equals(id)) return new float[]{8.03f, 10.42f, 5.67f, 3.28f, 13.89f, 15.18f, 9.14f, 4.56f, -999.0f, 0.0f, 5.02f};
+        if ("lupy".equals(id)) return new float[]{10.23f, 9.87f, 6.03f, 4.74f, 17.91f, 14.99f, 7.86f, 7.3f, -999.0f, 1.0f, 7.76f};
+        if ("dokkie".equals(id)) return new float[]{14.25f, 12.25f, 8.59f, 5.84f, 26.5f, 19.57f, 10.42f, 10.23f, -999.0f, 1.0f, 10.78f};
+        if ("delphy".equals(id)) return new float[]{21.75f, 9.14f, 4.75f, 17.73f, 26.87f, 13.71f, 7.86f, 19.37f, -999.0f, 0.0f, 19.83f};
+        if ("luke".equals(id)) return new float[]{10.59f, 8.23f, 4.85f, 9.86f, 16.63f, 7.68f, 6.58f, -999.0f, 9.86f, 1.0f, 9.86f};
+        return new float[]{13.5f, 10.2f, 6.4f, 10.5f, 22.5f, 13.0f, 9.5f, -999.0f, -999.0f, 0.0f, 10.5f};
     }
 
     private int furryMuzzleColor(String id) {
@@ -1385,7 +1385,7 @@ public class PetView extends View {
     }
 
     private void maskFurryMouth(Canvas c, float[] mr, int muzzleColor, boolean hideCorners) {
-        float y0 = mr[3], y1 = mr[4], rxt = mr[5], rxb = mr[6], snoutTop = mr[8];
+        float y0 = mr[3], y1 = mr[4], rxt = mr[5], rxb = mr[6], snoutTop = mr[8], midY = mr[10];
         float ym = y0 + (y1 - y0) * .45f;
         p.setStyle(Paint.Style.FILL);
         p.setColor(muzzleColor);
@@ -1400,11 +1400,12 @@ public class PetView extends View {
             return;
         }
         lidPath.reset();
-        lidPath.moveTo(-rxt, y0 + 1.1f);
-        lidPath.quadTo(0f, y0 - .75f, rxt, y0 + 1.1f);
+        lidPath.moveTo(-rxt, y0);
+        lidPath.cubicTo(-rxt * .56f, y0 + .35f, -rxt * .36f, midY, 0f, midY);
+        lidPath.cubicTo(rxt * .36f, midY, rxt * .56f, y0 + .35f, rxt, y0);
         lidPath.cubicTo(rxt * .96f, ym + 1.4f, rxb * 1.06f, y1 - 1.4f, rxb * .72f, y1);
         lidPath.quadTo(0f, y1 + .95f, -rxb * .72f, y1);
-        lidPath.cubicTo(-rxb * 1.06f, y1 - 1.4f, -rxt * .96f, ym + 1.4f, -rxt, y0 + 1.1f);
+        lidPath.cubicTo(-rxb * 1.06f, y1 - 1.4f, -rxt * .96f, ym + 1.4f, -rxt, y0);
         lidPath.close();
         c.drawPath(lidPath, p);
     }

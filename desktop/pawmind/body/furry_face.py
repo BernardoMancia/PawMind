@@ -14,14 +14,15 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 19.5,
         "brow_y": -28.0,
         "mouth_x": 0.0,
-        "mouth_y": 6.2,
-        "mouth_w": 11.2,
+        "mouth_y": 6.6,
+        "mouth_w": 11.4,
         "mouth_max_open": 6.2,
         "mask_y0": 1.4,
-        "mask_y1": 12.8,
-        "mask_rx_top": 16.5,
+        "mask_mid_y": 3.3,
+        "mask_y1": 13.0,
+        "mask_rx_top": 16.6,
         "mask_rx_bot": 10.0,
-        "philtrum_y0": 1.6,
+        "philtrum_y0": 2.8,
         "muzzle_color": "#ece8dd",
         "has_open_base": False,
         "snout_top_y": None,
@@ -41,14 +42,15 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 17.5,
         "brow_y": -24.5,
         "mouth_x": 0.0,
-        "mouth_y": 8.6,
-        "mouth_w": 10.6,
-        "mouth_max_open": 6.8,
-        "mask_y0": 3.5,
+        "mouth_y": 9.0,
+        "mouth_w": 10.8,
+        "mouth_max_open": 6.6,
+        "mask_y0": 3.0,
+        "mask_mid_y": 6.3,
         "mask_y1": 17.4,
-        "mask_rx_top": 16.2,
-        "mask_rx_bot": 8.4,
-        "philtrum_y0": 4.2,
+        "mask_rx_top": 16.4,
+        "mask_rx_bot": 8.6,
+        "philtrum_y0": 5.8,
         "muzzle_color": "#ece9da",
         "has_open_base": True,
         "snout_top_y": None,
@@ -68,14 +70,15 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 18.0,
         "brow_y": -25.5,
         "mouth_x": 0.0,
-        "mouth_y": 12.2,
-        "mouth_w": 12.8,
+        "mouth_y": 13.4,
+        "mouth_w": 13.4,
         "mouth_max_open": 9.4,
-        "mask_y0": 4.6,
-        "mask_y1": 26.6,
-        "mask_rx_top": 20.5,
+        "mask_y0": 4.2,
+        "mask_mid_y": 9.6,
+        "mask_y1": 26.8,
+        "mask_rx_top": 21.4,
         "mask_rx_bot": 11.4,
-        "philtrum_y0": 6.4,
+        "philtrum_y0": 9.0,
         "muzzle_color": "#f8f7f2",
         "has_open_base": True,
         "snout_top_y": None,
@@ -95,14 +98,15 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 16.0,
         "brow_y": -10.5,
         "mouth_x": 0.0,
-        "mouth_y": 21.0,
-        "mouth_w": 9.8,
-        "mouth_max_open": 5.4,
+        "mouth_y": 21.6,
+        "mouth_w": 10.0,
+        "mouth_max_open": 5.2,
         "mask_y0": 17.2,
-        "mask_y1": 27.0,
-        "mask_rx_top": 14.8,
+        "mask_mid_y": 19.5,
+        "mask_y1": 27.2,
+        "mask_rx_top": 15.0,
         "mask_rx_bot": 8.6,
-        "philtrum_y0": 17.8,
+        "philtrum_y0": 19.0,
         "muzzle_color": "#f5ebd4",
         "has_open_base": False,
         "snout_top_y": None,
@@ -339,12 +343,14 @@ def _mask_baked_mouth(p, rig: dict, hide_corners: bool = True):
         p.restore()
         return
 
+    mid_y = float(rig.get("mask_mid_y", y0))
     patch = QPainterPath()
-    patch.moveTo(mx - rxt, y0 + 1.2)
-    patch.quadTo(mx, y0 - 0.8, mx + rxt, y0 + 1.2)
+    patch.moveTo(mx - rxt, y0)
+    patch.cubicTo(mx - rxt * 0.56, y0 + 0.4, mx - rxt * 0.36, mid_y, mx, mid_y)
+    patch.cubicTo(mx + rxt * 0.36, mid_y, mx + rxt * 0.56, y0 + 0.4, mx + rxt, y0)
     patch.cubicTo(mx + rxt * 0.96, ym + 1.5, mx + rxb * 1.06, y1 - 1.5, mx + rxb * 0.72, y1)
     patch.quadTo(mx, y1 + 1.0, mx - rxb * 0.72, y1)
-    patch.cubicTo(mx - rxb * 1.06, y1 - 1.5, mx - rxt * 0.96, ym + 1.5, mx - rxt, y0 + 1.2)
+    patch.cubicTo(mx - rxb * 1.06, y1 - 1.5, mx - rxt * 0.96, ym + 1.5, mx - rxt, y0)
     patch.closeSubpath()
     p.drawPath(patch)
     p.restore()
