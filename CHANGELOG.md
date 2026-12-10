@@ -2,6 +2,11 @@
 
 Todas as mudanças notáveis do **PawMind** são documentadas neste arquivo.
 
+## [1.0.2] — 2026-12-10
+
+### Corrigido
+- **Focinho / Nariz do Luke 100% Preservado (PC + Android):** Ajustada a máscara de boca do Luke em `desktop/pawmind/body/furry_face.py` e `android/app/src/main/java/com/manciastudios/pawmind/PetView.java` para cobrir exclusivamente a cavidade da boca abaixo da curva inferior do focinho azul, removendo qualquer sobreposição ou recorte sobre o nariz/focinho original do dragão em todas as emoções (incluindo sorriso fechado natural em `Dormindo` e encaixe suave no lip-sync de fala).
+
 ## [1.0.1] — 2026-12-09
 
 ### Corrigido

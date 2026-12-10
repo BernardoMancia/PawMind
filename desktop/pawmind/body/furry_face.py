@@ -122,17 +122,17 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 19.5,
         "brow_y": -26.5,
         "mouth_x": 0.0,
-        "mouth_y": 9.2,
-        "mouth_w": 9.8,
-        "mouth_max_open": 5.0,
-        "mask_y0": 8.0,
-        "mask_y1": 16.8,
-        "mask_rx_top": 10.6,
-        "mask_rx_bot": 7.8,
+        "mouth_y": 9.4,
+        "mouth_w": 9.0,
+        "mouth_max_open": 5.3,
+        "mask_y0": 8.6,
+        "mask_y1": 16.0,
+        "mask_rx_top": 8.4,
+        "mask_rx_bot": 7.2,
         "philtrum_y0": None,
         "muzzle_color": "#e9f6fc",
         "has_open_base": True,
-        "snout_top_y": 8.0,
+        "snout_top_y": 8.6,
         "snout_color": "#39b8f2",
         "cheek_x": 27.0,
         "cheek_y": -1.0,
@@ -327,6 +327,18 @@ def _mask_baked_mouth(p, rig: dict, hide_corners: bool = True):
     p.setPen(Qt.NoPen)
     p.setBrush(muzzle)
 
+    snout_top = rig.get("snout_top_y")
+    if snout_top is not None:
+        patch = QPainterPath()
+        patch.moveTo(mx - rxt, y0 + 1.1)
+        patch.quadTo(mx, y0 - 0.5, mx + rxt, y0 + 1.1)
+        patch.cubicTo(mx + rxt * 0.88, y1 - 1.3, mx + rxb * 0.56, y1 + 0.4, mx, y1 + 0.4)
+        patch.cubicTo(mx - rxb * 0.56, y1 + 0.4, mx - rxt * 0.88, y1 - 1.3, mx - rxt, y0 + 1.1)
+        patch.closeSubpath()
+        p.drawPath(patch)
+        p.restore()
+        return
+
     patch = QPainterPath()
     patch.moveTo(mx - rxt, y0 + 1.2)
     patch.quadTo(mx, y0 - 0.8, mx + rxt, y0 + 1.2)
@@ -335,23 +347,6 @@ def _mask_baked_mouth(p, rig: dict, hide_corners: bool = True):
     patch.cubicTo(mx - rxb * 1.06, y1 - 1.5, mx - rxt * 0.96, ym + 1.5, mx - rxt, y0 + 1.2)
     patch.closeSubpath()
     p.drawPath(patch)
-
-    snout_top = rig.get("snout_top_y")
-    if snout_top is not None:
-        snout_col = QColor(rig.get("snout_color", "#39b8f2"))
-        rim = QPainterPath()
-        rim.moveTo(mx - rxt * 1.10, snout_top - 1.6)
-        rim.quadTo(mx, snout_top + 1.8, mx + rxt * 1.10, snout_top - 1.6)
-        rim.lineTo(mx + rxt * 0.96, snout_top - 3.2)
-        rim.quadTo(mx, snout_top - 0.6, mx - rxt * 0.96, snout_top - 3.2)
-        rim.closeSubpath()
-        p.setBrush(snout_col)
-        p.drawPath(rim)
-        if hide_corners:
-            p.setBrush(muzzle)
-            for side in (-1, 1):
-                p.drawEllipse(QPointF(mx + side * 14.0, snout_top - 2.6), 2.3, 1.8)
-
     p.restore()
 
 
@@ -392,8 +387,8 @@ def _draw_open_furry_smile(
 
     cavity = QPainterPath()
     if use_snout_lip:
-        cavity.moveTo(mx - jaw_w, top_y - 0.8)
-        cavity.quadTo(mx, top_y + 0.9, mx + jaw_w, top_y - 0.8)
+        cavity.moveTo(mx - jaw_w, top_y - 0.2)
+        cavity.quadTo(mx, top_y - 1.5, mx + jaw_w, top_y - 0.2)
     else:
         cavity.moveTo(mx - jaw_w, top_y - 0.6)
         cavity.quadTo(mx - jaw_w * 0.44, top_y + 1.8, mx, top_y - 0.5)
@@ -412,7 +407,7 @@ def _draw_open_furry_smile(
         mx - jaw_w * 0.86,
         bot_y - depth * 0.14,
         mx - jaw_w,
-        top_y - 0.6,
+        top_y - 0.2 if use_snout_lip else top_y - 0.6,
     )
     cavity.closeSubpath()
 
@@ -543,8 +538,16 @@ def _draw_live_mouth(
             return
         _mask_baked_mouth(p, rig, hide_corners=True)
         p.save()
-        _draw_philtrum(p, rig, ink, my + 0.6)
-        _draw_upper_cat_lip(p, mx, my + 1.0, mw, ink, lift=0.0, width_scale=0.68)
+        if use_snout_lip:
+            shut = QPainterPath()
+            shut.moveTo(mx - mw * 0.82, my - 0.1)
+            shut.quadTo(mx, my + 0.8, mx + mw * 0.82, my - 0.1)
+            p.setPen(QPen(ink, 2.0, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(shut)
+        else:
+            _draw_philtrum(p, rig, ink, my + 0.6)
+            _draw_upper_cat_lip(p, mx, my + 1.0, mw, ink, lift=0.0, width_scale=0.68)
         p.restore()
         return
 

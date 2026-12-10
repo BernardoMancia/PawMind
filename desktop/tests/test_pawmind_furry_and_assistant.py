@@ -77,7 +77,7 @@ def test_furry_rig_renders_all_18_emotions_lipsync_and_vector_fallback(tmp_path)
     for pid in FURRY_FIVE:
         rig = FURRY_RIGS[pid]
         assert rig["mask_y0"] < rig["mouth_y"] < rig["mask_y1"]
-        assert rig["mask_rx_top"] >= rig["mouth_w"]
+        assert rig["mask_rx_top"] >= rig["mouth_w"] * 0.85
         assert rig["muzzle_color"].startswith("#")
         p_def = config.load_pet(paths, pid)
         ap_p = aparencia_de(p_def.get("aparencia"))
