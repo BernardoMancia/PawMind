@@ -3,6 +3,7 @@ import os
 import random
 import threading
 import time
+import webbrowser
 from datetime import datetime
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -37,6 +38,7 @@ from .controle.sessao import SessaoMixin
 from .core.assistant_mode import AssistantDirector
 from .core.audio_sense import AudioAnalyzer
 from .core.autonomy import AutonomyEngine, normalize_autonomy_level
+from .core.browser_curiosity import BrowserCuriosityEngine, is_game_running
 from .core.care_state import CareState
 from .core.character_play import build_image_play_card
 from .core.cognitive_brain import CognitiveBrain
@@ -83,6 +85,7 @@ from .plataforma.lockscreen_win import apply_windows_lockscreen_wallpaper, rende
 from .plataforma.media_context import MediaContextListener
 from .plataforma.mic_listener import PetMicListener
 from .plataforma.monitors import active_screen_rects, physical_to_logical_rect, screen_infos
+from .plataforma import processos_ativos_nomes
 from .plataforma.user_identity import detect_pc_user_name
 from .plataforma.zorder import ensure_always_on_top, get_foreground_hwnd
 from .sense import senses
@@ -261,9 +264,13 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self._last_motor_activity = {}
         self._last_joke_style = "sarcasmo"
         self._last_screen_idx = 0
-        self._last_local_vision_t = boot_now
-        self._last_local_vision_comment_t = boot_now
+        self._last_local_vision_t = boot_now - 25.0
+        self._last_local_vision_comment_t = boot_now - 50.0
+        self._last_media_comment_t = boot_now - 25.0
         self._last_ai_vision_t = boot_now
+        self._pending_app_vision_t = 0.0
+        self._last_vision_scene_key = ("", "")
+        self._last_vision_summary = ""
         self._last_fg_hwnd = 0
         self._last_overlay_z_t = 0.0
         self._vision_sig = []
@@ -349,12 +356,15 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self.cursor_play = CursorPlayController()
         self.hide_ctl = HideBehindController()
         self.jetpack = JetpackFlight()
+        self.browser_curiosity = BrowserCuriosityEngine()
         self.autonomy = AutonomyEngine()
         self.autonomy.last_wardrobe_at = boot_now
         self.autonomy.last_anim_at = boot_now
         self.autonomy.last_card_at = boot_now - 480.0
         self.autonomy.last_petos_at = boot_now
         self.autonomy.last_free_expr_at = boot_now - 90.0
+        self.autonomy.last_meme_at = boot_now - 180.0
+        self.autonomy.last_browser_at = boot_now - 600.0
         self.autonomy.last_suggest_at = boot_now
         self.speech_bubble = PetSpeechBubble()
         self.interactive_card = PetInteractiveCard()
@@ -1018,7 +1028,13 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             motor_rates=motors,
             pool_rates=self.brain.pool_rates(),
             cards_enabled=bool(self.perms.get("cartoes_interativos", True)),
-            card_active=self.interactive_card.isVisible(),
+            card_active=self.interactive_card.isVisible() or self.meme_card.isVisible(),
+            memes_enabled=bool(self.perms.get("memes", True) and self.perms.get("travessuras", True)),
+            notes_enabled=bool(self.perms.get("bilhetes", True) and self.perms.get("travessuras", True)),
+            browser_enabled=bool(self.perms.get("abrir_navegador_autonomo", True)),
+            game_running=self.is_game_active()[0],
+            meme_gap_s=(35.0 if self.perms.get("modo_teste") else 270.0),
+            browser_gap_s=(65.0 if self.perms.get("modo_teste") else 1260.0),
             cognitive=self.cognitive,
         )
         if not sp:
@@ -1078,6 +1094,22 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 self.pet.trigger_anim(sp["anim"], sp.get("duration", 1.8))
         elif sp["kind"] == "interactive_card":
             self.show_interactive_card()
+        elif sp["kind"] == "desktop_meme":
+            self.bring_desktop_meme(force=False)
+        elif sp["kind"] == "desktop_postit":
+            self.paste_desktop_postit(force=False)
+        elif sp["kind"] == "meme_card":
+            spec = self.meme_engine.generate_procedural(
+                pet_name=self.nome,
+                owner_name=self.owner_name(),
+                emotion=self.pet_state.emotion,
+                activity=self.activity,
+            )
+            self.present_meme(spec)
+        elif sp["kind"] == "sign_message":
+            self.raise_fun_sign()
+        elif sp["kind"] == "browser_curiosity":
+            self.trigger_browser_curiosity(force=False)
         elif sp["kind"] == "petos_check":
             self.pet_computer_svc.run_app_on_notebook(sp["app"])
         elif sp["kind"] == "shop_suggestion":
@@ -1399,6 +1431,12 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 if text and (is_direct or self._can_speak_ambient(now)):
                     self.voice_engine.speak(text, emotion=em, delivery=delivery)
         elif act == "play_or_compose":
+            if not is_direct and self.is_external_audio_playing():
+                self.pet.start_dance(3.5)
+                self.pet.emit_particles("notes", 5)
+                if text:
+                    self.say("Já tá tocando som bom aí — vou só dançar no ritmo!", icon="🎵", duration=4.2, speak_voice=False, ambient=True)
+                return
             style = str(intent.get("style") or "lofi")
             res = self.music_player.play_composed(style=style, mood=em, title=str(intent.get("title", "")))
             self._sensory_pulses["MUSIC_PLAYING"] = 1.0
@@ -1718,20 +1756,19 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         if self.perms.get("identificar_midia", True) and not self.asleep:
             self.comment_current_media(force=False)
         now_s = time.monotonic()
+        if "APP_CHANGED" in events and self.perms.get("visao_tela_local", True):
+            self._pending_app_vision_t = now_s + 3.5
+        want_app_vision = self._pending_app_vision_t > 0.0 and now_s >= self._pending_app_vision_t
         if (
             self.perms.get("visao_tela_local", True)
             and not self.asleep
             and not self.fullscreen
-            and not self.keyboard_active
-            and self.idle_seconds >= 1.2
             and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
-            and (now_s - self._last_local_vision_t) >= 90.0
+            and ((now_s - self._last_local_vision_t) >= 35.0 or want_app_vision)
         ):
             self._last_local_vision_t = now_s
-            allow_comment = (now_s - self._last_local_vision_comment_t) >= 180.0
-            res_v = self.inspect_screen_now(use_ai=False, silent_if_unchanged=not allow_comment)
-            if allow_comment and res_v.get("allowed"):
-                self._last_local_vision_comment_t = now_s
+            self._pending_app_vision_t = 0.0
+            self.inspect_screen_now(use_ai=False, silent_if_unchanged=True)
         ai_vis_min = max(1, int(self.plus_prefs.get("vision_ai_interval_min", 5) or 5))
         if (
             self.perms.get("visao_ia_tela", False)
@@ -2128,6 +2165,22 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.record_plus_event("jetpack_flight", detail=f"Voo autônomo ({jp_ev['mode']})")
             self.cognitive.observe_interaction("jetpack_flight", reward=0.5)
             self.say(jp_ev["comment"], icon="🚀", duration=4.2, ambient=True)
+        elif jp_ev and jp_ev["action"] == "landed":
+            self.pet.emit_particles("smoke", 5)
+            self.pet.emit_particles("sparks", 4)
+        if (
+            self.has_jetpack()
+            and not self.jetpack.flying
+            and not self.jetpack.landing
+            and not self.inventory.is_locked("jetpack")
+            and (
+                self.mesa.sentado
+                or self.asleep
+                or self.castigo.dentro
+                or self.jetpack.should_auto_stow(now, equipped=True, locked=False, idle_limit_s=22.0)
+            )
+        ):
+            self.inventory_ctl.request_stow("jetpack", auto=True, walk_first=False, announce=False)
         cur_sidx = screen_index_for_point(body.x, body.y, screens)
         want_step_jump = False
         if len(screens) > 1:
@@ -2286,7 +2339,9 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         if self.duo.active:
             self.duo.frame(dt, bounds, self.platforms, body, self.ball.body, self.ball.isVisible(), now, screens=screens)
         if not self.assistant_director.should_suppress_mischief():
-            self.maybe_mischief(now, dt, bounds, cursor, motores, screens=screens)
+            self.maybe_mischief(now, dt, bounds, cursor, motores, screens=screens, friendly_only=False)
+        elif self.assistant_director.allows_friendly_memes_and_notes(focus_active=self.focus_timer.running):
+            self.maybe_mischief(now, dt, bounds, cursor, motores, screens=screens, friendly_only=True)
         self._adapt_frame_rate(now, body)
 
     def _adapt_frame_rate(self, now: float, body):
@@ -2298,6 +2353,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             or not body.grounded
             or abs(body.vx) > 4.0
             or abs(body.vy) > 4.0
+            or getattr(self.pet, "_walk_blend", 0.0) > 0.02
             or self.jetpack.flying
             or self.jetpack.landing
             or self.duo.active
@@ -2313,6 +2369,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         )
         mid_motion = (
             bool(getattr(self.pet, "speaking", False))
+            or float(self._audio_state.get("groove", 0.0)) >= 0.12
             or now < getattr(self.pet, "_anim_until", 0.0)
             or bool(getattr(self.pet, "_particles", None))
         )
@@ -2361,7 +2418,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         return [(g.x(), g.y(), g.width(), g.height())
                 for g in (t.geometry() for t in self.mischief.things if not t.carried)]
 
-    def maybe_mischief(self, now, dt, bounds, cursor, motores, screens=None):
+    def maybe_mischief(self, now, dt, bounds, cursor, motores, screens=None, friendly_only=False):
         if self.castigo.dentro:
             return
         self.mischief_ctl.maybe_act(
@@ -2370,7 +2427,154 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             fullscreen=self.fullscreen, asleep=self.asleep, protest_stage=self.protest.stage,
             working=self.activity in ("PROGRAMMING", "DESIGNING") and not self.mesa.sentado,
             screens=screens,
+            friendly_only=friendly_only,
         )
+
+    def is_external_audio_playing(self) -> bool:
+        own_music = bool(getattr(self, "music_player", None) and getattr(self.music_player, "playing", False))
+        media_kind = str(self.media_tracker.current.get("kind", "none"))
+        if media_kind in ("music", "youtube_video", "voice_call", "whatsapp_audio", "telegram_audio"):
+            return True
+        if own_music:
+            return False
+        groove = float(self._audio_state.get("groove", 0.0))
+        level = float(self._audio_state.get("level", 0.0))
+        return groove >= 0.16 or level >= 0.14
+
+    def is_game_active(self) -> tuple[bool, str]:
+        fg_proc = ""
+        try:
+            fg_proc = senses.get_active_app()
+        except Exception:
+            fg_proc = ""
+        vram_game = bool(
+            getattr(self, "vram_orchestrator", None) is not None
+            and getattr(self.vram_orchestrator, "mode", "") == "GAME_PAUSED"
+        )
+        running = processos_ativos_nomes(ttl=5.0)
+        return is_game_running(
+            fullscreen=self.fullscreen,
+            activity=self.activity,
+            foreground_proc=fg_proc,
+            running_procs=running,
+            vram_game=vram_game,
+        )
+
+    def trigger_browser_curiosity(self, force: bool = False) -> dict:
+        now = time.monotonic()
+        fg_proc = ""
+        try:
+            fg_proc = senses.get_active_app()
+        except Exception:
+            fg_proc = ""
+        vram_game = bool(
+            getattr(self, "vram_orchestrator", None) is not None
+            and getattr(self.vram_orchestrator, "mode", "") == "GAME_PAUSED"
+        )
+        ok, reason = self.browser_curiosity.can_search_now(
+            now,
+            enabled=bool(self.perms.get("abrir_navegador_autonomo", True)),
+            fullscreen=self.fullscreen,
+            activity=self.activity,
+            foreground_proc=fg_proc,
+            running_procs=processos_ativos_nomes(ttl=5.0),
+            vram_game=vram_game,
+            focus_active=bool(self.focus_timer.running),
+            keyboard_active=bool(self.keyboard_active),
+            asleep=bool(self.asleep),
+            castigo=bool(self.castigo.dentro),
+            waiting_user=self.is_awaiting_user_response(now),
+            force=bool(force),
+            test_mode=bool(self.perms.get("modo_teste", False)),
+        )
+        if not ok:
+            return {"opened": False, "reason": reason, "url": "", "query": ""}
+        mem_topics = []
+        if hasattr(self, "vector_memory"):
+            try:
+                recent = self.vector_memory.recent(limit=4)
+                mem_topics = [str(m.get("tags", "")) for m in recent if isinstance(m, dict) and m.get("tags")]
+            except Exception:
+                mem_topics = []
+        plan = self.browser_curiosity.pick_curiosity(
+            self.pet_id,
+            pet_name=self.nome,
+            owner_name=self.owner_name(),
+            self_identity=getattr(self, "self_identity", None),
+            memory_topics=mem_topics,
+        )
+        url = str(plan.get("url", ""))
+        if not url:
+            return {"opened": False, "reason": "empty_url", "url": "", "query": ""}
+        self.browser_curiosity.mark_executed(now, plan["query"], test_mode=bool(self.perms.get("modo_teste", False)))
+        self.pet.emit_particles("stars", 6)
+        if hasattr(self.pet, "trigger_anim"):
+            self.pet.trigger_anim("curious_tilt", 1.6)
+        self.say(plan["comment"], icon="🌐", duration=5.5, ambient=False)
+        opened = True
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            try:
+                opened = bool(webbrowser.open_new_tab(url))
+            except Exception:
+                opened = False
+        self.record_plus_event("browser_curiosity", detail=f"Pesquisou: {plan['query'][:48]}")
+        return {**plan, "opened": opened, "reason": "ok"}
+
+    def bring_desktop_meme(self, force: bool = True) -> bool:
+        if self.castigo.dentro or self.asleep or (self.fullscreen and not self.perms.get("tela_cheia")):
+            return False
+        if not force and (not self.perms.get("memes", True) or len(self.mischief.things) >= self.prof["max_objects"]):
+            return False
+        if self.behavior.mission is not None and not force:
+            return False
+        plan = self.mischief.plan("meme", self.pet_state.emotion)
+        if not plan:
+            return False
+        if self.mesa.sentado:
+            self.menu_levantar_notebook(cooldown_s=25.0)
+        screens = self.screens()
+        bounds = screen_for_point(self.pet.body.x, self.pet.body.y, screens) if len(screens) > 1 else self.bounds()
+        self.behavior.start_mission(plan, bounds, cursor_pos(), time.monotonic(), screens=screens if len(screens) > 1 else None)
+        self.pet.emit_particles("stars", 5)
+        self.record_plus_event("meme_sent", detail="Trouxe meme em imagem na tela")
+        return True
+
+    def paste_desktop_postit(self, force: bool = True) -> bool:
+        if self.castigo.dentro or self.asleep or (self.fullscreen and not self.perms.get("tela_cheia")):
+            return False
+        if not force and (not self.perms.get("bilhetes", True) or len(self.mischief.things) >= self.prof["max_objects"]):
+            return False
+        if self.behavior.mission is not None and not force:
+            return False
+        kind = "bilhete_triste" if self.pet_state.emotion == "triste" else "bilhete"
+        plan = self.mischief.plan(kind, self.pet_state.emotion)
+        if not plan and kind == "bilhete_triste":
+            plan = self.mischief.plan("bilhete", self.pet_state.emotion)
+        if not plan:
+            return False
+        if self.mesa.sentado:
+            self.menu_levantar_notebook(cooldown_s=25.0)
+        screens = self.screens()
+        bounds = screen_for_point(self.pet.body.x, self.pet.body.y, screens) if len(screens) > 1 else self.bounds()
+        self.behavior.start_mission(plan, bounds, cursor_pos(), time.monotonic(), screens=screens if len(screens) > 1 else None)
+        self.pet.emit_particles("hearts", 4)
+        self.record_plus_event("postit_pasted", detail="Colou Post-it na tela")
+        return True
+
+    def raise_fun_sign(self, text: str = "") -> bool:
+        if self.castigo.dentro or self.asleep:
+            return False
+        from .world.cartazes import criar_cartaz
+        clean = str(text or "").strip()
+        if not clean:
+            clean = self.mischief.notes.pick() or f"{self.nome} passando na sua tela!"
+        sign = criar_cartaz({"texto": clean[:72], "estilo": "free", "bandeira": False, "escala": 1.0})
+        screens = self.screens()
+        bounds = screen_for_point(self.pet.body.x, self.pet.body.y, screens) if len(screens) > 1 else self.bounds()
+        self.mischief.spawn_custom(sign, self.pet.body.x, self.pet.body.y - 72.0, bounds=bounds, screens=screens)
+        self.pet.emit_particles("stars", 5)
+        self.record_plus_event("sign_raised", detail="Ergueu placa na tela")
+        return True
 
 
     def open_plus_hub(self, tab_index: int = 0):

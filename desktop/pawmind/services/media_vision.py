@@ -99,8 +99,19 @@ class MediaVisionService:
         else:
             icon = "🔊"
         txt = comment_for_media(event, app.pet_id, app.nome, plays=obs.get("plays", 1), cognitive=app.cognitive)
-        app.say(txt, icon=icon, duration=6.0, ambient=(not force))
-        if kind in ("music", "youtube_video"):
+        can_bubble = force or (
+            not app.asleep
+            and not app.fullscreen
+            and not app.castigo.dentro
+            and not app.hide_ctl.hidden
+            and not app.focus_timer.running
+            and not app.is_awaiting_user_response(now)
+            and (now - float(getattr(app, "_last_media_comment_t", 0.0))) >= 28.0
+        )
+        if can_bubble:
+            app._last_media_comment_t = now
+            app.say(txt, icon=icon, duration=6.0, ambient=False)
+        if can_bubble and kind in ("music", "youtube_video"):
             ai_cfg = unprotect_ai_config(read_json(app.paths.ai_config, default={}))
             if (
                 isinstance(ai_cfg, dict)
@@ -157,8 +168,15 @@ class MediaVisionService:
         )
         if not res["allowed"]:
             return res
+        prev_scene_key = getattr(app, "_last_vision_scene_key", ("", ""))
+        cur_scene_key = (str(proc or "").lower(), str(res.get("scene_kind", "")))
+        scene_changed = cur_scene_key != prev_scene_key and bool(cur_scene_key[0] or cur_scene_key[1])
+        app._last_vision_scene_key = cur_scene_key
+        app._last_vision_summary = str(res.get("summary", ""))
         app._sensory_pulses["SCREEN_SCENE"] = 0.85
         app.cognitive.observe_screen_event(res["summary"])
+        if scene_changed and hasattr(app.pet, "trigger_anim") and not app.asleep and not app.hide_ctl.hidden:
+            app.pet.trigger_anim("curious_tilt", 1.4)
         want_ai = bool(app.perms.get("visao_ia_tela", False)) if use_ai is None else bool(use_ai)
         ai_cfg = unprotect_ai_config(read_json(app.paths.ai_config, default={})) if want_ai else {}
         ai_ready = want_ai and isinstance(ai_cfg, dict) and ai_cfg.get("mode", "off") in ("gemini", "ollama")
@@ -193,6 +211,19 @@ class MediaVisionService:
 
                 threading.Thread(target=_vision_worker, daemon=True).start()
                 return dict(res, ai_requested=True)
-        if (not silent_if_unchanged or stats["delta"] >= 0.25) and res["comment"]:
-            app.say(res["comment"], icon="👀", duration=5.5, ambient=bool(silent_if_unchanged))
+        visual_shift = stats["delta"] >= 0.10 or scene_changed
+        if (not silent_if_unchanged or visual_shift) and res["comment"]:
+            now_v = time.monotonic()
+            can_vision_say = (not silent_if_unchanged) or (
+                not app.asleep
+                and not app.fullscreen
+                and not app.castigo.dentro
+                and not app.hide_ctl.hidden
+                and not app.focus_timer.running
+                and not app.is_awaiting_user_response(now_v)
+                and (now_v - float(getattr(app, "_last_local_vision_comment_t", 0.0))) >= 65.0
+            )
+            if can_vision_say:
+                app._last_local_vision_comment_t = now_v
+                app.say(res["comment"], icon="👀", duration=5.5, ambient=False)
         return res

@@ -37,7 +37,26 @@ _SHELL32.SHQueryUserNotificationState.restype = ctypes.c_long
 
 _PID_CACHE: dict[int, tuple[float, str]] = {}
 _PID_CACHE_LOCK = threading.Lock()
+_PROC_LIST_CACHE: tuple[float, tuple[str, ...]] = (0.0, ())
 _HOTKEY_TID: int | None = None
+
+
+def processos_ativos_nomes(ttl: float = 5.0) -> tuple[str, ...]:
+    global _PROC_LIST_CACHE
+    now = time.monotonic()
+    if now - _PROC_LIST_CACHE[0] < max(1.0, float(ttl)) and _PROC_LIST_CACHE[1]:
+        return _PROC_LIST_CACHE[1]
+    found: set[str] = set()
+    try:
+        for p in psutil.process_iter(["name"]):
+            nm = str((p.info or {}).get("name") or "").strip().lower()
+            if nm:
+                found.add(nm)
+    except Exception:
+        pass
+    res = tuple(sorted(found))
+    _PROC_LIST_CACHE = (now, res)
+    return res
 
 
 class LASTINPUTINFO(ctypes.Structure):

@@ -91,7 +91,9 @@ class PetWindow(QWidget):
         self._was_grounded = False
         self._last_anim_t = time.monotonic()
         self._walk_phase = 0.0
+        self._walk_blend = 0.0
         self._last_dance_note_t = 0.0
+        self._last_music_note_t = 0.0
         self._last_pos = None
         self._font_sym_11 = QFont("Segoe UI Symbol", 11, QFont.Bold)
         self._font_sym_12 = QFont("Segoe UI Symbol", 12, QFont.Bold)
@@ -203,18 +205,26 @@ class PetWindow(QWidget):
         ang = math.radians(self.body.angle)
         cos_a, sin_a = math.cos(ang), math.sin(ang)
         for side in (-1, 1):
-            lx, ly = side * 53.0, 42.0
+            lx, ly = side * 29.0, 44.0
             rx = CX + lx * cos_a - ly * sin_a
             ry = CY + lx * sin_a + ly * cos_a
-            kind = "flame" if random.random() < 0.68 else "smoke"
-            col = QColor("#ffab40") if kind == "flame" else QColor("#cfd8dc")
+            roll = random.random()
+            if roll < 0.48:
+                kind = "flame"
+                col = QColor("#ffab40")
+            elif roll < 0.78:
+                kind = "sparks"
+                col = QColor("#00e5ff")
+            else:
+                kind = "smoke"
+                col = QColor("#cfd8dc")
             self._particles.append([
-                rx + random.uniform(-4.0, 4.0),
-                ry + random.uniform(-2.0, 4.0),
-                random.uniform(-22.0, 22.0) - self.body.vx * 0.08,
-                random.uniform(55.0, 125.0) * (0.6 + 0.5 * t),
+                rx + random.uniform(-3.5, 3.5),
+                ry + random.uniform(-2.0, 3.0),
+                random.uniform(-20.0, 20.0) - self.body.vx * 0.10,
+                random.uniform(62.0, 138.0) * (0.62 + 0.52 * t),
                 0.0,
-                random.uniform(0.22, 0.48),
+                random.uniform(0.20, 0.45),
                 kind,
                 col,
             ])
@@ -287,8 +297,14 @@ class PetWindow(QWidget):
         self._squash_x += (1.0 - self._squash_x) * relax
         self._squash_y += (1.0 - self._squash_y) * relax
 
-        if self.body.grounded and abs(self.body.vx) > 6.0 and not st.at_desk and not st.castigo:
-            self._walk_phase += abs(self.body.vx) * dt * 0.085
+        can_walk = self.body.grounded and not st.at_desk and not st.castigo and not self.body.held and self.jetpack_thrust <= 0.05
+        want_walk = min(1.0, max(0.0, (abs(self.body.vx) - 4.0) / 36.0)) if can_walk else 0.0
+        blend_rate = 10.5 if want_walk > self._walk_blend else 8.0
+        self._walk_blend += (want_walk - self._walk_blend) * min(1.0, dt * blend_rate)
+        if self._walk_blend < 0.005 and want_walk == 0.0:
+            self._walk_blend = 0.0
+        if can_walk and abs(self.body.vx) > 3.0:
+            self._walk_phase += max(35.0, abs(self.body.vx)) * dt * 0.068
 
         if self.body.held:
             vx = self._velocity()[0]
@@ -297,6 +313,16 @@ class PetWindow(QWidget):
 
         if now < self._dance_until and (now - self._last_dance_note_t) >= 0.28:
             self._last_dance_note_t = now
+            self.emit_particles("notes", 1)
+        elif (
+            self.audio_dance_enabled
+            and self._audio_groove >= 0.30
+            and self.body.grounded
+            and st.emotion != "dormindo"
+            and not st.castigo
+            and (now - self._last_music_note_t) >= 1.35
+        ):
+            self._last_music_note_t = now
             self.emit_particles("notes", 1)
 
         if self._particles:
@@ -459,6 +485,7 @@ class PetWindow(QWidget):
             sprites_dir=self.sprites_dir,
             walk_vx=self.body.vx,
             walk_phase=self._walk_phase,
+            walk_blend=self._walk_blend,
             grounded=bool(self.body.grounded),
             flying=bool(self.jetpack_thrust > 0.05),
             held=bool(self.body.held),

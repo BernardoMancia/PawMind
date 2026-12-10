@@ -136,6 +136,7 @@ AUTONOMY_MIN_GAP_S = 28.0
 BALL_STOW_IDLE_S = 75.0
 NOTEBOOK_STOW_IDLE_S = 90.0
 TOY_STOW_IDLE_S = 55.0
+JETPACK_STOW_IDLE_S = 22.0
 LASER_MAX_SESSION_S = 26.0
 LASER_COOLDOWN_S = 240.0
 
@@ -284,6 +285,7 @@ class PetInventory:
         hunger: float = 0.2,
         treats_stock: int = 99,
         audio_groove: float = 0.0,
+        external_music_playing: bool = False,
         asleep: bool = False,
         at_desk: bool = False,
         focus_active: bool = False,
@@ -291,6 +293,8 @@ class PetInventory:
         notebook_idle_s: float = 0.0,
         music_box_idle_s: float = 0.0,
         laser_idle_s: float = 0.0,
+        jetpack_idle_s: float = 0.0,
+        jetpack_flying: bool = False,
         extra_idle_s: dict[str, float] | None = None,
         mischief_count: int = 0,
         notebook_task_pending: bool = False,
@@ -303,6 +307,18 @@ class PetInventory:
     ) -> dict | None:
         if not allow_autonomy or autonomy_level == "manual":
             return None
+        music_active = bool(external_music_playing) or float(audio_groove) >= 0.22
+        if music_active and self.is_out("music_box") and not self.is_locked("music_box"):
+            self.last_autonomous_at = now_mono
+            return {"action": "stow", "item": "music_box", "reason": "external_music_active"}
+        if (
+            jetpack_equipped
+            and not jetpack_flying
+            and not self.is_locked("jetpack")
+            and (at_desk or float(jetpack_idle_s) >= JETPACK_STOW_IDLE_S)
+        ):
+            self.last_autonomous_at = now_mono
+            return {"action": "stow", "item": "jetpack", "reason": "jetpack_idle"}
         if self.is_out("laser") and not self.is_locked("laser") and laser_idle_s >= LASER_MAX_SESSION_S:
             self.last_autonomous_at = now_mono
             self._laser_cooldown_until = now_mono + LASER_COOLDOWN_S
@@ -360,12 +376,9 @@ class PetInventory:
             return {"action": "tidy_notes", "item": "notes", "reason": "tidy_mess"}
 
         if audio_groove >= 0.35:
-            if not self.is_out("disco_ball") and not self.is_locked("disco_ball") and r.random() < 0.45:
+            if not self.is_out("disco_ball") and not self.is_locked("disco_ball") and r.random() < 0.55:
                 self.last_autonomous_at = now_mono
                 return {"action": "take", "item": "disco_ball", "reason": "party_groove"}
-            if not self.is_out("music_box") and not self.is_locked("music_box") and r.random() < 0.55:
-                self.last_autonomous_at = now_mono
-                return {"action": "take", "item": "music_box", "reason": "music_vibe"}
 
         active_toys_count = sum(1 for k in ITEM_CATALOG if k not in ("notebook", "jetpack") and self.is_out(k))
         playful_moods = ("feliz", "curioso", "contente", "empolgado", "inspirado", "travesso", "orgulhoso", "apaixonado")
@@ -383,6 +396,8 @@ class PetInventory:
             candidates: list[str] = []
             for tid in ("ball", "music_box", "yarn_ball", "bubble_wand", "paper_plane",
                         "rubber_duck", "disco_ball", "sketchpad", "trampoline", "magic_dice", "notebook"):
+                if tid == "music_box" and music_active:
+                    continue
                 if not self.is_out(tid) and not self.is_locked(tid):
                     candidates.append(tid)
             if not self.is_out("laser") and not self.is_locked("laser") and now_mono >= self._laser_cooldown_until:

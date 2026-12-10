@@ -19,10 +19,15 @@ if sys.platform == "win32":
     _IID_AMI = make_guid("{C02216F6-8C67-4B5B-9D00-D008E73E0064}")
 
 
-def _titles_by_pid(target_pids: set[int] | None = None) -> dict[int, list[str]]:
-    result: dict[int, list[str]] = {}
+def _titles_by_pid_and_proc(
+    target_pids: set[int] | None = None,
+    target_procs: set[str] | None = None,
+) -> tuple[dict[int, list[str]], dict[str, list[str]]]:
+    by_pid: dict[int, list[str]] = {}
+    by_proc: dict[str, list[str]] = {}
     if sys.platform != "win32":
-        return result
+        return by_pid, by_proc
+    wanted_procs = {str(p or "").strip().lower() for p in (target_procs or ()) if p}
     try:
         import win32gui
         import win32process
@@ -35,15 +40,23 @@ def _titles_by_pid(target_pids: set[int] | None = None) -> dict[int, list[str]]:
                 if not pid:
                     return True
                 p_int = int(pid)
-                if target_pids is not None and p_int not in target_pids:
+                proc = nome_processo_pid(p_int)
+                pid_hit = target_pids is None or p_int in target_pids
+                proc_hit = bool(wanted_procs and proc in wanted_procs)
+                if not pid_hit and not proc_hit:
                     return True
                 title = win32gui.GetWindowText(hwnd).strip()
                 if not title:
                     return True
-                proc = nome_processo_pid(p_int)
                 if is_sensitive_window(proc, title):
                     return True
-                result.setdefault(p_int, []).append(title[:160])
+                short_t = title[:160]
+                if pid_hit:
+                    by_pid.setdefault(p_int, []).append(short_t)
+                if proc_hit:
+                    lst = by_proc.setdefault(proc, [])
+                    if short_t not in lst:
+                        lst.append(short_t)
             except Exception:
                 pass
             return True
@@ -51,7 +64,12 @@ def _titles_by_pid(target_pids: set[int] | None = None) -> dict[int, list[str]]:
         win32gui.EnumWindows(cb, None)
     except Exception:
         pass
-    return result
+    return by_pid, by_proc
+
+
+def _titles_by_pid(target_pids: set[int] | None = None) -> dict[int, list[str]]:
+    by_pid, _by_proc = _titles_by_pid_and_proc(target_pids=target_pids)
+    return by_pid
 
 
 def _poll_sessions_with_enumerator(ep: c_void_p) -> list[dict]:
@@ -116,9 +134,14 @@ def _poll_sessions_with_enumerator(ep: c_void_p) -> list[dict]:
         safe_release(coll)
 
     if by_pid:
-        titles_map = _titles_by_pid(set(by_pid.keys()))
+        procs_wanted = {str(item.get("process", "")).strip().lower() for item in by_pid.values() if item.get("process")}
+        titles_map, proc_titles = _titles_by_pid_and_proc(set(by_pid.keys()), procs_wanted)
         for pid, item in by_pid.items():
-            item["titles"] = titles_map.get(pid, [])
+            own = titles_map.get(pid, [])
+            if own:
+                item["titles"] = own
+            else:
+                item["titles"] = list(proc_titles.get(str(item.get("process", "")).strip().lower(), []))
     out = list(by_pid.values())
     out.sort(key=lambda x: -x["peak"])
     return out

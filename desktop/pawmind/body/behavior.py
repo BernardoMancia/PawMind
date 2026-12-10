@@ -340,19 +340,25 @@ class Behavior:
         if self.target_x is not None:
             hes_rate = tone.hesitation() * preset["hesitation_mult"]
             hesitate = self.travel_target_screen is None and hes_rate > 0.0 and random.random() < hes_rate * dt
-            if abs(body.x - self.target_x) < 18 or hesitate:
+            dist_to_target = abs(self.target_x - body.x)
+            if dist_to_target < 18.0 or hesitate:
                 self.target_x = None
                 self.travel_target_screen = None
                 self._walk_deadline = 0.0
                 self._local_walks_done += 1
                 self.next_roam = self._pause_after_walk(now, prof, preset)
-                st.sitting = self.emotion not in ("assustado", "dramatico", "bravo", "empolgado")
+                body.vx *= max(0.0, 1.0 - min(1.0, dt * 10.0))
+                st.sitting = abs(body.vx) <= 22.0 and self.emotion not in ("assustado", "dramatico", "bravo", "empolgado")
             else:
                 st.sitting = False
                 base_spd = tone.mobility_speed(preset["speed_mult"], preset["min_speed"])
                 spd = max(base_spd, 200.0) if self.travel_target_screen is not None else base_spd
-                self._slide_to(self.target_x, spd)
+                self._slide_to(self.target_x, spd, dt=dt, cross_screen=(self.travel_target_screen is not None))
         else:
+            if abs(body.vx) > 2.0 and body.grounded:
+                body.vx *= max(0.0, 1.0 - min(1.0, dt * 9.5))
+                if abs(body.vx) <= 2.0:
+                    body.vx = 0.0
             st.sitting = (
                 abs(body.vx) <= 10.0
                 and self.emotion not in ("assustado", "dramatico", "bravo", "empolgado")
@@ -508,6 +514,20 @@ class Behavior:
         body.jump((tx - body.x) / (t_up + t_down), -GRAVITY * t_up, random.uniform(-90, 90))
         return True
 
-    def _slide_to(self, target, speed):
-        direction = 1 if target > self.body.x else -1
-        self.body.vx = direction * speed
+    def _slide_to(self, target, speed, dt=0.033, cross_screen=False):
+        dx = float(target) - float(self.body.x)
+        dist = abs(dx)
+        direction = 1.0 if dx >= 0.0 else -1.0
+        step_dt = max(0.008, min(0.10, float(dt)))
+        brake_dist = 64.0 if not cross_screen else 20.0
+        if dist < brake_dist:
+            ease = max(0.35, math.sin((dist / brake_dist) * (math.pi * 0.5)))
+            desired_vx = direction * float(speed) * ease
+        else:
+            desired_vx = direction * float(speed)
+        accel = (2000.0 if cross_screen else 1600.0) * step_dt
+        diff = desired_vx - self.body.vx
+        if abs(diff) <= accel:
+            self.body.vx = desired_vx
+        else:
+            self.body.vx += math.copysign(accel, diff)

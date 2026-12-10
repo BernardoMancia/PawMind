@@ -19,3 +19,4 @@ iniciar_atalho = _backend.iniciar_atalho
 parar_atalho = getattr(_backend, "parar_atalho", lambda: None)
 sessao_bloqueada = getattr(_backend, "sessao_bloqueada", lambda: False)
 janelas_com_titulo = getattr(_backend, "janelas_com_titulo", lambda excluir=(): [])
+processos_ativos_nomes = getattr(_backend, "processos_ativos_nomes", lambda ttl=5.0: ())

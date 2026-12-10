@@ -61,6 +61,14 @@ public class PetView extends View {
     private int quantumCrown = 0, photonicWings = 0, holoVisor = 0, runicNecklace = 0, singularityAura = 0, cosmicAntenna = 0;
     private int pizzaNecklace = 0, neonMane = 0, goodBoyCollar = 0, chefHat = 0, dragonHorns = 0;
     public float jetpackThrust = 0f;
+    private float audioGroove = 0f;
+    private float audioBeat = 0f;
+    private float walkBlend = 0f;
+
+    public void setAudioLevel(float groove, float beat) {
+        audioGroove = Math.max(0f, Math.min(1f, groove));
+        audioBeat = Math.max(0f, Math.min(1f, beat));
+    }
 
     public boolean hasJetpack() {
         return jetpack != 0;
@@ -142,15 +150,23 @@ public class PetView extends View {
         if (t <= 0.08f) return;
         for (int side : exhaustSides) {
             Particle pt = new Particle();
-            pt.x = side * 53f + (float) ((Math.random() - 0.5) * 6.0);
-            pt.y = 42f;
-            pt.vx = (float) ((Math.random() - 0.5) * 26.0);
-            pt.vy = 55f + (float) (Math.random() * 65f) * (0.6f + 0.4f * t);
+            pt.x = side * 29f + (float) ((Math.random() - 0.5) * 5.0);
+            pt.y = 44f;
+            pt.vx = (float) ((Math.random() - 0.5) * 22.0);
+            pt.vy = 62f + (float) (Math.random() * 72f) * (0.6f + 0.45f * t);
             pt.age = 0;
-            pt.life = 0.24f + (float) (Math.random() * 0.24f);
-            boolean isFlame = Math.random() < 0.7;
-            pt.kind = isFlame ? "flame" : "smoke";
-            pt.color = isFlame ? Color.rgb(255, 171, 64) : Color.rgb(207, 216, 220);
+            pt.life = 0.20f + (float) (Math.random() * 0.24f);
+            double r = Math.random();
+            if (r < 0.48) {
+                pt.kind = "flame";
+                pt.color = Color.rgb(255, 171, 64);
+            } else if (r < 0.78) {
+                pt.kind = "sparks";
+                pt.color = Color.rgb(0, 229, 255);
+            } else {
+                pt.kind = "smoke";
+                pt.color = Color.rgb(207, 216, 220);
+            }
             particles.add(pt);
         }
         while (particles.size() > 40) particles.remove(0);
@@ -495,12 +511,17 @@ public class PetView extends View {
 
         float nowSec = now / 1000f;
         boolean flyingNow = jetpackThrust > 0.05f;
+        boolean canWalkNow = grounded && !flyingNow && !held && !waitingUser && !(sitting || notebook);
+        float targetWalkBlend = canWalkNow ? Math.max(0f, Math.min(1f, (Math.abs(walkSpeed) - 4f) / 36f)) : 0f;
+        float blendRate = targetWalkBlend > walkBlend ? 10.5f : 8.0f;
+        walkBlend += (targetWalkBlend - walkBlend) * Math.min(1f, dt * blendRate);
+        if (walkBlend < 0.005f && targetWalkBlend == 0f) walkBlend = 0f;
         String faceEmo = dramatic ? "drama_morto" : (dancing ? "feliz" : emotion);
         boolean happyClosed = caressing || (hasLiving && ("stretch_yawn".equals(livingAnim) || "purr_glow".equals(livingAnim)));
         computeFullbodyPose(
-                poseBuf, nowSec, faceEmo, walkSpeed, walkPhase, grounded, flyingNow, held,
+                poseBuf, nowSec, faceEmo, walkSpeed, walkPhase, walkBlend, grounded, flyingNow, held,
                 dancing, waitingUser, sitting || notebook, speaking, happyClosed,
-                hasLiving ? livingAnim : "", animProg, livingAnimDir
+                hasLiving ? livingAnim : "", animProg, livingAnimDir, audioGroove, audioBeat
         );
 
         if (purrGlow > 0.02f) {
@@ -1109,71 +1130,119 @@ public class PetView extends View {
 
     private void drawJetpack(Canvas c, long now) {
         float t = Math.max(0f, Math.min(1f, jetpackThrust));
+        float vecAng = t > 0.05f ? Math.max(-14f, Math.min(14f, -walkSpeed * 0.042f)) : 0f;
+        c.save();
+        c.scale(0.84f, 0.84f);
+
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(-28f, -24f, 28f, 22f, mix(jetpack, Color.WHITE, .28f), shade(jetpack, .52f), Shader.TileMode.CLAMP));
+        c.drawRoundRect(-28f, -20f, 28f, 18f, 10f, 10f, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setColor(shade(jetpack, .36f));
+        p.setStrokeWidth(1.6f);
+        c.drawRoundRect(-28f, -20f, 28f, 18f, 10f, 10f, p);
+
+        p.setColor(Color.rgb(38, 50, 56));
+        p.setStrokeWidth(3.4f);
+        c.drawLine(-20f, -22f, -10f, -6f, p);
+        c.drawLine(20f, -22f, 10f, -6f, p);
+
+        p.setStyle(Paint.Style.FILL);
+        float corePulse = 0.5f + 0.5f * (float) Math.sin(now / 110.0);
+        p.setColor(t > 0.05f ? Color.argb((int) (190 + 60 * corePulse), 0, 229, 255) : Color.argb(160, 77, 208, 225));
+        c.drawCircle(0f, -1f, 7f + 1.5f * t, p);
+        p.setColor(Color.rgb(224, 247, 250));
+        c.drawCircle(0f, -1f, 3.4f, p);
+
         for (int side : exhaustSides) {
-            float cx = side * 53f;
+            float cx = side * 34f;
+            c.save();
+            c.translate(cx, 0f);
+            c.rotate(vecAng * 0.55f);
+
             p.setStyle(Paint.Style.FILL);
             p.setColor(shade(jetpack, .72f));
-            float sx = side < 0 ? -52f : 28f;
-            c.drawRoundRect(sx, -10f, sx + 24f, 10f, 4f, 4f, p);
+            float sx = side > 0 ? -8f : -10f;
+            c.drawRoundRect(sx, -12f, sx + 18f, 6f, 4f, 4f, p);
 
             Path fin = new Path();
-            fin.moveTo(cx + side * 9f, -10f);
-            fin.lineTo(cx + side * 19f, 6f);
-            fin.lineTo(cx + side * 18f, 22f);
-            fin.lineTo(cx + side * 8f, 20f);
+            fin.moveTo(side * 8.5f, -18f);
+            fin.lineTo(side * 20f, 2f);
+            fin.lineTo(side * 18f, 21f);
+            fin.lineTo(side * 8.5f, 17f);
             fin.close();
             p.setColor(Color.rgb(255, 112, 67));
             c.drawPath(fin, p);
 
-            p.setShader(new LinearGradient(cx - 11.5f, -34f, cx + 11.5f, 28f, mix(jetpack, Color.WHITE, .40f), shade(jetpack, .56f), Shader.TileMode.CLAMP));
-            c.drawRoundRect(cx - 11.5f, -34f, cx + 11.5f, 28f, 10f, 10f, p);
+            p.setShader(new LinearGradient(-11f, -32f, 11f, 28f, mix(jetpack, Color.WHITE, .42f), shade(jetpack, .52f), Shader.TileMode.CLAMP));
+            c.drawRoundRect(-11f, -32f, 11f, 26f, 10f, 10f, p);
             p.setShader(null);
             p.setStyle(Paint.Style.STROKE);
-            p.setColor(shade(jetpack, .40f));
+            p.setColor(shade(jetpack, .38f));
             p.setStrokeWidth(1.7f);
-            c.drawRoundRect(cx - 11.5f, -34f, cx + 11.5f, 28f, 10f, 10f, p);
+            c.drawRoundRect(-11f, -32f, 11f, 26f, 10f, 10f, p);
 
             p.setStyle(Paint.Style.FILL);
-            p.setColor(Color.rgb(236, 239, 241));
-            c.drawOval(cx - 7f, -29f, cx + 7f, -21f, p);
+            p.setColor(Color.argb(145, 255, 255, 255));
+            c.drawRoundRect(-6.5f, -26f, -2.3f, 8f, 2f, 2f, p);
             p.setColor(Color.rgb(255, 112, 67));
-            c.drawRect(cx - 10.5f, -16f, cx + 10.5f, -10f, p);
+            c.drawRect(-10f, -15f, 10f, -9.5f, p);
             p.setColor(t > 0.05f ? Color.rgb(0, 229, 255) : Color.rgb(77, 208, 225));
-            c.drawCircle(cx + side * 2f, 2f, 4.2f, p);
-            p.setColor(Color.rgb(224, 247, 250));
-            c.drawCircle(cx + side * 2f, 1f, 1.8f, p);
+            c.drawCircle(side * 1.8f, 3f, 4.0f, p);
+            p.setColor(Color.WHITE);
+            c.drawCircle(side * 1.8f, 2f, 1.6f, p);
 
             Path nozzle = new Path();
-            nozzle.moveTo(cx - 9f, 27f);
-            nozzle.lineTo(cx + 9f, 27f);
-            nozzle.lineTo(cx + 12f, 38f);
-            nozzle.lineTo(cx - 12f, 38f);
+            nozzle.moveTo(-8.5f, 25f);
+            nozzle.lineTo(8.5f, 25f);
+            nozzle.lineTo(11.5f, 36.5f);
+            nozzle.lineTo(-11.5f, 36.5f);
             nozzle.close();
             p.setColor(Color.rgb(38, 50, 56));
             c.drawPath(nozzle, p);
 
             if (t > 0.05f) {
-                float flick = 1f + 0.22f * (float) Math.sin(now / 36.0 + side * 1.4);
-                float outerLen = (26f + 30f * t) * flick;
-                float innerLen = outerLen * 0.58f;
+                c.save();
+                c.translate(0f, 36.5f);
+                c.rotate(vecAng * 0.55f);
+                float flick = 1f + 0.20f * (float) Math.sin(now / 32.0 + side * 1.5);
+                float outerLen = (28f + 38f * t) * flick;
+                float midLen = outerLen * 0.72f;
+                float innerLen = outerLen * 0.46f;
+
+                p.setColor(Color.argb((int) (48 + 56 * t), 0, 229, 255));
+                c.drawOval(-(14f + 5f * t), outerLen * 0.36f - outerLen * 0.52f, 14f + 5f * t, outerLen * 0.36f + outerLen * 0.52f, p);
+
                 Path outer = new Path();
-                outer.moveTo(cx - 9f, 38f);
-                outer.lineTo(cx + 9f, 38f);
-                outer.lineTo(cx, 38f + outerLen);
+                outer.moveTo(-9.5f, 0f);
+                outer.lineTo(9.5f, 0f);
+                outer.lineTo(0f, outerLen);
                 outer.close();
-                p.setShader(new LinearGradient(cx, 38f, cx, 38f + outerLen, Color.argb(245, 255, 238, 88), Color.argb(45, 255, 61, 0), Shader.TileMode.CLAMP));
+                p.setShader(new LinearGradient(0f, 0f, 0f, outerLen, Color.argb(250, 255, 241, 118), Color.argb(35, 255, 61, 0), Shader.TileMode.CLAMP));
                 c.drawPath(outer, p);
+
+                Path mid = new Path();
+                mid.moveTo(-6.4f, 0f);
+                mid.lineTo(6.4f, 0f);
+                mid.lineTo(0f, midLen);
+                mid.close();
+                p.setShader(new LinearGradient(0f, 0f, 0f, midLen, Color.argb(245, 224, 247, 250), Color.argb(40, 0, 176, 255), Shader.TileMode.CLAMP));
+                c.drawPath(mid, p);
                 p.setShader(null);
 
                 Path inner = new Path();
-                inner.moveTo(cx - 4.8f, 38f);
-                inner.lineTo(cx + 4.8f, 38f);
-                inner.lineTo(cx, 38f + innerLen);
+                inner.moveTo(-3.4f, 0f);
+                inner.lineTo(3.4f, 0f);
+                inner.lineTo(0f, innerLen);
                 inner.close();
-                p.setColor(Color.argb(240, 224, 247, 250));
+                p.setColor(Color.argb(245, 255, 255, 255));
                 c.drawPath(inner, p);
+                c.restore();
             }
+            c.restore();
         }
+        c.restore();
         p.setStyle(Paint.Style.FILL);
     }
 
@@ -1476,10 +1545,10 @@ public class PetView extends View {
     }
 
     private void computeFullbodyPose(
-            float[] out, float now, String emo, float walkVx, float wPhase,
+            float[] out, float now, String emo, float walkVx, float wPhase, float rawWalkBlend,
             boolean isGrounded, boolean isFlying, boolean isHeld, boolean isDancing,
             boolean isWaiting, boolean isSitting, boolean isSpeaking, boolean isCarinho,
-            String anim, float animProg, float animDir
+            String anim, float animProg, float animDir, float groove, float beatPulse
     ) {
         float breath = (float) Math.sin(now * ("dormindo".equals(emo) ? 1.45f : 2.25f));
         float bodyDx = 0f;
@@ -1499,8 +1568,11 @@ public class PetView extends View {
         float wingFlap = (float) Math.sin(now * 2.6f) * 5.0f;
         float shadowScale = 1.0f;
 
-        boolean walking = isGrounded && !isFlying && !isHeld && !isWaiting && !isSitting && Math.abs(walkVx) > 14f;
-        float walkSpd = walking ? Math.min(1f, Math.abs(walkVx) / 180f) : 0f;
+        boolean canWalk = isGrounded && !isFlying && !isHeld && !isWaiting && !isSitting;
+        float rb = canWalk ? Math.max(0f, Math.min(1f, rawWalkBlend)) : 0f;
+        float wBlend = rb * rb * (3f - 2f * rb);
+        boolean walking = wBlend > 0.015f;
+        float walkSpd = Math.min(1f, Math.abs(walkVx) / 175f) * wBlend;
         float walkDir = walkVx >= 0f ? 1f : -1f;
 
         if ("dormindo".equals(emo)) {
@@ -1570,20 +1642,30 @@ public class PetView extends View {
             shadowScale = 1f - 0.14f * hop;
         } else if (walking) {
             float s = (float) Math.sin(wPhase);
-            float c = (float) Math.cos(wPhase);
-            bodyDy = -Math.abs(s) * 4.5f * walkSpd;
-            torsoRot = walkDir * (3.2f + 3.0f * walkSpd) + s * 3.0f * walkSpd;
-            headRot = -torsoRot * 0.42f + c * 2.2f * walkSpd;
-            float swingA = s * (9.5f + 5.5f * walkSpd) + walkDir * 4.0f * walkSpd;
-            llegRot = swingA + Math.max(0f, s) * 6.0f * walkSpd;
-            rlegRot = swingA - Math.max(0f, -s) * 6.0f * walkSpd;
-            llegDy = -Math.max(0f, s) * 6.8f * walkSpd;
-            rlegDy = -Math.max(0f, -s) * 6.8f * walkSpd;
-            larmRot = -s * (15f + 10f * walkSpd);
-            rarmRot = -s * (15f + 10f * walkSpd);
-            tailSpeed = 7.5f + 3.0f * walkSpd;
-            tailAmp = 16f + 6f * walkSpd;
-            wingFlap = s * 10f;
+            float c2 = (float) Math.cos(2.0 * wPhase);
+            float sLag = (float) Math.sin(wPhase - 0.52f);
+            float cLag = (float) Math.cos(wPhase - 0.45f);
+            float smoothBob = 0.5f - 0.5f * c2;
+            float strideScale = 0.45f + 0.55f * walkSpd;
+            bodyDx = s * 1.6f * wBlend;
+            bodyDy = (0.9f * breath) * (1f - wBlend) - smoothBob * (4.4f * strideScale) * wBlend;
+            torsoRot = (walkDir * (2.6f + 3.2f * walkSpd) + s * 2.6f * strideScale) * wBlend;
+            headRot = (-torsoRot * 0.36f + cLag * 2.4f * strideScale) * wBlend;
+            headDy = (-0.7f * breath) * (1f - wBlend) - (0.5f - 0.5f * (float) Math.cos(2.0 * (wPhase - 0.35f))) * 1.6f * wBlend;
+            float legAmp = (12.5f + 7.5f * walkSpd) * wBlend;
+            float lLift = (float) Math.pow(Math.max(0f, s), 1.35) * wBlend;
+            float rLift = (float) Math.pow(Math.max(0f, -s), 1.35) * wBlend;
+            llegRot = -walkDir * s * legAmp - walkDir * lLift * 4.5f;
+            rlegRot = walkDir * s * legAmp - walkDir * rLift * 4.5f;
+            llegDy = -lLift * (6.2f + 2.4f * walkSpd);
+            rlegDy = -rLift * (6.2f + 2.4f * walkSpd);
+            float armAmp = (14.0f + 10.5f * walkSpd) * wBlend;
+            larmRot = (3.0f * breath) * (1f - wBlend) + walkDir * s * armAmp;
+            rarmRot = (-3.0f * breath) * (1f - wBlend) - walkDir * s * armAmp;
+            tailSpeed = 3.2f + (5.2f + 2.6f * walkSpd) * wBlend;
+            tailAmp = 11.0f + (7.0f + 5.0f * walkSpd) * wBlend;
+            wingFlap = sLag * 11.5f * wBlend + (float) Math.sin(now * 2.6f) * 4.0f * (1f - wBlend);
+            shadowScale = 1f - 0.09f * smoothBob * wBlend;
         } else if (isWaiting) {
             bodyDy = 9.0f + 0.8f * breath;
             headRot = 6.0f + (float) Math.sin(now * 1.8f) * 1.5f;
@@ -1646,6 +1728,25 @@ public class PetView extends View {
                 headRot += nod * 8f;
                 headDy += Math.max(0f, nod) * 4f;
             }
+        }
+
+        if ((groove >= 0.12f || beatPulse >= 0.16f) && isGrounded && !"dormindo".equals(emo) && !isDancing) {
+            float gInt = Math.min(1f, Math.max(groove, beatPulse * 0.85f));
+            float bInt = Math.min(1f, beatPulse);
+            float gb = (float) Math.sin(now * 7.6f);
+            float gb2 = 0.5f - 0.5f * (float) Math.cos(now * 15.2f);
+            float damp = (walking || isSitting || isWaiting) ? 0.55f : 1f;
+            bodyDy -= (bInt * 6.4f + gInt * gb2 * 3.6f) * damp;
+            torsoRot += gb * (5.2f * gInt + 2.4f * bInt) * damp;
+            headRot += gb * (6.8f * gInt + 4.2f * bInt);
+            headDy -= (bInt * 2.2f + gInt * gb2 * 1.4f) * damp;
+            if (!walking) {
+                larmRot += (10f + gb * 22f) * gInt * damp;
+                rarmRot += (-10f + gb * 22f) * gInt * damp;
+            }
+            tailSpeed = Math.max(tailSpeed, 7.5f + 4.0f * gInt);
+            tailAmp = Math.max(tailAmp, 16f + 9f * gInt);
+            wingFlap += gb * (12f * gInt + 8f * bInt) * damp;
         }
 
         if (isSpeaking && !"dormindo".equals(emo)) {
@@ -1772,8 +1873,8 @@ public class PetView extends View {
         if (photonicWings != 0) drawPhotonicWings(c);
         if (jetpack != 0) {
             c.save();
-            c.translate(pose[0], pose[1]);
-            c.rotate(pose[2]);
+            c.translate(pose[0], pose[1] + 8f);
+            c.rotate(pose[2] * 0.85f);
             drawJetpack(c, now);
             c.restore();
         }

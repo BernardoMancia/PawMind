@@ -103,6 +103,8 @@ class InventoryController:
             inv.set_out("laser", True, auto=auto)
             msg = "Liguei o Ponteiro Laser! Vou caçar esse pontinho!"
         elif item_id == "music_box":
+            if auto and hasattr(app, "is_external_audio_playing") and app.is_external_audio_playing():
+                return False, "Já está tocando música no computador — curtindo o som atual!"
             app.music_box_toy.spawn_at(nx, b - 34.0)
             inv.set_out("music_box", True, auto=auto)
             self.play_music_box()
@@ -231,6 +233,7 @@ class InventoryController:
                 app.toggle_jetpack(False)
             inv.set_out("jetpack", False, auto=auto)
             app.sound.play("stow")
+            app.pet.emit_particles("stars", 5)
             app.record_plus_event("item_managed", detail="Guardou Jetpack")
             app.save_plus_state()
             return True, "Jetpack guardado na mochila!"
@@ -295,6 +298,8 @@ class InventoryController:
             msg = "Ufa, já cacei bastante! Desliguei e guardei o Ponteiro Laser!" if auto else "Desliguei e guardei o Ponteiro Laser!"
         elif item_id == "music_box":
             app.music_box_toy.hide()
+            if hasattr(app, "music_player"):
+                app.music_player.stop()
             inv.set_out("music_box", False, auto=auto)
             msg = "Guardei a Caixa de Música na mochila!"
         elif item_id == "treat":
@@ -514,6 +519,10 @@ class InventoryController:
             w = self._extra_widget(tid)
             if w is not None and w.isVisible():
                 extra_idle[tid] = max(0.0, now - float(getattr(w, "last_interaction", now)))
+        ext_music = bool(hasattr(app, "is_external_audio_playing") and app.is_external_audio_playing())
+        jp_equipped = app.has_jetpack()
+        jp_flying = bool(app.jetpack.flying or app.jetpack.landing)
+        jp_idle = app.jetpack.idle_seconds(now, jp_equipped) if jp_equipped else 0.0
         act = app.inventory.decide_action(
             now,
             emotion=app.pet_state.emotion,
@@ -521,6 +530,7 @@ class InventoryController:
             hunger=app.care.hunger,
             treats_stock=999,
             audio_groove=float(app._audio_state.get("groove", 0.0)),
+            external_music_playing=ext_music,
             asleep=app.asleep,
             at_desk=app.mesa.sentado,
             focus_active=bool(getattr(app, "focus_timer", None) and app.focus_timer.running),
@@ -528,10 +538,12 @@ class InventoryController:
             notebook_idle_s=max(0.0, now - self._last_notebook_touch) if app.mesa.caderno.isVisible() else 0.0,
             music_box_idle_s=max(0.0, now - app.music_box_toy.last_interaction) if app.music_box_toy.isVisible() else 0.0,
             laser_idle_s=max(0.0, now - app.laser_toy.last_interaction) if app.laser_toy.isVisible() else 0.0,
+            jetpack_idle_s=jp_idle,
+            jetpack_flying=jp_flying,
             extra_idle_s=extra_idle,
             mischief_count=len(app.mischief.things),
             notebook_task_pending=bool(getattr(app, "pet_computer_svc", None) and app.pet_computer_svc.pending_notebook_task),
-            jetpack_equipped=app.has_jetpack(),
+            jetpack_equipped=jp_equipped,
             autonomy_level=autonomy_lvl,
             cognitive=app.cognitive,
             allow_autonomy=True,
@@ -543,6 +555,9 @@ class InventoryController:
             if ok and act["item"] == "jetpack" and hasattr(app, "trigger_jetpack_flight") and not app.jetpack.flying:
                 app.trigger_jetpack_flight(auto_equip=True)
         elif act["action"] == "stow":
-            self.request_stow(act["item"], auto=True, walk_first=True, announce=True)
+            if act["item"] == "music_box" and hasattr(app, "music_player"):
+                app.music_player.stop()
+            quiet_stow = act.get("reason") in ("jetpack_idle", "external_music_active")
+            self.request_stow(act["item"], auto=True, walk_first=(act["item"] != "jetpack"), announce=(not quiet_stow))
         elif act["action"] == "tidy_notes":
             self.request_stow("notes", auto=True, walk_first=True, announce=True)

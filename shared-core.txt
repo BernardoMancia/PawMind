@@ -44,3 +44,4 @@ pawmind/core/self_module_forge.py
 pawmind/core/expression_planner.py
 pawmind/core/reminders.py
 pawmind/core/assistant_mode.py
+pawmind/core/browser_curiosity.py

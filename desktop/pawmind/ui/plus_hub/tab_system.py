@@ -54,13 +54,20 @@ class SystemLockscreenTabMixin:
         self.chk_esconder_janelas.toggled.connect(lambda on: self._set_perm("esconder_janelas", on))
         v3l.addWidget(self.chk_esconder_janelas)
 
+        self.chk_abrir_navegador = QCheckBox("Abrir navegador para buscar curiosidades sozinho (sempre bloqueado em jogos)")
+        self.chk_abrir_navegador.toggled.connect(lambda on: self._set_perm("abrir_navegador_autonomo", on))
+        v3l.addWidget(self.chk_abrir_navegador)
+
         row_v3 = QHBoxLayout()
         b_look = QPushButton("Olhar Tela Agora")
         b_look.setProperty("primary", True)
         b_look.clicked.connect(self._inspect_screen_now)
-        b_hide = QPushButton("Alternar Espiadinha Atrás da Janela")
+        b_search = QPushButton("Buscar Curiosidade 🌐")
+        b_search.clicked.connect(self._trigger_browser_curiosity_now)
+        b_hide = QPushButton("Alternar Espiadinha")
         b_hide.clicked.connect(self._toggle_hide_now)
         row_v3.addWidget(b_look)
+        row_v3.addWidget(b_search)
         row_v3.addWidget(b_hide)
         v3l.addLayout(row_v3)
 
@@ -149,14 +156,18 @@ class SystemLockscreenTabMixin:
                 ("chk_cursor_visual", "interagir_cursor", True),
                 ("chk_cursor_real", "brincar_cursor_real", False),
                 ("chk_esconder_janelas", "esconder_janelas", False),
+                ("chk_abrir_navegador", "abrir_navegador_autonomo", True),
             ):
                 cb = getattr(self, attr)
                 cb.blockSignals(True)
                 cb.setChecked(bool(self.app.perms.get(pkey, default)))
                 cb.blockSignals(False)
             if time.monotonic() >= getattr(self, "_vision_override_until", 0.0):
+                vis_sum = getattr(self.app, "_last_vision_summary", "") or "Aguardando próxima espiada"
+                media_cur = self.app.media_state() if hasattr(self.app, "media_state") else {}
+                m_txt = media_cur.get("title") or media_cur.get("kind") or "silêncio"
                 self.lbl_vision_status.setText(
-                    f"Memória persistente salva em: {self.app.paths.memory} · Estado: "
+                    f"Tela: {vis_sum} · Mídia: {m_txt} · Estado: "
                     + ("Espiando atrás da janela" if self.app.hide_ctl.hidden else "Na frente das janelas")
                 )
         if hasattr(self, "lbl_monitors_status"):
@@ -186,6 +197,14 @@ class SystemLockscreenTabMixin:
             txt = res.get("comment") or res.get("summary") or "Tela observada."
             self.lbl_vision_status.setText(f"Leitura da tela: {txt}")
         self._refresh_system_tab()
+
+    def _trigger_browser_curiosity_now(self):
+        self._vision_override_until = time.monotonic() + 8.0
+        res = self.app.trigger_browser_curiosity(force=True)
+        if res.get("opened"):
+            self.lbl_vision_status.setText(f"Pesquisa aberta ({res.get('engine_label', 'Web')}): {res.get('query', '')}")
+        else:
+            self.lbl_vision_status.setText(f"Busca bloqueada por segurança: {res.get('reason', 'indisponível')}")
 
     def _toggle_hide_now(self):
         self._vision_override_until = time.monotonic() + 6.0

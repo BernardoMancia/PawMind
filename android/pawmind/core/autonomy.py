@@ -39,6 +39,8 @@ class AutonomyEngine:
         self.last_suggest_at: float = 0.0
         self.last_free_expr_at: float = 0.0
         self.last_forge_at: float = 0.0
+        self.last_meme_at: float = 0.0
+        self.last_browser_at: float = 0.0
         self._recent_wardrobe_change: tuple[float, str, str] | None = None
 
     def should_trigger_free_expression(
@@ -211,10 +213,16 @@ class AutonomyEngine:
         pool_rates: dict | None = None,
         cards_enabled: bool = True,
         card_active: bool = False,
+        memes_enabled: bool = False,
+        notes_enabled: bool = False,
+        browser_enabled: bool = False,
+        game_running: bool = False,
         cognitive=None,
         anim_gap_s: float = 95.0,
         card_gap_s: float = 1080.0,
         petos_gap_s: float = 720.0,
+        meme_gap_s: float = 300.0,
+        browser_gap_s: float = 1320.0,
         rng=None,
     ) -> dict | None:
         lvl = normalize_autonomy_level(level)
@@ -270,6 +278,43 @@ class AutonomyEngine:
             if r.random() < prob:
                 self.last_card_at = now_mono
                 return {"kind": "interactive_card", "reason": "autonomous_social"}
+
+        effective_meme_gap = float(meme_gap_s) * (1.0 if lvl == "full" else 1.45)
+        if owner_state in ("focado", "estressado"):
+            effective_meme_gap *= 1.5
+        if (
+            (memes_enabled or notes_enabled)
+            and not card_active
+            and not at_desk
+            and not game_running
+            and energy >= 0.30
+            and receptivity >= 0.28
+            and (now_mono - self.last_meme_at) >= effective_meme_gap
+        ):
+            if r.random() < (0.42 if lvl == "full" else 0.26):
+                self.last_meme_at = now_mono
+                choices = []
+                if memes_enabled:
+                    choices.extend(["desktop_meme", "desktop_meme", "meme_card"])
+                if notes_enabled:
+                    choices.append("desktop_postit")
+                if memes_enabled:
+                    choices.append("sign_message")
+                return {"kind": r.choice(choices), "reason": "autonomous_meme_gift"}
+
+        if (
+            browser_enabled
+            and not game_running
+            and not card_active
+            and not at_desk
+            and energy >= 0.45
+            and receptivity >= 0.40
+            and owner_state not in ("focado", "estressado")
+            and (now_mono - self.last_browser_at) >= float(browser_gap_s)
+        ):
+            if r.random() < (0.28 if lvl == "full" else 0.16):
+                self.last_browser_at = now_mono
+                return {"kind": "browser_curiosity", "reason": "autonomous_web_curiosity"}
 
         if (now_mono - self.last_anim_at) >= float(anim_gap_s) and not at_desk:
             candidates = ["wave_hello", "wiggle_excite", "curious_tilt", "joy_bounce", "stretch_yawn"]

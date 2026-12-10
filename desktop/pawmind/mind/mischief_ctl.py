@@ -33,7 +33,7 @@ class MischiefController:
         return now < self.penalty_until
 
     def maybe_act(self, now, dt, bounds, cursor, body, *, motores, activity, emotion, perms, prof,
-                  fullscreen, asleep, protest_stage, working=False, screens=None):
+                  fullscreen, asleep, protest_stage, working=False, screens=None, friendly_only=False):
         if self.pedido_forcado and now > self.forcado_ate:
             self.pedido_forcado = False
         if not self.pedido_forcado and random.random() >= motores.get("TRAVESSURA", 0.0) * GANHO_TRAVESSURA * dt:
@@ -45,6 +45,8 @@ class MischiefController:
 
         ctx = self.memory.context(activity, emotion)
         options = self.engine.available(emotion, perms, working=working)
+        if friendly_only:
+            options = [o for o in options if o in ("meme", "meme_trabalho", "bilhete", "bilhete_triste", "nada")]
         if self.postit_weight <= 0:
             options = [o for o in options if not o.startswith("bilhete")]
         if protest_stage == 4:

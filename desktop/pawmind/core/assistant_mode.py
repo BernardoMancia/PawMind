@@ -144,6 +144,9 @@ class AssistantDirector:
     def should_suppress_mischief(self) -> bool:
         return bool(self.enabled)
 
+    def allows_friendly_memes_and_notes(self, *, focus_active: bool = False) -> bool:
+        return not bool(focus_active)
+
     def _pick_phrase(self, kind: str, pet_id: str, owner_name: str) -> str:
         by_pet = _NUDGE_PHRASES.get(kind, _NUDGE_PHRASES["hydrate"])
         pool = by_pet.get(str(pet_id or "").lower(), by_pet["palacio"])

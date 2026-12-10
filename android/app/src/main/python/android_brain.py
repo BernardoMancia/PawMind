@@ -263,6 +263,7 @@ class AndroidBrain:
         self._ball_since = 0.0
         self._laser_out = False
         self._laser_since = 0.0
+        self._jetpack_since = 0.0
         self._notebook_since = 0.0
         self._notebook_auto_until = 0.0
         self._focus_active = False
@@ -774,17 +775,26 @@ class AndroidBrain:
             self._action("roam")
         if self.auto_backpack_enabled and self.autonomy_level != "manual" and not self.gaming and not self.corner and (self.elapsed - self._last_bp_decide >= 25.0):
             self._last_bp_decide = self.elapsed
+            jp_out = self.inventory.is_out("jetpack")
+            if jp_out and self._jetpack_since <= 0.0:
+                self._jetpack_since = self.elapsed
+            elif not jp_out:
+                self._jetpack_since = 0.0
             bp_act = self.inventory.decide_action(
                 self.elapsed,
                 emotion=emotion,
                 energy=self.drives.energy,
                 hunger=self.care.hunger,
                 treats_stock=self.shop.treats_stock,
+                external_music_playing=(self.context == "musica"),
                 asleep=self.asleep,
                 at_desk=self.notebook,
                 ball_idle_s=(self.elapsed - self._ball_since) if self._ball_out else 0.0,
                 notebook_idle_s=(self.elapsed - self._notebook_since) if self.notebook else 0.0,
                 laser_idle_s=(self.elapsed - self._laser_since) if self._laser_out else 0.0,
+                jetpack_equipped=jp_out,
+                jetpack_idle_s=(self.elapsed - self._jetpack_since) if jp_out else 0.0,
+                jetpack_flying=False,
                 autonomy_level=self.autonomy_level,
                 cognitive=self.cognitive,
                 allow_autonomy=True,
@@ -809,6 +819,8 @@ class AndroidBrain:
                     elif bp_act["item"] == "laser":
                         self._laser_out = want_out
                         self._laser_since = self.elapsed
+                    elif bp_act["item"] == "jetpack":
+                        self._jetpack_since = self.elapsed if want_out else 0.0
                     self._record_xp("item_managed", detail=f"{bp_act['action']} {bp_act['item']}")
                     self._action(
                         "auto_backpack",

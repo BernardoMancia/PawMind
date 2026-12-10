@@ -103,9 +103,15 @@ class JetpackFlight:
         self.flight_until = 0.0
         self.cooldown_until = -1e9
         self.flights_completed = 0
+        self.last_landed_at = 0.0
+        self.idle_since = 0.0
         self._phase = 0.0
         self._waypoint_count = 0
         self._manual_flight = False
+        self._takeoff_at = 0.0
+        self._loop_progress = 0.0
+        self._loop_dir = 1.0
+        self._flare_active = False
 
     def _pick_aerial_target(self, body, bounds, screens, platforms, cursor, mode: str) -> tuple[float, float, str]:
         screen_list = normalize_screens(screens, fallback=bounds) if screens is not None else [bounds]
@@ -171,31 +177,42 @@ class JetpackFlight:
             chosen = preferred_mode
         else:
             r = random.random()
-            if multi and r < 0.24:
+            if multi and r < 0.22:
                 chosen = "screen_cross"
-            elif platforms and r < 0.48:
+            elif platforms and r < 0.44:
                 chosen = "window_hop"
-            elif cursor is not None and r < 0.70:
+            elif cursor is not None and r < 0.64:
                 chosen = "cursor_escort"
+            elif r < 0.80:
+                chosen = "aerial_loop"
             else:
                 chosen = "cruise"
 
-        tx, ty, final_mode = self._pick_aerial_target(body, bounds, screen_list, platforms, cursor, chosen)
+        tx, ty, final_mode = self._pick_aerial_target(
+            body, bounds, screen_list, platforms, cursor, "cruise" if chosen == "aerial_loop" else chosen
+        )
+        if chosen == "aerial_loop":
+            final_mode = "aerial_loop"
         self.flying = True
         self.landing = False
         self.mode = final_mode
         self.target = (tx, ty)
         self.flight_until = now + duration
-        self.thrust = 1.0
+        self.thrust = 0.65
         self._waypoint_count = 0
         self._manual_flight = bool(manual)
+        self._takeoff_at = now
+        self._loop_progress = 0.0
+        self._loop_dir = 1.0 if tx >= body.x else -1.0
+        self._flare_active = False
+        self.idle_since = 0.0
 
         body.grounded = False
         body.platform = None
         body.flying = True
-        body.vy = min(body.vy, -240.0)
+        body.vy = min(body.vy, -195.0)
         dx = tx - body.x
-        body.vx = max(-220.0, min(220.0, dx * 0.6))
+        body.vx = max(-185.0, min(185.0, dx * 0.45))
 
         comment = random.choice(JETPACK_CROSS_LINES if final_mode == "screen_cross" else JETPACK_LINES)
         return {"action": "takeoff", "mode": final_mode, "comment": comment, "duration": round(duration, 1)}
@@ -207,10 +224,28 @@ class JetpackFlight:
         self.thrust = 0.0
         self.target = None
         self._manual_flight = False
+        self._flare_active = False
+        self._loop_progress = 0.0
         body.flying = False
         if was_flying:
             self.flights_completed += 1
+            self.last_landed_at = now
+            self.idle_since = now
             self.cooldown_until = max(self.cooldown_until, now + max(1.5, float(cooldown)))
+
+    def idle_seconds(self, now: float, equipped: bool) -> float:
+        if not equipped or self.flying or self.landing:
+            self.idle_since = 0.0
+            return 0.0
+        if self.idle_since <= 0.0:
+            self.idle_since = now
+            return 0.0
+        return max(0.0, now - self.idle_since)
+
+    def should_auto_stow(self, now: float, *, equipped: bool, locked: bool = False, idle_limit_s: float = 22.0) -> bool:
+        if not equipped or locked or self.flying or self.landing:
+            return False
+        return self.idle_seconds(now, equipped) >= max(5.0, float(idle_limit_s))
 
     def tick(
         self,
@@ -274,46 +309,78 @@ class JetpackFlight:
                         dist = max(1.0, math.hypot(dx, dy))
 
                 max_spd = preset["flight_speed"]
-                des_vx = max(-max_spd, min(max_spd, dx * 2.1))
-                des_vy = max(-max_spd * 0.85, min(max_spd * 0.85, dy * 2.4))
-                steer = min(1.0, step_dt * 4.5)
+                takeoff_frac = max(0.0, min(1.0, (now - self._takeoff_at) / 0.45))
+                takeoff_ramp = takeoff_frac * takeoff_frac * (3.0 - 2.0 * takeoff_frac)
+                eff_spd = max_spd * (0.48 + 0.52 * takeoff_ramp)
+
+                if self.mode == "aerial_loop" and takeoff_frac >= 0.85 and self._loop_progress < 1.0:
+                    self._loop_progress = min(1.0, self._loop_progress + step_dt * 0.95)
+                    ang = self._loop_progress * math.tau
+                    loop_r = min(110.0, max(64.0, (bounds[3] - bounds[1]) * 0.14))
+                    des_vx = self._loop_dir * math.cos(ang) * (eff_spd * 0.72) + dx * 0.45
+                    des_vy = -math.sin(ang) * (loop_r * 3.1) + dy * 0.35
+                else:
+                    des_vx = max(-eff_spd, min(eff_spd, dx * 2.05))
+                    des_vy = max(-eff_spd * 0.85, min(eff_spd * 0.85, dy * 2.35))
+                steer = min(1.0, step_dt * 4.8)
                 body.vx += (des_vx - body.vx) * steer
                 body.vy += (des_vy - body.vy) * steer
                 body.grounded = False
                 body.platform = None
                 body.flying = True
 
-                bank_target = max(-16.0, min(16.0, body.vx * 0.04))
-                body.angle = wrap_angle(body.angle + wrap_angle(bank_target - body.angle) * min(1.0, step_dt * 7.0))
-                body.omega *= max(0.0, 1.0 - step_dt * 6.0)
-                self.thrust = min(1.0, 0.55 + min(0.45, math.hypot(body.vx, body.vy) / max(1.0, max_spd) * 0.45))
+                if self.mode == "aerial_loop" and 0.02 < self._loop_progress < 0.98:
+                    loop_spin = self._loop_dir * self._loop_progress * 360.0
+                    body.angle = wrap_angle(loop_spin)
+                else:
+                    bank_target = max(-18.0, min(18.0, body.vx * 0.045))
+                    body.angle = wrap_angle(body.angle + wrap_angle(bank_target - body.angle) * min(1.0, step_dt * 7.5))
+                body.omega *= max(0.0, 1.0 - step_dt * 6.5)
+                speed_ratio = math.hypot(body.vx, body.vy) / max(1.0, max_spd)
+                self.thrust = min(1.0, (0.52 + 0.48 * takeoff_ramp) * (0.62 + min(0.38, speed_ratio * 0.42)))
                 return {"action": "flying", "thrust": self.thrust, "fuel": self.fuel}
 
         if self.landing:
-            body.flying = True
-            body.vx *= max(0.0, 1.0 - step_dt * 2.6)
-            body.vy = min(210.0, body.vy + 420.0 * step_dt)
-            body.angle = wrap_angle(body.angle + wrap_angle(0.0 - body.angle) * min(1.0, step_dt * 8.0))
-            body.omega *= max(0.0, 1.0 - step_dt * 8.0)
-            self.thrust = max(0.2, 0.48 - max(0.0, body.vy) / 600.0)
-
             screen_list = normalize_screens(screens, fallback=bounds) if screens is not None else [bounds]
             cur_idx = screen_index_for_point(body.x, body.y, screen_list)
             cur = screen_list[cur_idx]
             _ex, ey = body.extents()
-            near_floor = (body.y + ey) >= (cur[3] - 18.0)
-            near_plat = any(
-                pl <= body.x <= pr - CLOSE_BUTTONS and 0.0 <= (pt - (body.y + ey)) <= 16.0
-                for _h, pl, pr, pt in (platforms or ())
-            )
+            dist_floor = max(0.0, cur[3] - (body.y + ey))
+            dist_plat = 9999.0
+            for _h, pl, pr, pt in (platforms or ()):
+                if pl <= body.x <= pr - CLOSE_BUTTONS:
+                    d_p = pt - (body.y + ey)
+                    if -6.0 <= d_p < dist_plat:
+                        dist_plat = max(0.0, d_p)
+            dist_surface = min(dist_floor, dist_plat)
+            flare = dist_surface <= 115.0
+            self._flare_active = flare
+
+            body.flying = True
+            body.vx *= max(0.0, 1.0 - step_dt * (4.2 if flare else 2.4))
+            if flare:
+                target_vy = max(28.0, min(95.0, dist_surface * 0.85))
+                body.vy += (target_vy - body.vy) * min(1.0, step_dt * 7.5)
+                self.thrust = min(0.82, 0.56 + 0.24 * (1.0 - dist_surface / 115.0))
+            else:
+                body.vy = min(175.0, body.vy + 340.0 * step_dt)
+                self.thrust = max(0.24, 0.50 - max(0.0, body.vy) / 520.0)
+            body.angle = wrap_angle(body.angle + wrap_angle(0.0 - body.angle) * min(1.0, step_dt * 9.0))
+            body.omega *= max(0.0, 1.0 - step_dt * 9.0)
+
+            near_floor = dist_floor <= 14.0
+            near_plat = dist_plat <= 12.0
             if body.grounded or near_floor or near_plat:
-                self.stop(now, body, cooldown=random.uniform(4.0, 7.5))
+                body.vy = min(body.vy, 45.0)
+                self.stop(now, body, cooldown=random.uniform(5.0, 9.0))
                 return {"action": "landed", "fuel": self.fuel}
-            return {"action": "landing", "thrust": self.thrust, "fuel": self.fuel}
+            return {"action": "landing", "thrust": self.thrust, "fuel": self.fuel, "flare": flare}
 
         body.flying = False
-        self.thrust = max(0.0, self.thrust - step_dt * 4.0)
+        self.thrust = max(0.0, self.thrust - step_dt * 4.5)
         self.fuel = min(1.0, self.fuel + step_dt * 0.30)
+        if equipped and body.grounded and self.idle_since <= 0.0:
+            self.idle_since = now
 
         if (
             body.grounded

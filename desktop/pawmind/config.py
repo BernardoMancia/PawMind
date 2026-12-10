@@ -42,7 +42,7 @@ DEFAULT_PERMISSIONS = {
     "pet": "palacio",
     "modo_assistente": True,
     "lembretes_ativos": True,
-    "travessuras": False,
+    "travessuras": True,
     "memes": True,
     "fotos": False,
     "bilhetes": True,
@@ -77,6 +77,7 @@ DEFAULT_PERMISSIONS = {
     "efeitos_climaticos": True,
     "cartoes_interativos": True,
     "ler_nome_usuario_pc": True,
+    "abrir_navegador_autonomo": True,
 }
 
 PERMISSION_GROUPS = [
@@ -135,6 +136,7 @@ PERMISSION_GROUPS = [
         ("efeitos_climaticos", "Efeitos climáticos visuais sobre o pet", "Mostra chuva/guarda-chuva, sol ou frio/cachecol conforme o clima atual."),
         ("cartoes_interativos", "Enquetes e cartões interativos criados pelo pet", "Permite que o pet crie enquetes clicáveis, mini-quiz, jokenpô, caixinha misteriosa e check-ins rápidos na tela."),
         ("ler_nome_usuario_pc", "Ler nome do usuário do computador localmente", "Detecta localmente quem está usando o computador para conversar usando seu nome de forma natural (não envia à nuvem sem permissão)."),
+        ("abrir_navegador_autonomo", "Abrir navegador para buscar curiosidades (fora de jogos)", "Permite que o pet pesquise assuntos do seu gosto no Google/YouTube/Wikipédia automaticamente quando você não estiver jogando nem focado."),
     ]),
     ("Teste", [
         ("modo_teste", "Modo teste", "Tempos curtos: travessuras e emoções acontecem em segundos."),
@@ -261,7 +263,7 @@ def _load_version() -> str:
                     return val
         except OSError:
             continue
-    return "1.2.0"
+    return "1.3.0"
 
 
 APP_NOME = "PawMind"

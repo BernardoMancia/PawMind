@@ -60,15 +60,20 @@ class ImageThing(Thing):
             pix = QPixmap(10, 10)
             pix.fill(Qt.transparent)
         self.pix = pix.scaled(max_side, max_side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        pad = 24
+        pad = 26
         super().__init__(self.pix.width() + pad, self.pix.height() + pad)
 
     def paintEvent(self, _event):
         p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.translate(self.width() / 2, self.height() / 2)
-        p.rotate(self.tilt * 0.5)
-        p.drawPixmap(-self.pix.width() // 2, -self.pix.height() // 2, self.pix)
+        p.rotate(self.tilt * 0.55)
+        hw, hh = self.pix.width() / 2.0, self.pix.height() / 2.0
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 95))
+        p.drawRoundedRect(QRectF(-hw + 4.0, -hh + 5.0, self.pix.width(), self.pix.height()), 6.0, 6.0)
+        p.drawPixmap(int(-hw), int(-hh), self.pix)
         p.end()
 
 
@@ -89,13 +94,15 @@ class NoteThing(Thing):
         p.rotate(self.tilt)
         rect = QRectF(-self.note_w / 2, -self.note_h / 2, self.note_w, self.note_h)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 50))
-        p.drawRect(rect.translated(3, 4))
+        p.setBrush(QColor(0, 0, 0, 65))
+        p.drawRect(rect.translated(4, 5))
         p.setBrush(QColor("#ffe97a"))
         p.drawRect(rect)
         p.setBrush(QColor("#f5d84f"))
-        p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), 14))
+        p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), 15))
         p.setPen(QColor("#3a3320"))
-        p.setFont(QFont("Segoe Print", 9 if self.small else 11))
-        p.drawText(rect.adjusted(10, 18, -10, -8), Qt.AlignCenter | Qt.TextWordWrap, self.text)
+        box = rect.adjusted(10, 19, -10, -8)
+        sz = 9 if self.small else (10 if len(self.text) > 54 else 11)
+        p.setFont(QFont("Segoe Print", sz))
+        p.drawText(box, Qt.AlignCenter | Qt.TextWordWrap, self.text)
         p.end()

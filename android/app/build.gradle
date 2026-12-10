@@ -116,7 +116,7 @@ def syncBrain = tasks.register('syncBrain', Sync) {
         include 'core/autonomy.py', 'core/interactive_cards.py'
         include 'core/music_composer.py', 'core/character_memes.py', 'core/character_play.py', 'core/meme_engine.py', 'core/self_identity.py'
         include 'core/vector_memory.py', 'core/self_module_forge.py', 'core/expression_planner.py'
-        include 'core/reminders.py', 'core/assistant_mode.py'
+        include 'core/reminders.py', 'core/assistant_mode.py', 'core/browser_curiosity.py'
         include 'ajustes.py'
         include 'mathutil.py', 'store.py', 'log.py'
         include 'config.py', 'paths.py'

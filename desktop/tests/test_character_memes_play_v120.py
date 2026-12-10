@@ -83,7 +83,7 @@ def test_all_characters_have_100_real_webp_images_desktop_and_android():
             assert len(list((desk_dir / folder).glob("*.webp"))) == 10
         pm = QPixmap(str(desk_files[0]))
         assert not pm.isNull()
-        assert pm.width() == 320 and pm.height() == 240
+        assert pm.width() == 300 and pm.height() == 300
         warnings = config.check_assets(paths.conteudo(pid))
         assert not any("memes" in w.lower() for w in warnings), f"unexpected meme warning for {pid}: {warnings}"
 

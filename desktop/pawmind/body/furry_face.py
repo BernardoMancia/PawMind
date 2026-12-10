@@ -311,6 +311,7 @@ def compute_fullbody_pose(
     emotion: str = "observando",
     walk_vx: float = 0.0,
     walk_phase: float = 0.0,
+    walk_blend: float | None = None,
     grounded: bool = True,
     flying: bool = False,
     held: bool = False,
@@ -351,8 +352,14 @@ def compute_fullbody_pose(
     shadow_scale = 1.0
     shadow_alpha = 68
 
-    walking = grounded and not flying and not held and not waiting_user and not sitting and abs(walk_vx) > 14.0
-    walk_spd = min(1.0, abs(walk_vx) / 180.0) if walking else 0.0
+    can_walk = grounded and not flying and not held and not waiting_user and not sitting
+    if walk_blend is None:
+        raw_blend = min(1.0, max(0.0, (abs(walk_vx) - 4.0) / 36.0)) if can_walk else 0.0
+    else:
+        raw_blend = min(1.0, max(0.0, float(walk_blend))) if can_walk else 0.0
+    w_blend = raw_blend * raw_blend * (3.0 - 2.0 * raw_blend)
+    walking = w_blend > 0.015
+    walk_spd = min(1.0, abs(walk_vx) / 175.0) * w_blend
     walk_dir = 1.0 if walk_vx >= 0.0 else -1.0
 
     if emo == "dormindo":
@@ -426,20 +433,32 @@ def compute_fullbody_pose(
         shadow_scale = 1.0 - 0.14 * hop
     elif walking:
         s = math.sin(walk_phase)
-        c = math.cos(walk_phase)
-        body_dy = -abs(s) * 4.5 * walk_spd
-        torso_rot = walk_dir * (3.2 + 3.0 * walk_spd) + s * 3.0 * walk_spd
-        head_rot = -torso_rot * 0.42 + gx * 4.0 + c * 2.2 * walk_spd
-        swing_a = s * (9.5 + 5.5 * walk_spd) + walk_dir * 4.0 * walk_spd
-        lleg_rot = swing_a + max(0.0, s) * 6.0 * walk_spd
-        rleg_rot = swing_a - max(0.0, -s) * 6.0 * walk_spd
-        lleg_dy = -max(0.0, s) * 6.8 * walk_spd
-        rleg_dy = -max(0.0, -s) * 6.8 * walk_spd
-        larm_rot = -s * (15.0 + 10.0 * walk_spd)
-        rarm_rot = -s * (15.0 + 10.0 * walk_spd)
-        tail_speed = 7.5 + 3.0 * walk_spd
-        tail_amp = 16.0 + 6.0 * walk_spd
-        wing_flap = math.sin(walk_phase) * 10.0
+        c2 = math.cos(2.0 * walk_phase)
+        s_lag = math.sin(walk_phase - 0.52)
+        c_lag = math.cos(walk_phase - 0.45)
+        smooth_bob = 0.5 - 0.5 * c2
+        stride_scale = 0.45 + 0.55 * walk_spd
+        body_dx = s * 1.6 * w_blend
+        body_dy = (0.9 * breath) * (1.0 - w_blend) - smooth_bob * (4.4 * stride_scale) * w_blend
+        torso_sx *= 1.0 - 0.020 * c2 * w_blend
+        torso_sy *= 1.0 + 0.024 * c2 * w_blend
+        torso_rot = (walk_dir * (2.6 + 3.2 * walk_spd) + s * 2.6 * stride_scale) * w_blend
+        head_rot = gx * 4.2 + (-torso_rot * 0.36 + c_lag * 2.4 * stride_scale) * w_blend
+        head_dy = (-0.7 * breath) * (1.0 - w_blend) - (0.5 - 0.5 * math.cos(2.0 * (walk_phase - 0.35))) * 1.6 * w_blend
+        leg_amp = (12.5 + 7.5 * walk_spd) * w_blend
+        l_lift = (max(0.0, s) ** 1.35) * w_blend
+        r_lift = (max(0.0, -s) ** 1.35) * w_blend
+        lleg_rot = -walk_dir * s * leg_amp - walk_dir * l_lift * 4.5
+        rleg_rot = walk_dir * s * leg_amp - walk_dir * r_lift * 4.5
+        lleg_dy = -l_lift * (6.2 + 2.4 * walk_spd)
+        rleg_dy = -r_lift * (6.2 + 2.4 * walk_spd)
+        arm_amp = (14.0 + 10.5 * walk_spd) * w_blend
+        larm_rot = (3.0 * breath) * (1.0 - w_blend) + walk_dir * s * arm_amp
+        rarm_rot = (-3.0 * breath) * (1.0 - w_blend) - walk_dir * s * arm_amp
+        tail_speed = 3.2 + (5.2 + 2.6 * walk_spd) * w_blend
+        tail_amp = 11.0 + (7.0 + 5.0 * walk_spd) * w_blend
+        wing_flap = s_lag * 11.5 * w_blend + math.sin(now * 2.6) * 4.0 * (1.0 - w_blend)
+        shadow_scale = 1.0 - 0.09 * smooth_bob * w_blend
     elif waiting_user:
         body_dy = 9.0 + 0.8 * breath
         head_rot = 6.0 + gx * 5.5 + math.sin(now * 1.8) * 1.5
@@ -516,14 +535,27 @@ def compute_fullbody_pose(
             head_rot += nod * 10.0
             head_dy += max(0.0, nod) * 4.0
 
-    if audio_groove > 0.14 and grounded and emo != "dormindo" and not dancing and not walking:
-        gb = math.sin(now * 7.2)
-        body_dy -= audio_beat * 5.0 + audio_groove * abs(gb) * 2.5
-        head_rot += gb * (5.5 * audio_groove + 3.5 * audio_beat)
-        larm_rot += gb * 18.0 * audio_groove
-        rarm_rot += gb * 18.0 * audio_groove
-        tail_speed = max(tail_speed, 8.5)
-        tail_amp = max(tail_amp, 18.0)
+    if (audio_groove >= 0.12 or audio_beat >= 0.16) and grounded and emo != "dormindo" and not dancing:
+        g_int = min(1.0, max(float(audio_groove), float(audio_beat) * 0.85))
+        b_int = min(1.0, float(audio_beat))
+        gb = math.sin(now * 7.6)
+        gb2 = 0.5 - 0.5 * math.cos(now * 15.2)
+        damp = 0.55 if (walking or sitting or waiting_user) else 1.0
+        body_dy -= (b_int * 6.4 + g_int * gb2 * 3.6) * damp
+        torso_rot += gb * (5.2 * g_int + 2.4 * b_int) * damp
+        torso_sx *= 1.0 + 0.022 * b_int * damp
+        torso_sy *= 1.0 - 0.020 * b_int * damp
+        head_rot += gb * (6.8 * g_int + 4.2 * b_int)
+        head_dy -= (b_int * 2.2 + g_int * gb2 * 1.4) * damp
+        if not walking:
+            larm_rot += (10.0 + gb * 22.0) * g_int * damp
+            rarm_rot += (-10.0 + gb * 22.0) * g_int * damp
+            if not sitting and not waiting_user:
+                lleg_dy -= max(0.0, gb) * 2.6 * g_int
+                rleg_dy -= max(0.0, -gb) * 2.6 * g_int
+        tail_speed = max(tail_speed, 7.5 + 4.0 * g_int)
+        tail_amp = max(tail_amp, 16.0 + 9.0 * g_int)
+        wing_flap += gb * (12.0 * g_int + 8.0 * b_int) * damp
 
     if speaking and emo != "dormindo":
         sp = math.sin(now * 9.5)
