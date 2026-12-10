@@ -8,6 +8,7 @@ from pathlib import Path
 import random
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -40,6 +41,41 @@ DEFAULT_LMSTUDIO_URL = "http://127.0.0.1:1234/v1"
 DEFAULT_OLLAMA_MODEL = "qwen3:latest"
 DEFAULT_EMBED_MODEL = "nomic-embed-text:latest"
 MAX_HISTORY = 12
+_OLLAMA_CB_LOCK = threading.Lock()
+_OLLAMA_UNREACHABLE_UNTIL: dict[str, float] = {}
+_OLLAMA_CB_COOLDOWN_S = 60.0
+
+
+def reset_ollama_circuit_breaker(base_url: str | None = None):
+    with _OLLAMA_CB_LOCK:
+        if base_url is None:
+            _OLLAMA_UNREACHABLE_UNTIL.clear()
+        else:
+            _OLLAMA_UNREACHABLE_UNTIL.pop(str(base_url).rstrip("/"), None)
+
+
+def _is_ollama_circuit_open(base: str) -> bool:
+    key = str(base).rstrip("/")
+    now = time.monotonic()
+    with _OLLAMA_CB_LOCK:
+        until = _OLLAMA_UNREACHABLE_UNTIL.get(key, 0.0)
+        if until > now:
+            return True
+        if until > 0.0:
+            _OLLAMA_UNREACHABLE_UNTIL.pop(key, None)
+    return False
+
+
+def _trip_ollama_circuit(base: str, cooldown_s: float = _OLLAMA_CB_COOLDOWN_S):
+    key = str(base).rstrip("/")
+    with _OLLAMA_CB_LOCK:
+        _OLLAMA_UNREACHABLE_UNTIL[key] = time.monotonic() + max(5.0, float(cooldown_s))
+
+
+def _clear_ollama_circuit(base: str):
+    key = str(base).rstrip("/")
+    with _OLLAMA_CB_LOCK:
+        _OLLAMA_UNREACHABLE_UNTIL.pop(key, None)
 
 
 def fetch_local_embedding(
@@ -47,7 +83,7 @@ def fetch_local_embedding(
     *,
     base_url: str = DEFAULT_OLLAMA_URL,
     model: str = DEFAULT_EMBED_MODEL,
-    timeout: float = 5.0,
+    timeout: float = 2.5,
 ) -> list[float] | None:
     clean = " ".join(str(text or "").split())[:600]
     if not clean:
@@ -55,6 +91,8 @@ def fetch_local_embedding(
     try:
         base = _validate_http_url(base_url or DEFAULT_OLLAMA_URL)
     except ValueError:
+        return None
+    if _is_ollama_circuit_open(base):
         return None
     for endpoint, payload in (
         (f"{base}/api/embed", {"model": model, "input": clean}),
@@ -67,12 +105,21 @@ def fetch_local_embedding(
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=max(1.5, float(timeout))) as resp:
+            with urllib.request.urlopen(req, timeout=max(0.8, float(timeout))) as resp:
                 body = _read_bounded_json(resp)
+            _clear_ollama_circuit(base)
             if isinstance(body.get("embeddings"), list) and body["embeddings"] and isinstance(body["embeddings"][0], list):
                 return [float(x) for x in body["embeddings"][0]]
             if isinstance(body.get("embedding"), list) and body["embedding"]:
                 return [float(x) for x in body["embedding"]]
+        except urllib.error.HTTPError as herr:
+            _clear_ollama_circuit(base)
+            if herr.code in (404, 405):
+                continue
+            return None
+        except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionRefusedError, OSError):
+            _trip_ollama_circuit(base)
+            return None
         except Exception:
             continue
     return None
@@ -91,6 +138,8 @@ def call_local_freeform_json(
     try:
         base = _validate_http_url(base_url or DEFAULT_OLLAMA_URL)
     except ValueError:
+        return None
+    if _is_ollama_circuit_open(base):
         return None
     is_openai = base.endswith("/v1") or "/v1/chat/completions" in base
     url = base if "/chat/completions" in base or "/api/chat" in base else (
@@ -121,6 +170,10 @@ def call_local_freeform_json(
         )
         with urllib.request.urlopen(req, timeout=max(4.0, float(timeout))) as resp:
             body = _read_bounded_json(resp)
+        _clear_ollama_circuit(base)
+    except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionRefusedError, OSError):
+        _trip_ollama_circuit(base)
+        return None
     except Exception:
         return None
     raw_txt = ""

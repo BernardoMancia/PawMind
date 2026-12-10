@@ -37,6 +37,7 @@ a = Analysis(
     hiddenimports=[
         "win32timezone",
         "PySide6.QtMultimedia",
+        "PySide6.QtNetwork",
         "pawmind.body.furry_face",
         "pawmind.core.assistant_mode",
         "pawmind.core.autonomy",
@@ -56,6 +57,7 @@ a = Analysis(
         "pawmind.plataforma.cuda_driver",
         "pawmind.plataforma.cuda_loader",
         "pawmind.plataforma.mic_listener",
+        "pawmind.plataforma.single_instance",
         "pawmind.plataforma.user_identity",
         "pawmind.services.hybrid_cortex",
         "pawmind.services.music_player",

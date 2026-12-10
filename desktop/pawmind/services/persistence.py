@@ -23,6 +23,7 @@ class PersistenceService:
         self._plus_lock = threading.Lock()
         self._plus_inflight = False
         self._plus_pending_tasks: list[tuple] | None = None
+        self._plus_debounce_timer = None
 
     def _collect_plus_tasks(self) -> list[tuple]:
         app = self.app
@@ -53,56 +54,79 @@ class PersistenceService:
                 tasks.append((pcs.news_radar.path, copy.deepcopy(pcs.news_radar.to_dict()), pcs.news_radar, True, None))
         return tasks
 
+    def _schedule_plus_flush(self):
+        app = self.app
+        if getattr(app, "wiping", False):
+            return
+        try:
+            tasks = self._collect_plus_tasks()
+        except Exception as err:
+            log(f"[plus] erro ao preparar salvamento assíncrono: {err}")
+            return
+        with self._plus_lock:
+            self._plus_pending_tasks = tasks
+            if self._plus_inflight:
+                return
+            self._plus_inflight = True
+
+        def _flush_plus():
+            try:
+                while True:
+                    with self._plus_lock:
+                        batch = self._plus_pending_tasks
+                        self._plus_pending_tasks = None
+                        if batch is None:
+                            self._plus_inflight = False
+                            return
+                    for dst, data, owner, keep_bak, indent in batch:
+                        if getattr(app, "wiping", False):
+                            with self._plus_lock:
+                                self._plus_inflight = False
+                                self._plus_pending_tasks = None
+                            return
+                        try:
+                            write_json(dst, data, indent=indent, keep_backup=keep_bak)
+                            if owner is not None:
+                                owner.dirty = False
+                        except Exception as err:
+                            if owner is not None:
+                                owner.dirty = True
+                            log(f"[plus] erro ao salvar assíncrono ({dst}): {err}")
+            except Exception:
+                with self._plus_lock:
+                    self._plus_inflight = False
+
+        try:
+            self.executor.submit(_flush_plus)
+        except RuntimeError:
+            with self._plus_lock:
+                self._plus_inflight = False
+                self._plus_pending_tasks = None
+
     def save_plus_state(self, sync: bool = False):
         app = self.app
         if getattr(app, "wiping", False):
             return
         if not sync and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             try:
-                tasks = self._collect_plus_tasks()
-            except Exception as err:
-                log(f"[plus] erro ao preparar salvamento assíncrono: {err}")
+                from PySide6.QtCore import QTimer
+
+                if self._plus_debounce_timer is None:
+                    t = QTimer(app)
+                    t.setSingleShot(True)
+                    t.timeout.connect(self._schedule_plus_flush)
+                    self._plus_debounce_timer = t
+                if not self._plus_debounce_timer.isActive():
+                    self._plus_debounce_timer.start(1500)
                 return
-            with self._plus_lock:
-                self._plus_pending_tasks = tasks
-                if self._plus_inflight:
-                    return
-                self._plus_inflight = True
-
-            def _flush_plus():
-                try:
-                    while True:
-                        with self._plus_lock:
-                            batch = self._plus_pending_tasks
-                            self._plus_pending_tasks = None
-                            if batch is None:
-                                self._plus_inflight = False
-                                return
-                        for dst, data, owner, keep_bak, indent in batch:
-                            if getattr(app, "wiping", False):
-                                with self._plus_lock:
-                                    self._plus_inflight = False
-                                    self._plus_pending_tasks = None
-                                return
-                            try:
-                                write_json(dst, data, indent=indent, keep_backup=keep_bak)
-                                if owner is not None:
-                                    owner.dirty = False
-                            except Exception as err:
-                                if owner is not None:
-                                    owner.dirty = True
-                                log(f"[plus] erro ao salvar assíncrono ({dst}): {err}")
-                except Exception:
-                    with self._plus_lock:
-                        self._plus_inflight = False
-
+            except Exception:
+                self._schedule_plus_flush()
+                return
+        if self._plus_debounce_timer is not None:
             try:
-                self.executor.submit(_flush_plus)
-                return
-            except RuntimeError:
-                with self._plus_lock:
-                    self._plus_inflight = False
-                    self._plus_pending_tasks = None
+                self._plus_debounce_timer.stop()
+            except Exception:
+                pass
         try:
             app.pet_paths.base.mkdir(parents=True, exist_ok=True)
             write_json(app.pet_paths.care, app.care.snapshot())
@@ -168,13 +192,11 @@ class PersistenceService:
             return
         try:
             tasks = []
-            if getattr(app.brain, "dirty", True):
-                if hasattr(app.brain, "to_state_dict"):
-                    nw = getattr(app, "neural_worker", None)
-                    brain_payload = nw.sync_call(app.brain.to_state_dict) if nw is not None else app.brain.to_state_dict()
-                    tasks.append((str(app.state_file), brain_payload, app.brain, True, None))
-                else:
-                    app.brain.save(str(app.state_file))
+            save_brain_bg = bool(getattr(app.brain, "dirty", True) and hasattr(app.brain, "to_state_dict"))
+            brain_ref = app.brain if save_brain_bg else None
+            brain_dst = str(app.state_file)
+            if getattr(app.brain, "dirty", True) and not hasattr(app.brain, "to_state_dict"):
+                app.brain.save(brain_dst)
             now_wall = time.time()
             tasks.append((
                 app.pet_paths.drives,
@@ -257,6 +279,14 @@ class PersistenceService:
 
         def _flush_bg():
             try:
+                if brain_ref is not None and not app.wiping:
+                    try:
+                        payload = brain_ref.to_state_dict()
+                        write_json(brain_dst, payload, indent=None, keep_backup=True)
+                        brain_ref.dirty = False
+                    except Exception as err:
+                        brain_ref.dirty = True
+                        log(f"[app] erro ao salvar cérebro assíncrono ({brain_dst}): {err}")
                 for dst, data, owner, keep_bak, indent in tasks:
                     if app.wiping:
                         return

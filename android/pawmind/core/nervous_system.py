@@ -1436,6 +1436,10 @@ class LIFBrain(Brain):
         self._bin = np.zeros(self.N, dtype=bool)
         self._lock = threading.RLock()
         self._thresh = np.empty(self.Nl, dtype=np.float32)
+        self._no_sens_row = np.ones(Ns, dtype=np.float32)
+        self._snap_motor = {name: 0.0 for name in self.motor_names}
+        self._snap_rates = {p["name"]: 0.0 for p in self.pools}
+        self._snap_nm = {name: 0.0 for name in NEUROMODULATORS}
 
     def raster_snapshot(self):
         with self._lock:
@@ -1493,6 +1497,55 @@ class LIFBrain(Brain):
                 sl = slice(p["start"], p["start"] + p["n"])
                 self.s_prob[sl] = self.s_rate[sl] * np.float32(level * 0.001)
 
+    def _propagate_active(self, active):
+        Ns = self.Ns
+        Nl = self.Nl
+        v = self.v
+        row_cols = self._row_cols
+        row_vals = self._row_vals
+        k_sens = int(np.searchsorted(active, Ns))
+        if k_sens:
+            pre_gain = self.pre_gain
+            for u in active[:k_sens].tolist():
+                rc = row_cols[u]
+                if rc.size:
+                    g = pre_gain[u]
+                    if g == 1.0:
+                        v[rc] += row_vals[u]
+                    else:
+                        v[rc] += row_vals[u] * g
+        lif_act = active[k_sens:]
+        n_lif = lif_act.size
+        if n_lif:
+            if n_lif <= 8:
+                for u in lif_act.tolist():
+                    rc = row_cols[u]
+                    if rc.size:
+                        v[rc] += row_vals[u]
+            else:
+                indptr = self.csr_indptr
+                csr_indices = self.csr_indices
+                csr_data = self.csr_data
+                splits = np.flatnonzero(np.diff(lif_act) != 1) + 1
+                if splits.size == 0:
+                    s0 = int(indptr[lif_act[0]])
+                    e0 = int(indptr[lif_act[-1] + 1])
+                    if e0 > s0:
+                        v += np.bincount(csr_indices[s0:e0], weights=csr_data[s0:e0], minlength=Nl).astype(np.float32)
+                else:
+                    starts = np.empty(splits.size + 1, dtype=np.intp)
+                    ends = np.empty(splits.size + 1, dtype=np.intp)
+                    starts[0] = lif_act[0]
+                    starts[1:] = lif_act[splits]
+                    ends[:-1] = lif_act[splits - 1] + 1
+                    ends[-1] = lif_act[-1] + 1
+                    p0 = indptr[starts]
+                    p1 = indptr[ends]
+                    cols = np.concatenate([csr_indices[a0:b0] for a0, b0 in zip(p0.tolist(), p1.tolist())])
+                    if cols.size:
+                        vals = np.concatenate([csr_data[a0:b0] for a0, b0 in zip(p0.tolist(), p1.tolist())])
+                        v += np.bincount(cols, weights=vals, minlength=Nl).astype(np.float32)
+
     def _substep(self, noise_row=None, sens_row=None):
         rng = self.rng
         Ns = self.Ns
@@ -1501,50 +1554,7 @@ class LIFBrain(Brain):
         v = self.v
         v *= self.decay
         if active.size:
-            row_cols = self._row_cols
-            row_vals = self._row_vals
-            k_sens = int(np.searchsorted(active, Ns))
-            if k_sens:
-                pre_gain = self.pre_gain
-                for u in active[:k_sens].tolist():
-                    rc = row_cols[u]
-                    if rc.size:
-                        g = pre_gain[u]
-                        if g == 1.0:
-                            v[rc] += row_vals[u]
-                        else:
-                            v[rc] += row_vals[u] * g
-            lif_act = active[k_sens:]
-            n_lif = lif_act.size
-            if n_lif:
-                if n_lif <= 12:
-                    for u in lif_act.tolist():
-                        rc = row_cols[u]
-                        if rc.size:
-                            v[rc] += row_vals[u]
-                else:
-                    indptr = self.csr_indptr
-                    csr_indices = self.csr_indices
-                    csr_data = self.csr_data
-                    splits = np.flatnonzero(np.diff(lif_act) != 1) + 1
-                    if splits.size == 0:
-                        s0 = int(indptr[lif_act[0]])
-                        e0 = int(indptr[lif_act[-1] + 1])
-                        if e0 > s0:
-                            v += np.bincount(csr_indices[s0:e0], weights=csr_data[s0:e0], minlength=Nl).astype(np.float32)
-                    else:
-                        starts = np.empty(splits.size + 1, dtype=np.intp)
-                        ends = np.empty(splits.size + 1, dtype=np.intp)
-                        starts[0] = lif_act[0]
-                        starts[1:] = lif_act[splits]
-                        ends[:-1] = lif_act[splits - 1] + 1
-                        ends[-1] = lif_act[-1] + 1
-                        p0 = indptr[starts]
-                        p1 = indptr[ends]
-                        cols = np.concatenate([csr_indices[a0:b0] for a0, b0 in zip(p0.tolist(), p1.tolist())])
-                        if cols.size:
-                            vals = np.concatenate([csr_data[a0:b0] for a0, b0 in zip(p0.tolist(), p1.tolist())])
-                            v += np.bincount(cols, weights=vals, minlength=Nl).astype(np.float32)
+            self._propagate_active(active)
 
         if noise_row is not None:
             v += noise_row
@@ -1577,12 +1587,21 @@ class LIFBrain(Brain):
         self.spikes[:Ns] = s_fired
         self.spikes[Ns:] = fired
 
-        self.trace *= np.float32(TRACE_DECAY)
         new_active = np.flatnonzero(self.spikes)
         self._active_idx = new_active
+        if self.recording:
+            self.trace *= np.float32(TRACE_DECAY)
+            if new_active.size:
+                self.trace[new_active] = np.float32(1.0)
         if new_active.size:
-            self.trace[new_active] = np.float32(1.0)
             self.pool_counts += np.bincount(self._neuron_pool[new_active], minlength=self._num_pools)
+
+    def _refresh_read_snapshots(self):
+        pr = self.pool_rate
+        pidx = self._pool_index
+        self._snap_motor = {name: float(pr[pidx[name]]) for name in self.motor_names}
+        self._snap_rates = {p["name"]: float(pr[i]) for i, p in enumerate(self.pools)}
+        self._snap_nm = {name: round(self._safe_rate(name), 2) for name in NEUROMODULATORS}
 
     def step(self, dt_ms):
         with self._lock:
@@ -1596,7 +1615,7 @@ class LIFBrain(Brain):
             else:
                 noise_batch = None
                 sens_batch = None
-            no_sens_row = np.ones(self.Ns, dtype=np.float32) if not has_sens else None
+            no_sens_row = self._no_sens_row if not has_sens else None
             for i in range(n):
                 self._substep(
                     noise_batch[i] if noise_batch is not None else None,
@@ -1614,15 +1633,16 @@ class LIFBrain(Brain):
             self.pool_rate = self.pool_rate + alpha * (rate - self.pool_rate)
             self.pool_counts.fill(0.0)
             self.time_ms += n
+            self._refresh_read_snapshots()
 
     def motor_activity(self):
-        return {name: float(self.pool_rate[self._pool_index[name]]) for name in self.motor_names}
+        return dict(self._snap_motor)
 
     def pool_rates(self):
-        return {p["name"]: float(self.pool_rate[i]) for i, p in enumerate(self.pools)}
+        return dict(self._snap_rates)
 
     def neuromodulator_rates(self):
-        return {name: round(self._safe_rate(name), 2) for name in NEUROMODULATORS}
+        return dict(self._snap_nm)
 
     def efficacy(self):
         out = {}
@@ -1948,6 +1968,7 @@ class LIFBrain(Brain):
             if "time_ms" in state:
                 self.time_ms = max(0.0, float(state["time_ms"]))
             self._apply_learning(full=True)
+            self._refresh_read_snapshots()
             return True
 
     def snapshot(self):

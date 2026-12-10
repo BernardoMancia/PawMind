@@ -193,7 +193,7 @@ def ensure_always_on_top(
     if sys.platform != "win32" or not hwnd:
         return False
     target = int(hwnd)
-    if not force and is_window_topmost(target) and not has_obstructing_window_above(target, exclude_hwnds):
+    if is_window_topmost(target) and not has_obstructing_window_above(target, exclude_hwnds):
         return True
     return set_always_on_top(target, exclude_hwnds=exclude_hwnds, reassert_if_behind=True)
 

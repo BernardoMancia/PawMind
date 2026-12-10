@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versão-1.1.0-38bdf8?style=for-the-badge" alt="Versão 1.1.0" />
+  <img src="https://img.shields.io/badge/Versão-1.1.1-38bdf8?style=for-the-badge" alt="Versão 1.1.1" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Android-22c55e?style=for-the-badge" alt="Windows e Android" />
   <img src="https://img.shields.io/badge/Visual-Corpo%20Inteiro%20Furry%20Animado-f472b6?style=for-the-badge" alt="Corpo Inteiro Furry Animado" />
   <img src="https://img.shields.io/badge/Privacidade-Zero%20Memória%20no%20Git-a855f7?style=for-the-badge" alt="Zero Memória no Git" />
@@ -34,7 +34,7 @@
 
 ---
 
-## 📸 Screenshots Reais (PawMind v1.1.0 em Execução)
+## 📸 Screenshots Reais (PawMind v1.1.1 em Execução)
 
 ### 1. Mascote Furry de Corpo Inteiro na Área de Trabalho (Assistente + Jetpack)
 <p align="center">

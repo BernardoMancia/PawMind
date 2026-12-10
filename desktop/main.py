@@ -1,3 +1,8 @@
+import os
+
+for _env_k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    os.environ.setdefault(_env_k, "1")
+
 import argparse
 import sys
 import traceback
@@ -12,6 +17,7 @@ from pawmind.app import PawMindApp
 from pawmind.log import log
 from pawmind.paths import Paths
 from pawmind.plataforma.autostart import set_autostart
+from pawmind.plataforma.single_instance import SingleInstanceGuard
 from pawmind.settings_store import SettingsStore
 from pawmind.ui.onboarding import Onboarding
 from pawmind.ui.ui import SettingsDialog, face_icon
@@ -45,10 +51,23 @@ def main():
     parser.add_argument("--direto", action="store_true", help="pula a tela inicial")
     parser.add_argument("--screensaver", action="store_true", help="abre direto no Modo Descanso animado")
     parser.add_argument("--sair-em", type=float, default=0.0, help="fecha sozinho após N segundos (teste)")
+    parser.add_argument("--multi-instancia", action="store_true", help="permite abrir múltiplas instâncias")
     args = parser.parse_args()
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+
+    allow_multi = (
+        bool(args.multi_instancia)
+        or args.sair_em > 0
+        or os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen"
+        or os.environ.get("PAWMIND_ALLOW_MULTI", "") == "1"
+    )
+    instance_guard = None
+    if not allow_multi:
+        instance_guard = SingleInstanceGuard()
+        if not instance_guard.try_acquire():
+            return 0
 
     paths = Paths()
     log_module.setup(paths.log)
@@ -76,17 +95,25 @@ def main():
 
         dialog.wipe_all.connect(apagar_tudo)
         if dialog.exec() != QDialog.Accepted or apagado:
+            if instance_guard is not None:
+                instance_guard.release()
             return 0
         store.update(pending)
         if store.perms.get("iniciar_windows"):
             set_autostart(True)
 
     pet_app = PawMindApp(store, paths)
+    if instance_guard is not None:
+        instance_guard.set_activate_callback(pet_app.bring_to_front)
     if args.screensaver:
         QTimer.singleShot(150, pet_app.open_standby)
     if args.sair_em > 0:
         QTimer.singleShot(int(args.sair_em * 1000), pet_app.quit)
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        if instance_guard is not None:
+            instance_guard.release()
 
 
 if __name__ == "__main__":

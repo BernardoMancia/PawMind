@@ -29,6 +29,7 @@ from .body.brincadeira import Play
 from .body.cursor_play import CursorPlayController
 from .body.desenho_rosto import aparencia_de, aparencia_para_dict
 from .body.pet import PetWindow, cursor_pos
+from .body.pet_art import load_rig_parts
 from .body.pet_state import PetState
 from .body.toy import ToyTracker, bounce_off, push_from_cursor
 from .controle.interacao import InteracaoMixin
@@ -451,6 +452,11 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self.pet.has_umbrella = self.shop.has_item("guarda_chuva")
         self.pet.has_scarf = self.shop.has_item("cachecol")
         self.pet.star_fx_enabled = self.shop.has_item("efeito_estelar")
+        if self.pet.hd_art_enabled and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            try:
+                load_rig_parts(self.pet_id, self.paths.art)
+            except Exception:
+                pass
         self.duo = DuoController(
             self.paths,
             self.pet_id,
@@ -569,9 +575,9 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
 
         self.last_frame = time.monotonic()
         self.frame_timer = self._timer(16, self.frame)
-        self.think_timer = self._timer(125, self.think)
-        self._timer(500, self.scan_windows)
-        self._timer(500, self.sense)
+        self.think_timer = self._timer(160, self.think)
+        self.scan_timer = self._timer(850, self.scan_windows)
+        self.sense_timer = self._timer(750, self.sense)
         self._timer(SAVE_EVERY_MS, self.save_async)
         self._timer(EVOLVE_EVERY_MS, self.periodic_evolve)
         qapp = QGuiApplication.instance()
@@ -1008,8 +1014,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                         activity=self.activity,
                         energy=self.drives.energy,
                         neuromodulators=self.brain.neuromodulator_rates(),
-                        search_fn=self.hybrid_cortex.retrieve_semantic,
-                        remember_fn=lambda txt, tags="self_module": self.hybrid_cortex.remember_semantic(txt, kind="forged_mod", tags=tags),
+                        search_fn=lambda q, top_k=4: self.hybrid_cortex.retrieve_semantic(q, top_k=top_k, allow_remote_embed=False),
+                        remember_fn=lambda txt, tags="self_module": self.hybrid_cortex.remember_semantic_async(txt, kind="forged_mod", tags=tags),
                     ),
                     budget_ms=15.0,
                 )
@@ -1067,7 +1073,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             if self.plus_hub is not None and hasattr(self.plus_hub, "_refresh_reminders_tab"):
                 self.plus_hub._refresh_reminders_tab()
             return
-        self.hybrid_cortex.remember_semantic(f"Humano disse no microfone: {text}", kind="voice_chat", tags="microfone")
+        self.hybrid_cortex.remember_semantic_async(f"Humano disse no microfone: {text}", kind="voice_chat", tags="microfone")
         self.trigger_free_expression_now(user_request=f"O usuário falou no microfone para você: {text}")
 
     def _on_meme_feedback(self, spec: dict, liked: bool):
@@ -1177,8 +1183,16 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self._sensory_pulses["AGENCY_DRIVE"] = 0.85
         self.record_plus_event("free_expression", detail=f"Expressão livre: {act}")
         if text:
-            self.hybrid_cortex.remember_semantic(f"{self.nome} ({act}): {text}", kind="free_expr", tags=act)
-            self.cognitive.vector_memories_count = int(self.vector_memory.stats().get("count", 0))
+            self.hybrid_cortex.remember_semantic_async(
+                f"{self.nome} ({act}): {text}",
+                kind="free_expr",
+                tags=act,
+                on_done=lambda _rid: setattr(
+                    self.cognitive,
+                    "vector_memories_count",
+                    int(self.vector_memory.stats().get("count", 0)),
+                ),
+            )
 
         if act == "compose_combo":
             for sub in list(intent.get("steps") or [])[:3]:
@@ -1437,6 +1451,17 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
     def periodic_evolve(self) -> dict:
         if self._congelado():
             return {}
+        if self.neural_worker.active:
+            def _on_evolved(res):
+                if isinstance(res, dict) and self.debugging():
+                    log(f"[evolução] ciclo #{res.get('evolution_cycles')} · QI {res.get('iq')} · DNA {res.get('dna')}")
+
+            self.neural_worker.enqueue_call(
+                lambda: self.cognitive.periodic_evolve(self.brain, elapsed_min=EVOLVE_EVERY_MS / 60_000.0),
+                on_done=_on_evolved,
+            )
+            self.save_async()
+            return {}
         res = self.neural_worker.sync_call(
             lambda: self.cognitive.periodic_evolve(self.brain, elapsed_min=EVOLVE_EVERY_MS / 60_000.0)
         )
@@ -1547,6 +1572,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.perms.get("visao_tela_local", True)
             and not self.asleep
             and not self.fullscreen
+            and not self.keyboard_active
+            and self.idle_seconds >= 1.2
             and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
             and (now_s - self._last_local_vision_t) >= 90.0
         ):
@@ -1724,7 +1751,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         reward += self.castigo.punicao(now)
 
         if self.neural_worker.active:
-            step_ms = min(150, max(10, round(dt * 1000)))
+            max_step = 72 if (self.asleep or self.idle_seconds > 12.0) else 120
+            step_ms = min(max_step, max(16, round(dt * 1000)))
             self.neural_worker.submit(intensities, step_ms, reward, dt, self.prof["learn_rate"])
             motor = self.brain.motor_activity()
         else:
@@ -1783,9 +1811,15 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self.sleep.tick(now, body, self.in_flight, self.protest.stage, self.behavior.mission)
         if self.asleep and not self._was_asleep:
             self._was_asleep = True
-            self.neural_worker.sync_call(
-                lambda: self.cognitive.consolidate_sleep(self.brain, mood_label=self.pet_state.emotion)
-            )
+            mood_now = self.pet_state.emotion
+            if self.neural_worker.active:
+                self.neural_worker.enqueue_call(
+                    lambda: self.cognitive.consolidate_sleep(self.brain, mood_label=mood_now)
+                )
+            else:
+                self.neural_worker.sync_call(
+                    lambda: self.cognitive.consolidate_sleep(self.brain, mood_label=mood_now)
+                )
             self.record_plus_event("sleep_consolidate", detail="Consolidação sináptica e sonho v6")
             self.record_plus_event("dream_recalled", detail="Sonho gerado no descanso")
         elif not self.asleep:
@@ -1801,11 +1835,20 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         elif not caressing and self.sad.stage >= 2 and not self.asleep:
             self.emotion.force("triste", 0.3, now, PRIORITY["protesto"], reason=f"Saudade/tristeza acumulada (estágio {self.sad.stage})")
             emotion = self.emotion.update(motor, 0.0, self.prof, neuromodulators=nm_rates)
-        if (now - self._last_vram_eval_t) >= 4.0:
+        if (now - self._last_vram_eval_t) >= 8.0:
             self._last_vram_eval_t = now
-            snap_v = self.vram_orchestrator.evaluate(fullscreen=self.fullscreen, activity=self.activity, now=now)
-            if snap_v.get("gpu_active"):
-                self.record_plus_event("cuda_active", detail="CUDA Extremo ativo")
+            if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+                snap_v = self.vram_orchestrator.evaluate(fullscreen=self.fullscreen, activity=self.activity, now=now)
+                if snap_v.get("gpu_active"):
+                    self.record_plus_event("cuda_active", detail="CUDA Extremo ativo")
+            else:
+                self.vram_orchestrator.evaluate_async(
+                    fullscreen=self.fullscreen,
+                    activity=self.activity,
+                )
+                snap_v = self.vram_orchestrator.snapshot_fast()
+                if snap_v.get("gpu_active"):
+                    self.record_plus_event("cuda_active", detail="CUDA Extremo ativo")
         if hasattr(self, "mic_listener") and self.mic_listener.enabled:
             ms = self.mic_listener.snapshot()
             if ms.get("voice_active"):
@@ -1834,16 +1877,20 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
 
     def _adapt_think_rate(self):
         tt = getattr(self, "think_timer", None)
-        if tt is None:
-            return
+        st = getattr(self, "sense_timer", None)
+        sct = getattr(self, "scan_timer", None)
         if not self.pet.isVisible() or self.paused or self.fullscreen or self.asleep:
-            want_ms = 350
-        elif self.idle_seconds > 20.0 and self.pet.body.grounded and abs(self.pet.body.vx) < 4.0:
-            want_ms = 220
+            want_ms, want_sense, want_scan = 450, 1500, 1800
+        elif self.idle_seconds > 12.0 and self.pet.body.grounded and abs(self.pet.body.vx) < 4.0:
+            want_ms, want_sense, want_scan = 260, 1100, 1400
         else:
-            want_ms = 125
-        if tt.interval() != want_ms:
+            want_ms, want_sense, want_scan = 160, 750, 850
+        if tt is not None and tt.interval() != want_ms:
             tt.setInterval(want_ms)
+        if st is not None and st.interval() != want_sense:
+            st.setInterval(want_sense)
+        if sct is not None and sct.interval() != want_scan:
+            sct.setInterval(want_scan)
 
     def frame(self):
         now = time.monotonic()
@@ -2096,7 +2143,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         ft = getattr(self, "frame_timer", None)
         if ft is None:
             return
-        active = (
+        high_motion = (
             body.held
             or not body.grounded
             or abs(body.vx) > 4.0
@@ -2110,17 +2157,25 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             or now < getattr(self.pet, "_ninja_until", 0.0)
             or now < getattr(self.pet, "_portal_until", 0.0)
             or self.pet.is_cursor_chasing(now)
-            or bool(getattr(self.pet, "speaking", False))
             or self.laser_toy.isVisible()
             or self.treat_toy.isVisible()
             or self.inventory_ctl.mission is not None
         )
+        mid_motion = (
+            bool(getattr(self.pet, "speaking", False))
+            or now < getattr(self.pet, "_anim_until", 0.0)
+            or bool(getattr(self.pet, "_particles", None))
+        )
         if not self.pet.isVisible() or self.paused or self.fullscreen:
-            want_ms = 180
-        elif self.asleep or self.hide_ctl.hidden or not active:
-            want_ms = 50
-        else:
+            want_ms = 220
+        elif self.asleep or self.hide_ctl.hidden:
+            want_ms = 140
+        elif high_motion:
             want_ms = 16
+        elif mid_motion:
+            want_ms = 33
+        else:
+            want_ms = 66
         if ft.interval() != want_ms:
             ft.setInterval(want_ms)
 
@@ -2488,6 +2543,37 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
     def update_lockscreen_wallpaper(self, apply_os: bool = True, async_apply: bool = False) -> tuple[bool, str, str]:
         bs = self.brain.brain_stats()
         quote = smart_commentary(self.pet_id, self.activity, self.pet_state.emotion, self.cognitive)
+        if apply_os and async_apply:
+            target = self.paths.lockscreen_image
+            ap_copy = aparencia_de(aparencia_para_dict(self.pet.aparencia))
+            pet_nm = self.nome
+            emo_now = self.pet_state.emotion
+            iq_now = self.cognitive.iq_score()
+            stg_now = self.cognitive.cognitive_stage()
+            lvl_now = self.progression.level
+            neu_now = bs["neurons"]
+            syn_now = bs["synapses"]
+
+            def _bg_lockscreen():
+                try:
+                    p_img = render_lockscreen_image(
+                        target,
+                        pet_name=pet_nm,
+                        aparencia=ap_copy,
+                        emotion=emo_now,
+                        quote=quote,
+                        iq=iq_now,
+                        stage=stg_now,
+                        level=lvl_now,
+                        neurons=neu_now,
+                        synapses=syn_now,
+                    )
+                    apply_windows_lockscreen_wallpaper(p_img)
+                except Exception as err:
+                    log(f"[lockscreen] falha ao atualizar em segundo plano: {err}")
+
+            threading.Thread(target=_bg_lockscreen, name="lockscreen-worker", daemon=True).start()
+            return True, "Atualizando tela de bloqueio em segundo plano...", str(target)
         img_path = render_lockscreen_image(
             self.paths.lockscreen_image,
             pet_name=self.nome,
@@ -2502,14 +2588,6 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         )
         if not apply_os:
             return True, f"Prévia da tela bloqueada gerada em {img_path.name}", str(img_path)
-        if async_apply:
-            threading.Thread(
-                target=apply_windows_lockscreen_wallpaper,
-                args=(img_path,),
-                name="lockscreen-worker",
-                daemon=True,
-            ).start()
-            return True, "Atualizando tela de bloqueio em segundo plano...", str(img_path)
         ok, msg = apply_windows_lockscreen_wallpaper(img_path)
         return ok, msg, str(img_path)
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import os
 import threading
 
 from ..core.ai_chat import DEFAULT_EMBED_MODEL, DEFAULT_OLLAMA_MODEL, DEFAULT_OLLAMA_URL, call_local_freeform_json, fetch_local_embedding
@@ -32,7 +34,14 @@ class HybridCortexService:
         self.ai_enabled = bool(ai_enabled)
         self.composer = ProceduralExpressionComposer()
         self._busy_lock = threading.Lock()
+        self._rag_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pawmind-rag")
         self.last_intent: dict = {}
+
+    def shutdown(self):
+        try:
+            self._rag_executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
 
     def configure_ai(self, *, enabled: bool, ollama_url: str = "", chat_model: str = ""):
         self.ai_enabled = bool(enabled)
@@ -44,26 +53,51 @@ class HybridCortexService:
     def embed_text(self, text: str):
         if not self.ai_enabled:
             return None
-        return fetch_local_embedding(text, base_url=self.ollama_url, model=self.embed_model, timeout=15.0)
+        return fetch_local_embedding(text, base_url=self.ollama_url, model=self.embed_model, timeout=2.5)
 
-    def remember_semantic(self, text: str, *, kind: str = "episodic", tags: str = "") -> int:
+    def remember_semantic(self, text: str, *, kind: str = "episodic", tags: str = "", allow_remote_embed: bool = True) -> int:
         if self.vector_memory is None:
             return 0
+        use_remote = bool(self.ai_enabled and allow_remote_embed)
         return self.vector_memory.remember(
             text,
             kind=kind,
             tags=tags,
-            embed_fn=self.embed_text if self.ai_enabled else None,
-            model_name=self.embed_model if self.ai_enabled else "hash128",
+            embed_fn=self.embed_text if use_remote else None,
+            model_name=self.embed_model if use_remote else "hash128",
         )
 
-    def retrieve_semantic(self, query: str, top_k: int = 4) -> list[dict]:
+    def remember_semantic_async(self, text: str, *, kind: str = "episodic", tags: str = "", on_done=None) -> bool:
+        if self.vector_memory is None:
+            return False
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+            rid = self.remember_semantic(text, kind=kind, tags=tags, allow_remote_embed=False)
+            if callable(on_done):
+                on_done(rid)
+            return True
+
+        def _work():
+            try:
+                rid = self.remember_semantic(text, kind=kind, tags=tags, allow_remote_embed=True)
+                if callable(on_done):
+                    on_done(rid)
+            except Exception:
+                pass
+
+        try:
+            self._rag_executor.submit(_work)
+            return True
+        except RuntimeError:
+            return False
+
+    def retrieve_semantic(self, query: str, top_k: int = 4, *, allow_remote_embed: bool = True) -> list[dict]:
         if self.vector_memory is None:
             return []
+        use_remote = bool(self.ai_enabled and allow_remote_embed)
         return self.vector_memory.search(
             query,
             top_k=top_k,
-            embed_fn=self.embed_text if self.ai_enabled else None,
+            embed_fn=self.embed_text if use_remote else None,
         )
 
     def generate_free_expression(

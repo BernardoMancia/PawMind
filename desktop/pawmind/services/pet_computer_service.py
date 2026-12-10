@@ -43,9 +43,12 @@ class PetComputerService(QObject):
         self._busy_news = False
         self._busy_weather = False
         self._busy_quotes = False
-        self._last_health_t = 0.0
+        self._busy_health = False
+        boot_t = time.monotonic()
+        self._last_health_t = boot_t - 75.0
         self._last_weather_t = 0.0
-        self._last_news_poll_t = 0.0
+        self._last_news_poll_t = boot_t - 165.0
+        self._last_news_eval_t = boot_t
         self._last_health_alert_t = 0.0
         self.last_announced_article: dict | None = None
         self._closed = False
@@ -262,7 +265,7 @@ class PetComputerService(QObject):
             self.app.sound.play("coin")
             self.app.say(data.get("summary", ""), icon="💱", duration=6.5)
 
-    def check_health_now(self, announce_alerts: bool = False) -> dict:
+    def _collect_health_sample(self) -> dict:
         cpu_pct = ram_pct = disk_pct = battery_pct = None
         plugged = None
         try:
@@ -276,13 +279,37 @@ class PetComputerService(QObject):
                 plugged = bool(bat.power_plugged)
         except Exception:
             pass
-        data = evaluate_system_health(
+        return evaluate_system_health(
             cpu_pct=cpu_pct,
             ram_pct=ram_pct,
             disk_pct=disk_pct,
             battery_pct=battery_pct,
             plugged=plugged,
         )
+
+    def check_health_async(self, announce_alerts: bool = False):
+        if self._closed or self._busy_health:
+            return
+        self._busy_health = True
+
+        def _work():
+            try:
+                data = self._collect_health_sample()
+                data["_announce_alerts"] = bool(announce_alerts)
+                if not self._closed:
+                    self.health_updated.emit(data)
+            except Exception:
+                pass
+            finally:
+                self._busy_health = False
+
+        try:
+            self.executor.submit(_work)
+        except RuntimeError:
+            self._busy_health = False
+
+    def check_health_now(self, announce_alerts: bool = False) -> dict:
+        data = self._collect_health_sample()
         self.health = data
         self.health_updated.emit(data)
         now = time.monotonic()
@@ -293,7 +320,15 @@ class PetComputerService(QObject):
         return data
 
     def _on_health_ready(self, data: dict):
-        self.petos_output.emit("health", data.get("summary", ""))
+        if isinstance(data, dict):
+            announce = bool(data.pop("_announce_alerts", False))
+            self.health = data
+            self.petos_output.emit("health", data.get("summary", ""))
+            now = time.monotonic()
+            if announce and data.get("alerts") and (now - self._last_health_alert_t >= 300.0):
+                self._last_health_alert_t = now
+                self.app.sound.play("alert")
+                self.app.say(data["alerts"][0], icon="💻", duration=6.0)
 
     def compose_and_play(self) -> dict:
         mel = compose_melody(mood=self.app.pet_state.emotion)
@@ -422,7 +457,10 @@ class PetComputerService(QObject):
             return
         if app.perms.get("monitor_saude_pc", True) and (now - self._last_health_t >= 90.0):
             self._last_health_t = now
-            self.check_health_now(announce_alerts=True)
+            if self._is_offscreen():
+                self.check_health_now(announce_alerts=True)
+            else:
+                self.check_health_async(announce_alerts=True)
         if self._is_offscreen():
             return
         if app.perms.get("clima_tempo_real", True) and (now - self._last_weather_t >= 1800.0):
@@ -433,7 +471,8 @@ class PetComputerService(QObject):
             if now - self._last_news_poll_t >= refresh_gap or (not self.news_radar.articles and now - self._last_news_poll_t >= 180.0):
                 self._last_news_poll_t = now
                 self.refresh_news_async(announce=False)
-            elif self.news_radar.auto_announce and self.news_radar.articles:
+            elif self.news_radar.auto_announce and self.news_radar.articles and (now - self._last_news_eval_t >= 15.0):
+                self._last_news_eval_t = now
                 autonomy_lvl = str(app.plus_prefs.get("autonomy_level", "full"))
                 if autonomy_lvl == "manual" and self.news_radar.read_mode == "autonomous":
                     return
@@ -452,7 +491,14 @@ class PetComputerService(QObject):
                         receptivity=recep,
                         nerd_trait=nerd,
                         top_relevance=rel,
-                        blocked=(app.castigo.dentro or app.fullscreen or app.asleep or focus_on),
+                        blocked=(
+                            app.castigo.dentro
+                            or app.fullscreen
+                            or app.asleep
+                            or focus_on
+                            or bool(getattr(app, "keyboard_active", False))
+                            or (hasattr(app, "is_awaiting_user_response") and app.is_awaiting_user_response())
+                        ),
                     )
                     if decision["should_read"]:
                         self._activate_notebook("news")

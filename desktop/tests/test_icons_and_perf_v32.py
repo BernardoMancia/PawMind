@@ -83,8 +83,14 @@ def test_adaptive_frame_timer_throttles_when_idle_and_ramps_on_motion(buddy):
     buddy.pet.body.vy = 0.0
     buddy.ball.body.vx = 0.0
     buddy.ball.body.vy = 0.0
+    buddy.pet.speaking = False
     buddy._adapt_frame_rate(time.monotonic(), buddy.pet.body)
-    assert buddy.frame_timer.interval() == 50
+    assert buddy.frame_timer.interval() == 66
+
+    buddy.pet.speaking = True
+    buddy._adapt_frame_rate(time.monotonic(), buddy.pet.body)
+    assert buddy.frame_timer.interval() == 33
+    buddy.pet.speaking = False
 
     buddy.pet.body.vx = 180.0
     buddy._adapt_frame_rate(time.monotonic(), buddy.pet.body)

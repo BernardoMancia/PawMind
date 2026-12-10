@@ -359,7 +359,7 @@ class NativeCUDACortex:
         t0 = time.perf_counter()
         cu = self._cu
         self._check(cu.cuCtxSetCurrent(self._ctx), "SetCurrent")
-        steps = max(1, min(100, int(round(float(dt_ms) / 5.0))))
+        steps = max(1, min(16, int(round(float(dt_ms) / 8.0))))
         drive = max(0.02, min(0.95, float(sensory_drive)))
         decay = c_float(math.exp(-1.0 / 35.0))
         adapt_b = c_float(0.018)

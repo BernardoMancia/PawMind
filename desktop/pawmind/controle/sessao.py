@@ -238,6 +238,11 @@ class SessaoMixin:
                 self.focus_timer.stop()
             if hasattr(self, "persistence"):
                 self.persistence.shutdown()
+            if hasattr(self, "hybrid_cortex"):
+                try:
+                    self.hybrid_cortex.shutdown()
+                except Exception:
+                    pass
             if hasattr(self, "pet_computer_svc"):
                 self.pet_computer_svc.shutdown()
             if hasattr(self, "audio_listener"):

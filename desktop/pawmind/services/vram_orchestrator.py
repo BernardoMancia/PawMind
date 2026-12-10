@@ -62,6 +62,9 @@ class VRAMOrchestrator:
         self._last_telemetry: dict = {}
         self._last_reason = "Inicializando orquestrador de VRAM"
         self.transitions: list[dict] = []
+        self._eval_flag_lock = threading.Lock()
+        self._eval_inflight = False
+        self._cached_snap: dict = self._build_snapshot_unlocked()
 
     def _record_mode(self, new_mode: str, reason: str, now: float):
         if new_mode != self.mode:
@@ -204,20 +207,59 @@ class VRAMOrchestrator:
                 self._llm_active = max(0, self._llm_active - 1)
                 self._last_llm_at = time.monotonic() if now is None else float(now)
 
+    def evaluate_async(
+        self,
+        *,
+        fullscreen: bool = False,
+        activity: str = "IDLE",
+        active_process: str = "",
+        on_done=None,
+    ) -> bool:
+        with self._eval_flag_lock:
+            if self._eval_inflight:
+                return False
+            self._eval_inflight = True
+
+        def _worker():
+            try:
+                snap = self.evaluate(
+                    fullscreen=fullscreen,
+                    activity=activity,
+                    active_process=active_process,
+                )
+                if callable(on_done):
+                    on_done(snap)
+            except Exception:
+                pass
+            finally:
+                with self._eval_flag_lock:
+                    self._eval_inflight = False
+
+        threading.Thread(target=_worker, name="PawMindVRAMOrch", daemon=True).start()
+        return True
+
+    def _build_snapshot_unlocked(self) -> dict:
+        return {
+            "mode": self.mode,
+            "reason": self._last_reason,
+            "enabled": self.enabled,
+            "game_mode_guard": self.game_mode_guard_enabled,
+            "gpu_active": bool(self.backend.gpu_active),
+            "gpu_backend": self.backend.backend_name,
+            "gpu_neurons": int(self.backend.gpu_neurons),
+            "gpu_synapses": int(self.backend.gpu_synapses),
+            "gpu_vram_mb": float(self.backend.gpu_vram_mb),
+            "last_step_ms": float(self.backend.last_step_ms),
+            "last_release_ms": float(self.backend.last_release_ms),
+            "telemetry": dict(self._last_telemetry),
+            "transitions": list(self.transitions[-10:]),
+        }
+
+    def snapshot_fast(self) -> dict:
+        return dict(self._cached_snap)
+
     def snapshot(self) -> dict:
         with self._lock:
-            return {
-                "mode": self.mode,
-                "reason": self._last_reason,
-                "enabled": self.enabled,
-                "game_mode_guard": self.game_mode_guard_enabled,
-                "gpu_active": bool(self.backend.gpu_active),
-                "gpu_backend": self.backend.backend_name,
-                "gpu_neurons": int(self.backend.gpu_neurons),
-                "gpu_synapses": int(self.backend.gpu_synapses),
-                "gpu_vram_mb": float(self.backend.gpu_vram_mb),
-                "last_step_ms": float(self.backend.last_step_ms),
-                "last_release_ms": float(self.backend.last_release_ms),
-                "telemetry": dict(self._last_telemetry),
-                "transitions": list(self.transitions[-10:]),
-            }
+            snap = self._build_snapshot_unlocked()
+            self._cached_snap = snap
+            return dict(snap)

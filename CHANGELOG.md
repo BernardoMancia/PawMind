@@ -2,6 +2,27 @@
 
 Todas as mudanças notáveis do **PawMind** são documentadas neste arquivo.
 
+## [1.1.1] — 2026-12-10
+
+### Corrigido (Fim dos Travamentos & Otimização de Performance PC + Android)
+- **Zero Travamentos HTTP na UI (Circuit-Breaker Ollama + Memória Semântica Assíncrona):**
+  - Adicionado circuit-breaker thread-safe (`60s` de cooldown em falhas de conexão) em `core/ai_chat.py` (`fetch_local_embedding` e `call_local_freeform_json`), eliminando travamentos de `2–4s` quando o Ollama local não está em execução.
+  - `HybridCortexService.remember_semantic_async()` agora grava memórias semânticas/SQLite e embeddings em fila dedicada em segundo plano (`pawmind-rag`), mantendo a UI principal 100% livre de I/O de rede/disco; buscas síncronas da sandbox usam hash local instantâneo (`< 0,5 ms`).
+- **Orquestrador de VRAM & CUDA 100% Não-Bloqueante:**
+  - `VRAMOrchestrator.evaluate_async()` executa telemetria NVML, probe CUDA NVRTC, ativação/compilação PTX e liberação de VRAM em thread dedicada em segundo plano (`think()` lê `snapshot_fast()` em `< 0,3 ms`), eliminando congelamentos multi-segundo ao ativar/liberar GPU.
+  - Cache de `15s` no fallback `nvidia-smi` (`cuda_loader.py`) e ajuste de subpassos do driver nativo (`cuda_driver.py`) para reduzir stalls PCIe.
+- **Super Cérebro LIF v7 Sem Contenção de GIL/Lock:**
+  - `NeuralWorker` agora executa passos neurais em micro-chunks de `24 ms` com breve yield entre blocos e fila assíncrona `enqueue_call()` para evolução periódica e consolidação de sono.
+  - `LIFBrain` mantém snapshots atômicos de leitura lock-free (`motor_activity()`, `pool_rates()`, `neuromodulator_rates()` em `~0,001 ms`) e desliga decaimento de `trace` quando o Monitor Neural não está gravando.
+  - Limite padrão `OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1` no topo de `desktop/main.py`, cortando a explosão de threads pela metade (`61 → 30–36` threads).
+- **Eliminação de Spikes em `sense()`, `PetComputerService`, Persistência & Renderização:**
+  - `PetComputerService`: monitoramento de saúde (`psutil`) movido para thread assíncrona (`check_health_async`) e avaliação autônoma de manchetes limitada a cada `15s` (pico de `sense()` caiu de `74,2 ms` para **`0,27 ms`** — 275× mais rápido!).
+  - `PersistenceService`: serialização do cérebro (`to_state_dict()`) movida para a thread de I/O `pawmind-io` (zero bloqueio na UI a cada 30s) e debounce de `1,5s` no `save_plus_state()` assíncrono; renderização da Tela de Bloqueio (`update_lockscreen_wallpaper`) movida integralmente para background quando `async_apply=True`.
+  - `pet_art.load_rig_parts()`: pré-escala otimizada das partes do rig articulado (`≤ 200 px`) + pré-aquecimento na inicialização (pico do `paintEvent` caiu de `53,6 ms` para **`3,19 ms`**) e taxa de quadros adaptativa em 4 faixas (`16 ms` em movimento intenso, `33 ms` falando/animando, `66 ms` repouso calmo, `140–220 ms` dormindo/oculto), reduzindo a CPU em repouso de `41,5%` para **`~9,9%`** de 1 núcleo.
+  - `zorder.ensure_always_on_top()`: evita chamadas redundantes `SetWindowPos` ao DWM quando a janela já está no topo sem obstruções.
+- **Guarda de Instância Única (`SingleInstanceGuard`):**
+  - Impede abrir múltiplas instâncias simultâneas do `PawMind.exe` por duplo-clique (evitando duplicar CPU/RAM/escrita de memória); ao tentar abrir uma segunda vez, traz o mascote já ativo para frente automaticamente (`--multi-instancia` disponível para testes).
+
 ## [1.1.0] — 2026-12-10
 
 ### Adicionado

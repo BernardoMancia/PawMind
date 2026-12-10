@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 
 
 def default_runtime_dir() -> Path:
@@ -58,6 +60,9 @@ class _NvmlUtilization(ctypes.Structure):
 
 _NVML_LIB = None
 _NVML_INITED = False
+_SMI_CACHE_LOCK = threading.Lock()
+_SMI_CACHE_TS = 0.0
+_SMI_CACHE_VAL: dict | None = None
 
 
 def _get_nvml():
@@ -129,6 +134,11 @@ def query_gpu_telemetry() -> dict:
                 }
         except Exception:
             pass
+    now_m = time.monotonic()
+    with _SMI_CACHE_LOCK:
+        if _SMI_CACHE_VAL is not None and (now_m - _SMI_CACHE_TS) < 15.0:
+            return dict(_SMI_CACHE_VAL)
+    result = base
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         res = subprocess.run(
@@ -141,7 +151,7 @@ def query_gpu_telemetry() -> dict:
         if res.returncode == 0 and res.stdout.strip():
             parts = [p.strip() for p in res.stdout.strip().splitlines()[0].split(",")]
             if len(parts) >= 5:
-                return {
+                result = {
                     "available": True,
                     "name": parts[0],
                     "total_mb": float(parts[1]),
@@ -153,7 +163,10 @@ def query_gpu_telemetry() -> dict:
                 }
     except Exception:
         pass
-    return base
+    with _SMI_CACHE_LOCK:
+        globals()["_SMI_CACHE_TS"] = now_m
+        globals()["_SMI_CACHE_VAL"] = dict(result)
+    return result
 
 
 def probe_cuda_backend(runtime_dir: Path | None = None) -> dict:

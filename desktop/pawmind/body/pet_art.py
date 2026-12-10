@@ -289,6 +289,16 @@ def load_rig_parts(
 
     rig_dir = folder / "rig" / aid
     parts: dict[str, QPixmap] = {}
+    max_dims = {
+        "head": 200,
+        "torso": 160,
+        "larm": 120,
+        "rarm": 120,
+        "lleg": 112,
+        "rleg": 112,
+        "lwing": 120,
+        "rwing": 120,
+    }
     if rig_dir.is_dir():
         for pname in ("head", "torso", "larm", "rarm", "lleg", "rleg", "lwing", "rwing"):
             fp = rig_dir / f"{pname}.png"
@@ -296,6 +306,9 @@ def load_rig_parts(
                 continue
             src = _load_source_image(fp)
             if src is not None and not src.isNull():
+                lim = max_dims.get(pname, 180)
+                if src.width() > lim or src.height() > lim:
+                    src = src.scaled(lim, lim, Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 parts[pname] = QPixmap.fromImage(src)
     _RIG_CACHE[cache_key] = parts
     while len(_RIG_CACHE) > _MAX_CACHE:

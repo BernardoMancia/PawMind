@@ -315,7 +315,8 @@ class PetWindow(QWidget):
         if self._last_pos != (nx, ny):
             self._last_pos = (nx, ny)
             self.move(nx, ny)
-        self.update()
+        if self.isVisible():
+            self.update()
 
     def paintEvent(self, _event):
         p = QPainter(self)

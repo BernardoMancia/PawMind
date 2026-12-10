@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import threading
+import time
+from collections import deque
 
 
 class NeuralWorker:
@@ -10,6 +12,7 @@ class NeuralWorker:
         self._mail_lock = threading.Lock()
         self._wake = threading.Event()
         self._pending: tuple | None = None
+        self._call_queue: deque = deque(maxlen=16)
         self._stop = False
         self._thread: threading.Thread | None = None
         self.steps_completed = 0
@@ -38,12 +41,22 @@ class NeuralWorker:
     ):
         job = (dict(intensities), int(max(1, min(200, step_ms))), float(reward), float(dt), float(learn_rate))
         if not self.active:
-            self._execute(self._brain, job)
+            self._execute(self._brain, job, chunked=False)
             return
         with self._mail_lock:
             if self._pending is not None:
                 self.dropped_jobs += 1
             self._pending = job
+        self._wake.set()
+
+    def enqueue_call(self, fn, on_done=None):
+        if not self.active:
+            res = self.sync_call(fn)
+            if callable(on_done):
+                on_done(res)
+            return
+        with self._mail_lock:
+            self._call_queue.append((fn, on_done))
         self._wake.set()
 
     def sync_call(self, fn):
@@ -59,27 +72,54 @@ class NeuralWorker:
         self.active = False
         with self._mail_lock:
             self._pending = None
+            self._call_queue.clear()
         self._wake.set()
         t = self._thread
         if t is not None and t.is_alive():
             t.join(timeout=max(0.1, float(timeout)))
         self._thread = None
 
-    def _execute(self, brain, job: tuple):
+    def _execute(self, brain, job: tuple, chunked: bool = True):
         if brain is None:
             return
         intensities, step_ms, reward, dt, learn_rate = job
         lock = getattr(brain, "_lock", None)
-        if lock is not None:
-            with lock:
+        if not chunked or step_ms <= 28:
+            if lock is not None:
+                with lock:
+                    brain.stimulate(intensities)
+                    brain.step(step_ms)
+                    if dt > 0.0:
+                        brain.learn(reward, dt, learn_rate)
+            else:
                 brain.stimulate(intensities)
                 brain.step(step_ms)
                 if dt > 0.0:
                     brain.learn(reward, dt, learn_rate)
+            self.steps_completed += 1
+            return
+
+        if lock is not None:
+            with lock:
+                brain.stimulate(intensities)
         else:
             brain.stimulate(intensities)
-            brain.step(step_ms)
-            if dt > 0.0:
+        remaining = int(step_ms)
+        while remaining > 0 and not self._stop:
+            chunk = 24 if remaining > 28 else remaining
+            if lock is not None:
+                with lock:
+                    brain.step(chunk)
+            else:
+                brain.step(chunk)
+            remaining -= chunk
+            if remaining > 0 and not self._stop:
+                time.sleep(0.0005)
+        if dt > 0.0 and not self._stop:
+            if lock is not None:
+                with lock:
+                    brain.learn(reward, dt, learn_rate)
+            else:
                 brain.learn(reward, dt, learn_rate)
         self.steps_completed += 1
 
@@ -88,13 +128,33 @@ class NeuralWorker:
             self._wake.wait(timeout=0.5)
             self._wake.clear()
             while not self._stop:
+                call_item = None
+                job = None
+                brain = None
                 with self._mail_lock:
-                    job = self._pending
                     brain = self._brain
-                    self._pending = None
+                    if self._call_queue:
+                        call_item = self._call_queue.popleft()
+                    elif self._pending is not None:
+                        job = self._pending
+                        self._pending = None
+                if call_item is not None:
+                    fn, on_done = call_item
+                    try:
+                        lock = getattr(brain, "_lock", None)
+                        if lock is not None:
+                            with lock:
+                                res = fn()
+                        else:
+                            res = fn()
+                        if callable(on_done):
+                            on_done(res)
+                    except Exception:
+                        pass
+                    continue
                 if job is None:
                     break
                 try:
-                    self._execute(brain, job)
+                    self._execute(brain, job, chunked=True)
                 except Exception:
                     pass
