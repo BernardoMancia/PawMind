@@ -1,0 +1,12 @@
+memory/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+
+*.tmp
+*.corrompido
+*.log
+scratch_*.py

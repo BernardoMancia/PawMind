@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DESKTOP_DIR = REPO_ROOT / "desktop"
+RELEASES_DIR = REPO_ROOT / "releases"
+
+SKIP_DIR_NAMES = {
+    "__pycache__",
+    ".pytest_cache",
+    ".venv",
+    "venv",
+    "build",
+    "dist",
+    "memory",
+    "tests",
+    "releases",
+    ".git",
+}
+SKIP_EXTS = {".pyc", ".pyo", ".db", ".sqlite", ".log", ".tmp"}
+
+
+def _read_version() -> str:
+    vf = REPO_ROOT / "VERSION"
+    return vf.read_text(encoding="utf-8").strip() if vf.is_file() else "1.0.0"
+
+
+def _copy_clean_tree(src: Path, dst: Path):
+    for root, dirs, files in os.walk(src):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIR_NAMES]
+        rel = Path(root).relative_to(src)
+        target_dir = dst / rel
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for fname in files:
+            fp = Path(root) / fname
+            if fp.suffix.lower() in SKIP_EXTS:
+                continue
+            shutil.copy2(fp, target_dir / fname)
+
+
+def _find_base_python_dir() -> Path:
+    base_prefix = Path(sys.base_prefix).resolve()
+    if (base_prefix / "python.exe").is_file() and (base_prefix / "python311.dll").is_file():
+        return base_prefix
+    cand = Path(sys.executable).resolve().parent
+    if (cand / "python.exe").is_file():
+        return cand
+    raise FileNotFoundError("Base Python 3.11 runtime not found.")
+
+
+def _copy_psf_python_runtime(dst_py: Path):
+    base = _find_base_python_dir()
+    dst_py.mkdir(parents=True, exist_ok=True)
+    for item in base.iterdir():
+        name_l = item.name.lower()
+        if item.is_file() and (
+            name_l in ("python.exe", "pythonw.exe", "vcruntime140.dll", "vcruntime140_1.dll", "python3.dll", "python311.dll", "libffi-8.dll", "libcrypto-3.dll", "libssl-3.dll", "sqlite3.dll")
+            or name_l.endswith(".cat")
+        ):
+            shutil.copy2(item, dst_py / item.name)
+    for sub in ("DLLs", "Lib"):
+        src_sub = base / sub
+        if not src_sub.is_dir():
+            continue
+        dst_sub = dst_py / sub
+        for root, dirs, files in os.walk(src_sub):
+            dirs[:] = [
+                d
+                for d in dirs
+                if d
+                not in {
+                    "__pycache__",
+                    "site-packages",
+                    "test",
+                    "tests",
+                    "idlelib",
+                    "tkinter",
+                    "turtledemo",
+                    "ensurepip",
+                    "venv",
+                    "pydoc_data",
+                    "lib2to3",
+                }
+            ]
+            rel = Path(root).relative_to(src_sub)
+            out_dir = dst_sub / rel
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for fname in files:
+                fl = fname.lower()
+                if fl.endswith((".pyc", ".pyo", ".pdb", ".lib")) or fl.startswith(("_tkinter", "tcl", "tk")):
+                    continue
+                shutil.copy2(Path(root) / fname, out_dir / fname)
+
+
+def _copy_venv_packages(dst_site: Path, exe_path: Path | None):
+    venv_site = DESKTOP_DIR / ".venv" / "Lib" / "site-packages"
+    if not venv_site.is_dir():
+        raise FileNotFoundError(f"Missing venv site-packages: {venv_site}")
+    dst_site.mkdir(parents=True, exist_ok=True)
+
+    keep_prefixes = (
+        "numpy",
+        "psutil",
+        "win32",
+        "pywin32",
+        "pywintypes",
+        "pythoncom",
+        "winrt",
+        "shiboken6",
+        "PySide6",
+    )
+    skip_qt_patterns = (
+        "webengine",
+        "pdf",
+        "quick",
+        "qml",
+        "3d",
+        "charts",
+        "datavisualization",
+        "graphs",
+        "designer",
+        "linguist",
+        "assistant",
+        "lupdate",
+        "lrelease",
+        "rcc",
+        "uic",
+        "qmlls",
+        "qmlformat",
+        "bluetooth",
+        "nfc",
+        "positioning",
+        "location",
+        "sensors",
+        "serialport",
+        "serialbus",
+        "sql",
+        "test",
+        "remoteobjects",
+        "scxml",
+        "statemachine",
+        "spatialaudio",
+        "texttospeech",
+        "httpserver",
+        "websockets",
+        "webchannel",
+        "dbus",
+        "openglwidgets",
+        "multimediawidgets",
+        "qt6opengl.dll",
+    )
+
+    for entry in venv_site.iterdir():
+        n = entry.name
+        nl = n.lower()
+        if nl.endswith((".dist-info", ".egg-info", ".pth")):
+            if nl == "pywin32.pth":
+                shutil.copy2(entry, dst_site / n)
+            continue
+        if not any(nl.startswith(pref.lower()) for pref in keep_prefixes):
+            continue
+        if entry.is_file():
+            shutil.copy2(entry, dst_site / n)
+            continue
+        for root, dirs, files in os.walk(entry):
+            dirs[:] = [
+                d
+                for d in dirs
+                if d != "__pycache__"
+                and not (nl == "pyside6" and any(sk in d.lower() for sk in ("qml", "translations", "examples", "include", "typesystems", "resources", "doc")))
+                and not (nl == "numpy" and d in ("tests", "testing", "f2py", "doc", "include"))
+            ]
+            rel = Path(root).relative_to(venv_site)
+            out_dir = dst_site / rel
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for fname in files:
+                fl = fname.lower()
+                if fl.endswith((".pyc", ".pyo", ".pyi", ".h", ".lib", ".pdb")):
+                    continue
+                if nl == "pyside6" and any(sk in fl for sk in skip_qt_patterns):
+                    continue
+                if nl == "pyside6" and fl.endswith(".exe"):
+                    continue
+                shutil.copy2(Path(root) / fname, out_dir / fname)
+
+
+def _write_launchers(stage_root: Path, version: str):
+    (stage_root / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+    pth_file = stage_root / "runtime" / "python" / "python311._pth"
+    pth_file.write_text(
+        "Lib\n"
+        "DLLs\n"
+        "site-packages\n"
+        "site-packages\\win32\n"
+        "site-packages\\win32\\lib\n"
+        "site-packages\\Pythonwin\n"
+        "..\\..\\app\n"
+        "import site\n",
+        encoding="utf-8",
+    )
+
+    (stage_root / "Iniciar_PawMind.bat").write_text(
+        "@echo off\r\n"
+        "setlocal\r\n"
+        "set \"ROOT=%~dp0\"\r\n"
+        "start \"\" \"%ROOT%runtime\\python\\pythonw.exe\" \"%ROOT%app\\main.py\" --direto %*\r\n",
+        encoding="utf-8",
+    )
+    (stage_root / "Iniciar_PawMind_Portatil.bat").write_text(
+        "@echo off\r\n"
+        "setlocal\r\n"
+        "set \"ROOT=%~dp0\"\r\n"
+        "set \"PAWMIND_DATA_DIR=%ROOT%dados_locais\"\r\n"
+        "start \"\" \"%ROOT%runtime\\python\\pythonw.exe\" \"%ROOT%app\\main.py\" --direto %*\r\n",
+        encoding="utf-8",
+    )
+    (stage_root / "Escolher_Mascote.bat").write_text(
+        "@echo off\r\n"
+        "setlocal\r\n"
+        "set \"ROOT=%~dp0\"\r\n"
+        "start \"\" \"%ROOT%runtime\\python\\pythonw.exe\" \"%ROOT%app\\main.py\" %*\r\n",
+        encoding="utf-8",
+    )
+    (stage_root / "LEIA-ME_PORTATIL.txt").write_text(
+        f"PawMind v{version} — Edicao Portatil (Windows 10/11)\r\n"
+        "===================================================\r\n\r\n"
+        "Como executar em qualquer computador:\r\n"
+        "1. Extraia este ZIP em qualquer pasta.\r\n"
+        "2. Clique em Iniciar_PawMind.bat (salva suas memorias em %LOCALAPPDATA%\\PawMind)\r\n"
+        "   OU em Iniciar_PawMind_Portatil.bat (salva tudo na pasta dados_locais/ ao lado do app).\r\n"
+        "3. Use Escolher_Mascote.bat para trocar entre Palacio, Lupy, Dokkie, Delphy e Luke.\r\n\r\n"
+        "Garantia Zero-Memoria: este pacote vem 100% limpo, sem nenhuma memoria pre-treinada.\r\n",
+        encoding="utf-8",
+    )
+
+
+def _verify_isolated_boot(zip_path: Path):
+    with tempfile.TemporaryDirectory(prefix="pawmind_port_verify_") as td:
+        tmp = Path(td)
+        extract_dir = tmp / "extracted"
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            bad = zf.testzip()
+            if bad is not None:
+                raise RuntimeError(f"ZIP CRC error in {bad}")
+            names = zf.namelist()
+            for n in names:
+                nl = n.lower().replace("\\", "/")
+                if "/memory/" in nl or nl.endswith(("nervous.json", "episodes.jsonl", "reminders.json", "cognitive_v3.json")):
+                    raise RuntimeError(f"Forbidden memory file found in portable ZIP: {n}")
+            zf.extractall(extract_dir)
+
+        root_entries = list(extract_dir.iterdir())
+        app_root = root_entries[0] if len(root_entries) == 1 and root_entries[0].is_dir() else extract_dir
+        py_exe = app_root / "runtime" / "python" / "python.exe"
+        main_py = app_root / "app" / "main.py"
+        data_dir = tmp / "isolated_data"
+        env = dict(os.environ)
+        env["PAWMIND_DATA_DIR"] = str(data_dir)
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        env.pop("PYTHONPATH", None)
+        proc = subprocess.run(
+            [str(py_exe), str(main_py), "--direto", "--sair-em", "2.5"],
+            cwd=str(app_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"Isolated portable boot failed ({proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
+        saved_files = [p for p in data_dir.rglob("*") if p.is_file()]
+        if not saved_files:
+            raise RuntimeError("Isolated portable boot did not initialize clean local data dir.")
+        print(f"PORTABLE_BOOT_OK exit=0 saved_files={len(saved_files)}")
+
+
+def build_portable_zip() -> Path:
+    version = _read_version()
+    RELEASES_DIR.mkdir(parents=True, exist_ok=True)
+    zip_name = f"PawMind_v{version}_Portatil.zip"
+    zip_path = RELEASES_DIR / zip_name
+    folder_name = f"PawMind_v{version}_Portatil"
+
+    with tempfile.TemporaryDirectory(prefix="pawmind_port_stage_") as td:
+        stage_root = Path(td) / folder_name
+        app_dir = stage_root / "app"
+        py_dir = stage_root / "runtime" / "python"
+        site_dir = py_dir / "site-packages"
+
+        _copy_clean_tree(DESKTOP_DIR / "pawmind", app_dir / "pawmind")
+        _copy_clean_tree(DESKTOP_DIR / "assets", app_dir / "assets")
+        _copy_clean_tree(DESKTOP_DIR / "pets", app_dir / "pets")
+        shutil.copy2(DESKTOP_DIR / "main.py", app_dir / "main.py")
+        shutil.copy2(REPO_ROOT / "VERSION", app_dir / "VERSION")
+        if (REPO_ROOT / "LICENSE").is_file():
+            shutil.copy2(REPO_ROOT / "LICENSE", stage_root / "LICENSE")
+        if (REPO_ROOT / "NOTICE.md").is_file():
+            shutil.copy2(REPO_ROOT / "NOTICE.md", stage_root / "NOTICE.md")
+
+        _copy_psf_python_runtime(py_dir)
+        exe_cand = RELEASES_DIR / f"PawMind_v{version}.exe"
+        _copy_venv_packages(site_dir, exe_cand if exe_cand.is_file() else None)
+        _write_launchers(stage_root, version)
+
+        if zip_path.exists():
+            zip_path.unlink()
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for root, _dirs, files in os.walk(stage_root):
+                for fname in files:
+                    fp = Path(root) / fname
+                    arc = fp.relative_to(stage_root.parent)
+                    zf.write(fp, arcname=str(arc))
+
+    _verify_isolated_boot(zip_path)
+    sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+    mb = zip_path.stat().st_size / (1024 * 1024)
+    print(f"PORTABLE_ZIP_OK={zip_path} ({mb:.1f} MB) SHA256={sha}")
+    return zip_path
+
+
+if __name__ == "__main__":
+    build_portable_zip()

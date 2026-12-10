@@ -1,0 +1,226 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+def versionFile = rootProject.file('../VERSION')
+def appVersion = versionFile.exists() ? versionFile.text.trim() : '1.0.0'
+def versionParts = appVersion.tokenize('.').collect { it.toInteger() }
+def baseVersionCode = (versionParts[0] * 100000) + (versionParts[1] * 1000) + (versionParts[2] * 10)
+
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def releaseStorePath = localProps.getProperty('RELEASE_STORE_FILE') ?: System.getenv('RELEASE_STORE_FILE')
+def releaseKeyAlias = localProps.getProperty('RELEASE_KEY_ALIAS') ?: System.getenv('RELEASE_KEY_ALIAS')
+def releaseStorePassword = localProps.getProperty('RELEASE_STORE_PASSWORD') ?: System.getenv('RELEASE_STORE_PASSWORD')
+def releaseKeyPassword = localProps.getProperty('RELEASE_KEY_PASSWORD') ?: System.getenv('RELEASE_KEY_PASSWORD')
+def hasReleaseKey = releaseStorePath && new File(releaseStorePath).isFile() && releaseKeyAlias && releaseStorePassword && releaseKeyPassword
+
+def generatedPythonDir = layout.buildDirectory.dir('generated-python')
+def generatedAssetsDir = layout.buildDirectory.dir('generated-pet-assets')
+
+android {
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+    namespace = 'com.manciastudios.pawmind'
+    compileSdk = 35
+    buildFeatures {
+        buildConfig = true
+    }
+    defaultConfig {
+        applicationId = 'com.manciastudios.pawmind'
+        minSdk = 26
+        targetSdk = 35
+        versionCode = baseVersionCode
+        versionName = appVersion
+    }
+    flavorDimensions += 'abi'
+    productFlavors {
+        universal {
+            dimension = 'abi'
+            isDefault = true
+            versionCode = baseVersionCode
+            ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64' }
+        }
+        arm64 {
+            dimension = 'abi'
+            versionCode = baseVersionCode + 1
+            ndk { abiFilters 'arm64-v8a' }
+        }
+        armeabi {
+            dimension = 'abi'
+            versionCode = baseVersionCode + 2
+            ndk { abiFilters 'armeabi-v7a' }
+        }
+        x86_64 {
+            dimension = 'abi'
+            versionCode = baseVersionCode + 3
+            ndk { abiFilters 'x86_64' }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = false
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.release
+            }
+        }
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            testLogging { showStandardStreams = true; exceptionFormat = "full" }
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    sourceSets {
+        main {
+            python.srcDir generatedPythonDir.get().asFile
+            assets.srcDir generatedAssetsDir.get().asFile
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.11'
+        pip { install 'numpy==1.26.2' }
+    }
+}
+
+def syncBrain = tasks.register('syncBrain', Sync) {
+    from(rootProject.file('pawmind')) {
+        into 'pawmind'
+        include '__init__.py', 'core/__init__.py'
+        include 'core/nervous_system.py', 'core/emotion.py', 'core/emotion_debug.py'
+        include 'core/homeostasis.py', 'core/motor.py'
+        include 'core/conditioning.py', 'core/episodic.py', 'core/protesto.py'
+        include 'core/care_state.py', 'core/progression.py', 'core/pet_studio.py'
+        include 'core/unified_backup.py', 'core/ai_chat.py', 'core/lan_sync.py'
+        include 'core/cognitive_brain.py', 'core/cognitive_v6_layers.py', 'core/cognitive_v7_layers.py', 'core/comedy_engine.py', 'core/minigames.py'
+        include 'core/inventory.py', 'core/shop.py', 'core/news_radar.py', 'core/pet_computer.py'
+        include 'core/autonomy.py', 'core/interactive_cards.py'
+        include 'core/music_composer.py', 'core/meme_engine.py', 'core/self_identity.py'
+        include 'core/vector_memory.py', 'core/self_module_forge.py', 'core/expression_planner.py'
+        include 'core/reminders.py', 'core/assistant_mode.py'
+        include 'ajustes.py'
+        include 'mathutil.py', 'store.py', 'log.py'
+        include 'config.py', 'paths.py'
+    }
+    if (versionFile.exists()) {
+        from(versionFile)
+    }
+    into generatedPythonDir
+}
+
+def syncPetAssets = tasks.register('syncPetAssets', Sync) {
+    def rootLicense = rootProject.file('../LICENSE')
+    from(rootLicense.exists() ? rootLicense : rootProject.file('LICENSE'))
+    from(rootProject.file('pets')) {
+        into 'pets'
+        include '*.json'
+    }
+    into generatedAssetsDir
+}
+
+tasks.named('preBuild').configure {
+    dependsOn syncBrain, syncPetAssets
+}
+tasks.configureEach {
+    if (name.toLowerCase().contains('python') && name != 'syncBrain') {
+        dependsOn syncBrain
+    }
+    if (name.startsWith('merge') && name.endsWith('Assets')) {
+        dependsOn syncPetAssets
+    }
+}
+
+def verifyApkPayload = { File apk, List<String> expectedAbis ->
+    if (!apk.isFile()) {
+        throw new GradleException("Expected APK missing: ${apk.absolutePath}")
+    }
+    new java.util.zip.ZipFile(apk).withCloseable { zip ->
+        def required = [
+            'assets/pets/palacio.json',
+            'assets/pets/lupy.json',
+            'assets/pets/dokkie.json',
+            'assets/pets/delphy.json',
+            'assets/pets/luke.json',
+            'assets/art/palacio-furry.png',
+            'assets/art/lupy-furry.png',
+            'assets/art/dokkie-furry.png',
+            'assets/art/delphy-furry.png',
+            'assets/art/luke-furry.png',
+            'assets/feed-catalog.json',
+            'assets/LICENSE',
+            'assets/chaquopy/app.imy',
+        ]
+        expectedAbis.each { abi -> required << "lib/${abi}/libpython3.11.so" }
+        required.each { path ->
+            if (zip.getEntry(path) == null) {
+                throw new GradleException("Required APK entry missing in ${apk.name}: $path")
+            }
+        }
+        def seeds = new HashSet()
+        ['palacio','lupy','dokkie','delphy','luke'].each { id ->
+            def definition = new groovy.json.JsonSlurper().parse(zip.getInputStream(zip.getEntry("assets/pets/${id}.json")))
+            if (!definition.nome || !(definition.seed instanceof Number) || !seeds.add(definition.seed)) {
+                throw new GradleException("Invalid or duplicated character definition: $id")
+            }
+        }
+        logger.lifecycle("PawMind v${appVersion} APK payload verified (${apk.name}): abis=${expectedAbis.join(',')}")
+    }
+}
+
+tasks.register('verifyDebugPayload') {
+    dependsOn 'assembleUniversalDebug'
+    doLast {
+        verifyApkPayload(
+            layout.buildDirectory.file('outputs/apk/universal/debug/app-universal-debug.apk').get().asFile,
+            ['armeabi-v7a', 'arm64-v8a', 'x86_64']
+        )
+    }
+}
+
+tasks.register('verifyReleasePayload') {
+    dependsOn 'assembleRelease'
+    doLast {
+        verifyApkPayload(
+            layout.buildDirectory.file('outputs/apk/universal/release/app-universal-release.apk').get().asFile,
+            ['armeabi-v7a', 'arm64-v8a', 'x86_64']
+        )
+        verifyApkPayload(
+            layout.buildDirectory.file('outputs/apk/arm64/release/app-arm64-release.apk').get().asFile,
+            ['arm64-v8a']
+        )
+        verifyApkPayload(
+            layout.buildDirectory.file('outputs/apk/armeabi/release/app-armeabi-release.apk').get().asFile,
+            ['armeabi-v7a']
+        )
+        verifyApkPayload(
+            layout.buildDirectory.file('outputs/apk/x86_64/release/app-x86_64-release.apk').get().asFile,
+            ['x86_64']
+        )
+    }
+}
+
+dependencies {
+    implementation 'com.google.zxing:core:3.5.3'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'net.sf.kxml:kxml2:2.3.0'
+}

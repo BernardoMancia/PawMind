@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import ast
+import io
+import re
+import subprocess
+import sys
+import tokenize
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+FORBIDDEN_PATH_PARTS = (
+    "/memory/",
+    "memory/",
+    "dados_portateis/",
+    "cuda_runtime/",
+    "voices/",
+    "custom_pets/",
+    "self_modules/",
+    "releases/",
+    "build_v",
+    ".venv/",
+    "__pycache__/",
+)
+
+FORBIDDEN_BASENAMES = {
+    "nervous.json",
+    "episodes.jsonl",
+    "vector_memory.json",
+    "vector_memory.npz",
+    "drives.json",
+    "progression.json",
+    "appearance.json",
+    "inventory.json",
+    "plus_prefs.json",
+    "permissions.json",
+    "reminders.json",
+    "assistant_state.json",
+    "routine.json",
+    "self_identity.json",
+    "self_modules_index.json",
+    "timeline.csv",
+    "daily_reports.json",
+    "shop.json",
+    "care.json",
+    "protest.json",
+    "sad_protest.json",
+    "conditioning.json",
+    "castigo.json",
+    "meme_state.json",
+    "ai_chat.json",
+    "news_cache.json",
+    "weather_cache.json",
+    "panels.json",
+    "local.properties",
+    ".env",
+}
+
+FORBIDDEN_EXTS = {".jks", ".keystore", ".pem", ".key", ".p12", ".pfx", ".exe", ".apk", ".aab", ".zip", ".rar", ".7z", ".db", ".sqlite", ".sqlite3", ".log"}
+
+SECRET_PATTERNS = (
+    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"gho_[A-Za-z0-9]{20,}"),
+    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"sk-[A-Za-z0-9]{20,}"),
+    re.compile(r"AIza[0-9A-Za-z_-]{30,}"),
+    re.compile(r"BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY"),
+    re.compile(r"82\.112\.245\.99"),
+)
+
+
+def _git_files(repo: Path) -> list[str]:
+    tracked = subprocess.check_output(["git", "ls-files"], cwd=repo, text=True).splitlines()
+    untracked = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], cwd=repo, text=True).splitlines()
+    seen: set[str] = set()
+    out: list[str] = []
+    for p in tracked + untracked:
+        norm = p.replace("\\", "/").strip()
+        if norm and norm not in seen:
+            seen.add(norm)
+            out.append(norm)
+    return out
+
+
+def audit_repository(repo: Path = ROOT, *, check_comments: bool = True) -> list[str]:
+    issues: list[str] = []
+    files = _git_files(repo)
+
+    for rel in files:
+        low = rel.lower()
+        base = Path(rel).name.lower()
+        ext = Path(rel).suffix.lower()
+
+        if any(part in low for part in FORBIDDEN_PATH_PARTS):
+            issues.append(f"MEMORIA_OU_BUILD_PROIBIDO: {rel}")
+            continue
+        if base in FORBIDDEN_BASENAMES or base.startswith("cognitive_v") and base.endswith(".json") or base.endswith("_nervous.json"):
+            issues.append(f"ARQUIVO_DE_MEMORIA_PROIBIDO: {rel}")
+            continue
+        if ext in FORBIDDEN_EXTS:
+            issues.append(f"BINARIO_OU_SEGREDO_PROIBIDO: {rel}")
+            continue
+
+        fp = repo / rel
+        if not fp.is_file() or fp.stat().st_size > 2_000_000:
+            continue
+        if ext in (".png", ".jpg", ".jpeg", ".ico", ".webp", ".gif", ".b64", ".jar"):
+            continue
+
+        try:
+            src = fp.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+
+        if rel != "tools/audit_clean_repo.py":
+            for pat in SECRET_PATTERNS:
+                if pat.search(src):
+                    issues.append(f"SEGREDO_DETECTADO em {rel}: {pat.pattern}")
+
+        if check_comments and ext == ".py":
+            try:
+                for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+                    if tok.type == tokenize.COMMENT:
+                        issues.append(f"PY_COMENTARIO em {rel}:{tok.start[0]}")
+                        break
+                tree = ast.parse(src)
+                for node in ast.walk(tree):
+                    if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                        if ast.get_docstring(node) is not None:
+                            issues.append(f"PY_DOCSTRING em {rel}:{getattr(node, 'lineno', 1)}")
+                            break
+            except Exception as exc:
+                issues.append(f"PY_SYNTAX_ERR em {rel}: {exc}")
+        elif check_comments and ext == ".java":
+            stripped = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', src)
+            m = re.search(r"//[^\n]*|/\*[\s\S]*?\*/", stripped)
+            if m:
+                ln = stripped[: m.start()].count("\n") + 1
+                issues.append(f"JAVA_COMENTARIO em {rel}:{ln}")
+
+    return issues
+
+
+def main() -> int:
+    issues = audit_repository(ROOT, check_comments=True)
+    if issues:
+        print(f"[AUDIT-FAIL] {len(issues)} problema(s) encontrado(s):")
+        for item in issues[:40]:
+            print("  -", item)
+        return 1
+    files = _git_files(ROOT)
+    print(f"[AUDIT-OK] {len(files)} arquivos verificados: 0 memorias aprendidas, 0 segredos, 0 comentarios/docstrings.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
