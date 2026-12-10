@@ -2,6 +2,19 @@
 
 Todas as mudanças notáveis do **PawMind** são documentadas neste arquivo.
 
+## [1.1.0] — 2026-12-10
+
+### Adicionado
+- **Mascotes Furry de Corpo Inteiro (PC + Android):** Todos os 5 personagens autorais (**Palacio Corleone**, **Lupy**, **Dokkie**, **Delphy** e **Luke**) foram atualizados de bustos para **ilustrações furry cel-shaded de corpo inteiro** (`1024×1024` RGBA transparente) divididas em **rigs articulados de 6 partes** (`head`, `torso`, `larm`, `rarm`, `lleg`, `rleg` — e **8 partes** para o Luke com asas articuladas `lwing` e `rwing`), além de fallback vetorial de corpo inteiro para pets customizados.
+- **Animação Articulada de Corpo Inteiro em Tempo Real:** Cinemática procedural (`compute_fullbody_pose`) para caminhada com passadas alternadas e balanço natural de braços/cabeça, **cauda animada exclusiva por espécie** (guaxinim listrada, lobo neon, husky, raposa chef e dragão), batida de asas do Luke, aceno com a pata levantada (`wave_hello`), comemoração, dança, voo com Jetpack, pose sentada relaxada e pose dormindo encolhida — idêntica no PC (`furry_face.py`) e no Android (`PetView.java`).
+- **Pausa Automática Quando Aguarda Resposta do Usuário:** O mascote agora **para de andar, cancela voos e senta-se atentamente** (`waiting_user`) sempre que abre um cartão interativo/enquete, lembrete, card de meme, balão com pergunta, escuta ativa do microfone ou aba de Chat/Lembretes; cartões pausam o temporizador automaticamente enquanto o mouse estiver sobre eles.
+
+### Melhorado
+- **Cadência Natural de Caminhada e Fala ("Melhor Momento"):**
+  - Eliminada a inquietação constante: intervalos de descanso realistas entre caminhadas (`12–26s` em `ativo`, `24–52s` em `calmo`, ampliados em `1,75×` quando você está digitando ou focado), sem resetar o temporizador de caminhada a cada mudança de humor.
+  - Novo **Governador Global de Fala Espontânea** (`_can_speak_ambient`): bloqueia comentários espontâneos durante digitação, foco, espera de resposta ou cooldown global (`180s` no modo `equilibrado`, `320s` no `calmo`), removendo o disparo duplicado de expressão livre em `think()` e mantendo respostas diretas (Chat, Microfone, Lembretes e cliques) 100% instantâneas.
+- **Acabamento Fino do Rig Facial:** Polimento final nos cantos da máscara de boca de Lupy e Delphy em zoom aproximado.
+
 ## [1.0.3] — 2026-12-10
 
 ### Corrigido

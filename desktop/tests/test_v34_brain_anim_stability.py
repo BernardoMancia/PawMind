@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import math
+from pathlib import Path
 import time
 
 import numpy as np
@@ -41,7 +42,7 @@ from pawmind.plataforma.user_identity import detect_pc_user_name, sanitize_human
 
 
 def test_version_is_3_4_0():
-    assert config.APP_VERSAO == "1.0.0"
+    assert config.APP_VERSAO == (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
 
 
 def test_upright_physics_never_locks_at_90_or_180():

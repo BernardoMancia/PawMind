@@ -7,10 +7,16 @@ from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainterPath, QPen, QP
 
 from ..ajustes import ZZZ_PERIODO as ZZZ_PERIOD, ZZZ_QUANTIDADE as ZZZ_COUNT
 
-from .furry_face import draw_organic_furry_overlay, draw_organic_furry_vector, rig_for_pet
-from .pet_art import load_pet_art, load_sprite_pack_frame, resolve_art_id
+from .furry_face import (
+    FULLBODY_RECT,
+    compute_fullbody_pose,
+    draw_organic_fullbody_pet,
+    draw_organic_furry_vector,
+    rig_for_pet,
+)
+from .pet_art import load_pet_art, load_rig_parts, load_sprite_pack_frame, resolve_art_id
 
-BODY_W, BODY_H = 120, 90
+BODY_W, BODY_H = 112, 134
 FRAME = QColor("#63e56f")
 SHELL = QColor("#101512")
 SCREEN = QColor("#171e19")
@@ -155,10 +161,25 @@ def draw_face(
     speaking=False,
     speech_phase=0.0,
     sprites_dir=None,
+    walk_vx=0.0,
+    walk_phase=0.0,
+    grounded=True,
+    flying=False,
+    held=False,
+    dancing=False,
+    waiting_user=False,
+    sitting=False,
+    anim="",
+    anim_prog=0.0,
+    anim_dir=1.0,
+    audio_groove=0.0,
+    audio_beat=0.0,
+    now_t=None,
 ):
     a = aparencia
     ac_map = dict(a.acessorios)
     art_pm = None
+    rig_parts: dict = {}
     sprite_pm = None
     baked: set[str] = set()
     art_id = ""
@@ -172,9 +193,33 @@ def draw_face(
     if sprite_pm is None and hd_art:
         art_id, baked = resolve_art_id(pet_id, a.acessorios)
         if art_id:
-            art_pm = load_pet_art(art_id, a.moldura, art_dir=art_dir)
+            rig_parts = load_rig_parts(art_id, art_dir=art_dir)
+            if not rig_parts:
+                art_pm = load_pet_art(art_id, a.moldura, art_dir=art_dir)
 
-    rig = rig_for_pet(art_id if art_pm is not None else "")
+    has_art = bool(rig_parts or art_pm is not None)
+    rig = rig_for_pet(art_id if has_art else "")
+    t_anim = float(jetpack_phase if now_t is None else now_t)
+    pose = compute_fullbody_pose(
+        now=t_anim,
+        emotion=emotion,
+        walk_vx=float(walk_vx),
+        walk_phase=float(walk_phase),
+        grounded=bool(grounded),
+        flying=bool(flying),
+        held=bool(held),
+        dancing=bool(dancing),
+        waiting_user=bool(waiting_user),
+        sitting=bool(sitting),
+        speaking=bool(speaking),
+        carinho=bool(carinho),
+        anim=str(anim or ""),
+        anim_prog=float(anim_prog),
+        anim_dir=float(anim_dir),
+        audio_groove=float(audio_groove),
+        audio_beat=float(audio_beat),
+        gaze=gaze,
+    )
 
     if purr_glow > 0.02:
         p.save()
@@ -182,36 +227,128 @@ def draw_face(
         glow_col.setAlpha(int(min(130, 45 + 75 * purr_glow)))
         p.setPen(Qt.NoPen)
         p.setBrush(glow_col)
-        rad = 68.0 + 8.0 * purr_glow
-        p.drawEllipse(QPointF(0, 0), rad, rad * 0.86)
+        rad = 70.0 + 8.0 * purr_glow
+        p.drawEllipse(QPointF(0, -4), rad, rad * 1.04)
         p.restore()
 
     if "aura_neon" in ac_map:
         _aura_neon(p, ac_map["aura_neon"])
     if "aura_singularidade" in ac_map:
         _aura_singularidade(p, ac_map["aura_singularidade"])
-    if "capa" in ac_map:
-        _capa(p, ac_map["capa"])
-    if "asas" in ac_map and "asas" not in baked:
-        _asas(p, ac_map["asas"])
-    if "asas_fotonicas" in ac_map:
-        _asas_fotonicas(p, ac_map["asas_fotonicas"])
-    if "jetpack" in ac_map:
-        _jetpack(p, ac_map["jetpack"], thrust=jetpack_thrust, phase=jetpack_phase)
+
+    def _draw_back_accessories():
+        if "capa" in ac_map:
+            p.save()
+            p.translate(0.0, 6.0)
+            p.scale(0.84, 0.92)
+            _capa(p, ac_map["capa"])
+            p.restore()
+        if "asas" in ac_map and "asas" not in baked:
+            p.save()
+            p.translate(0.0, 2.0)
+            p.scale(0.84, 0.84)
+            _asas(p, ac_map["asas"])
+            p.restore()
+        if "asas_fotonicas" in ac_map:
+            p.save()
+            p.translate(0.0, 2.0)
+            p.scale(0.84, 0.84)
+            _asas_fotonicas(p, ac_map["asas_fotonicas"])
+            p.restore()
+        if "jetpack" in ac_map:
+            p.save()
+            p.translate(0.0, 14.0)
+            p.scale(0.76, 0.76)
+            _jetpack(p, ac_map["jetpack"], thrust=jetpack_thrust, phase=jetpack_phase)
+            p.restore()
+
+    def _draw_collar_accessories():
+        if not any(k in ac_map and k not in baked for k in ("faixa", "gravata", "colar_runico", "colar_pizza", "coleira_goodboy")):
+            return
+        p.save()
+        p.translate(0.0, rig["collar_y"] - 26.0)
+        p.scale(0.78, 0.78)
+        if "faixa" in ac_map and "faixa" not in baked:
+            _faixa(p, ac_map["faixa"])
+        if "gravata" in ac_map and "gravata" not in baked:
+            _gravata(p, ac_map["gravata"])
+        if "colar_runico" in ac_map:
+            _colar_runico(p, ac_map["colar_runico"])
+        if "colar_pizza" in ac_map and "colar_pizza" not in baked:
+            _colar_pizza(p, ac_map["colar_pizza"])
+        if "coleira_goodboy" in ac_map and "coleira_goodboy" not in baked:
+            _coleira_goodboy(p, ac_map["coleira_goodboy"])
+        p.restore()
+
+    def _draw_head_front_accessories():
+        if any(k in ac_map and k not in baked for k in ("barba", "bigode", "oculos", "oculos_escuros", "oculos_neural", "visor_holografico")):
+            p.save()
+            p.translate(0.0, rig["glasses_y"])
+            p.scale(0.74, 0.74)
+            if "barba" in ac_map and "barba" not in baked:
+                _barba(p, ac_map["barba"])
+            if "bigode" in ac_map:
+                _bigode(p, ac_map["bigode"])
+            if "oculos" in ac_map:
+                _oculos(p, ac_map["oculos"])
+            if "oculos_escuros" in ac_map:
+                _oculos_escuros(p, ac_map["oculos_escuros"])
+            if "oculos_neural" in ac_map:
+                _oculos_neural(p, ac_map["oculos_neural"])
+            if "visor_holografico" in ac_map:
+                _visor_holografico(p, ac_map["visor_holografico"])
+            p.restore()
+        if "fone_gamer" in ac_map and "fone_gamer" not in baked:
+            p.save()
+            p.translate(0.0, rig["glasses_y"] + 4.0)
+            p.scale(0.74, 0.74)
+            _fone_gamer(p, ac_map["fone_gamer"])
+            p.restore()
+        if any(k in ac_map and k not in baked for k in ("laco", "elmo_viking", "coroa", "coroa_quantica", "halo_sinaptico", "antena_cosmica", "chapeu_mago", "cartola", "pirata", "juba_neon", "chapeu_chef", "chifres_dragao")):
+            p.save()
+            p.translate(0.0, rig["hat_y"] + 34.0)
+            p.scale(0.76, 0.76)
+            if "laco" in ac_map and "laco" not in baked:
+                _laco(p, ac_map["laco"])
+            if "elmo_viking" in ac_map and "elmo_viking" not in baked:
+                _elmo_viking(p, ac_map["elmo_viking"])
+            if "coroa" in ac_map:
+                _coroa(p, ac_map["coroa"])
+            if "coroa_quantica" in ac_map:
+                _coroa_quantica(p, ac_map["coroa_quantica"])
+            if "halo_sinaptico" in ac_map:
+                _halo_sinaptico(p, ac_map["halo_sinaptico"])
+            if "antena_cosmica" in ac_map:
+                _antena_cosmica(p, ac_map["antena_cosmica"])
+            if "chapeu_mago" in ac_map:
+                _chapeu_mago(p, ac_map["chapeu_mago"])
+            if "cartola" in ac_map:
+                _cartola(p, ac_map["cartola"])
+            if "pirata" in ac_map:
+                _pirata(p, ac_map["pirata"])
+            if "juba_neon" in ac_map and "juba_neon" not in baked:
+                _juba_neon(p, ac_map["juba_neon"])
+            if "chapeu_chef" in ac_map and "chapeu_chef" not in baked:
+                _chapeu_chef(p, ac_map["chapeu_chef"])
+            if "chifres_dragao" in ac_map and "chifres_dragao" not in baked:
+                _chifres_dragao(p, ac_map["chifres_dragao"])
+            p.restore()
 
     if sprite_pm is not None:
+        _draw_back_accessories()
         p.save()
         p.setRenderHint(p.RenderHint.SmoothPixmapTransform, True)
-        p.drawPixmap(QRectF(-70, -70, 140, 140), sprite_pm, QRectF(sprite_pm.rect()))
+        p.drawPixmap(FULLBODY_RECT, sprite_pm, QRectF(sprite_pm.rect()))
         p.restore()
-    elif art_pm is not None:
-        p.save()
-        p.setRenderHint(p.RenderHint.SmoothPixmapTransform, True)
-        p.drawPixmap(QRectF(-70, -70, 140, 140), art_pm, QRectF(art_pm.rect()))
-        p.restore()
-        draw_organic_furry_overlay(
+        _draw_collar_accessories()
+        _draw_head_front_accessories()
+    elif has_art:
+        draw_organic_fullbody_pet(
             p,
             art_id,
+            rig_parts,
+            fallback_pm=art_pm,
+            pose=pose,
             gaze=gaze,
             blink=blink,
             emotion=emotion,
@@ -222,6 +359,9 @@ def draw_face(
             yawn=yawn,
             speaking=speaking,
             speech_phase=speech_phase,
+            back_draw_fn=_draw_back_accessories,
+            collar_draw_fn=_draw_collar_accessories,
+            head_front_draw_fn=_draw_head_front_accessories,
         )
     else:
         draw_organic_furry_vector(
@@ -237,74 +377,11 @@ def draw_face(
             yawn=yawn,
             speaking=speaking,
             speech_phase=speech_phase,
+            pose=pose,
+            back_draw_fn=_draw_back_accessories,
+            collar_draw_fn=_draw_collar_accessories,
+            head_front_draw_fn=_draw_head_front_accessories,
         )
-
-    collar_dy = rig["collar_y"] - 34.0
-    if any(k in ac_map and k not in baked for k in ("faixa", "gravata", "colar_runico", "colar_pizza", "coleira_goodboy")):
-        p.save()
-        p.translate(0.0, collar_dy)
-        if "faixa" in ac_map and "faixa" not in baked:
-            _faixa(p, ac_map["faixa"])
-        if "gravata" in ac_map and "gravata" not in baked:
-            _gravata(p, ac_map["gravata"])
-        if "colar_runico" in ac_map:
-            _colar_runico(p, ac_map["colar_runico"])
-        if "colar_pizza" in ac_map and "colar_pizza" not in baked:
-            _colar_pizza(p, ac_map["colar_pizza"])
-        if "coleira_goodboy" in ac_map and "coleira_goodboy" not in baked:
-            _coleira_goodboy(p, ac_map["coleira_goodboy"])
-        p.restore()
-
-    glasses_dy = rig["glasses_y"] - 0.0
-    if any(k in ac_map and k not in baked for k in ("barba", "bigode", "oculos", "oculos_escuros", "oculos_neural", "visor_holografico")):
-        p.save()
-        p.translate(0.0, glasses_dy)
-        if "barba" in ac_map and "barba" not in baked:
-            _barba(p, ac_map["barba"])
-        if "bigode" in ac_map:
-            _bigode(p, ac_map["bigode"])
-        if "oculos" in ac_map:
-            _oculos(p, ac_map["oculos"])
-        if "oculos_escuros" in ac_map:
-            _oculos_escuros(p, ac_map["oculos_escuros"])
-        if "oculos_neural" in ac_map:
-            _oculos_neural(p, ac_map["oculos_neural"])
-        if "visor_holografico" in ac_map:
-            _visor_holografico(p, ac_map["visor_holografico"])
-        p.restore()
-
-    if "fone_gamer" in ac_map and "fone_gamer" not in baked:
-        _fone_gamer(p, ac_map["fone_gamer"])
-
-    hat_dy = rig["hat_y"] + 47.0
-    if any(k in ac_map and k not in baked for k in ("laco", "elmo_viking", "coroa", "coroa_quantica", "halo_sinaptico", "antena_cosmica", "chapeu_mago", "cartola", "pirata", "juba_neon", "chapeu_chef", "chifres_dragao")):
-        p.save()
-        p.translate(0.0, hat_dy)
-        if "laco" in ac_map and "laco" not in baked:
-            _laco(p, ac_map["laco"])
-        if "elmo_viking" in ac_map and "elmo_viking" not in baked:
-            _elmo_viking(p, ac_map["elmo_viking"])
-        if "coroa" in ac_map:
-            _coroa(p, ac_map["coroa"])
-        if "coroa_quantica" in ac_map:
-            _coroa_quantica(p, ac_map["coroa_quantica"])
-        if "halo_sinaptico" in ac_map:
-            _halo_sinaptico(p, ac_map["halo_sinaptico"])
-        if "antena_cosmica" in ac_map:
-            _antena_cosmica(p, ac_map["antena_cosmica"])
-        if "chapeu_mago" in ac_map:
-            _chapeu_mago(p, ac_map["chapeu_mago"])
-        if "cartola" in ac_map:
-            _cartola(p, ac_map["cartola"])
-        if "pirata" in ac_map:
-            _pirata(p, ac_map["pirata"])
-        if "juba_neon" in ac_map and "juba_neon" not in baked:
-            _juba_neon(p, ac_map["juba_neon"])
-        if "chapeu_chef" in ac_map and "chapeu_chef" not in baked:
-            _chapeu_chef(p, ac_map["chapeu_chef"])
-        if "chifres_dragao" in ac_map and "chifres_dragao" not in baked:
-            _chifres_dragao(p, ac_map["chifres_dragao"])
-        p.restore()
 
 
 def _olhos(p, shape, gaze, blink, emotion, a, w_mul=1.0, h_mul=1.0, dy_off=0.0, eye_sep=24.0, wink_side=0, star_eyes=False):

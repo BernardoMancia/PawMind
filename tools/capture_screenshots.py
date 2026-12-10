@@ -28,7 +28,7 @@ def capture_all():
     os.environ["PAWMIND_DATA_DIR"] = str(tmp_dir)
     try:
         from PySide6.QtCore import Qt, QRectF
-        from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPen, QPixmap
+        from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPen
         from PySide6.QtWidgets import QApplication
 
         from pawmind import config
@@ -64,6 +64,7 @@ def capture_all():
         paw.pet_state.emotion = "feliz"
         paw.pet.day_night_enabled = False
         paw.pet._particles.clear()
+        paw.pet.body.grounded = False
         paw.pet.jetpack_thrust = 0.95
         ap_jp = dict(paw.pet_def.get("aparencia") or {})
         acs = dict(ap_jp.get("acessorios") or {})
@@ -79,10 +80,12 @@ def capture_all():
             speak_voice=False,
         )
         paw.pet._particles.clear()
-        _pump(qt_app, 200)
+        _pump(qt_app, 180)
+        paw.pet.body.grounded = False
+        paw.pet.jetpack_thrust = 0.95
         paw.pet._particles.clear()
         paw.pet.update()
-        _pump(qt_app, 120)
+        _pump(qt_app, 100)
 
         shot1 = QImage(960, 540, QImage.Format_ARGB32)
         p1 = QPainter(shot1)
@@ -100,12 +103,12 @@ def capture_all():
 
         pet_pm = paw.pet.grab()
         bub_pm = paw.speech_bubble.grab()
-        p1.drawPixmap(370, 230, pet_pm)
-        p1.drawPixmap(310, 90, bub_pm)
+        p1.drawPixmap(370, 226, pet_pm)
+        p1.drawPixmap(310, 74, bub_pm)
 
         p1.setPen(QColor("#94a3b8"))
         p1.setFont(QFont("Segoe UI", 10, QFont.Medium))
-        p1.drawText(QRectF(24, 496, 912, 28), Qt.AlignLeft | Qt.AlignVCenter, f"PawMind v{config.APP_VERSAO} · Palacio Corleone (Mascote Furry Orgânico + Balão de Assistente + Jetpack)")
+        p1.drawText(QRectF(24, 496, 912, 28), Qt.AlignLeft | Qt.AlignVCenter, f"PawMind v{config.APP_VERSAO} · Palacio Corleone (Corpo Inteiro Furry Animado + Assistente + Jetpack)")
         p1.end()
         shot1.save(str(OUT_DIR / "01-mascote-furry-palacio.png"))
 
@@ -114,14 +117,14 @@ def capture_all():
 
         pets = ["palacio", "lupy", "dokkie", "delphy", "luke"]
         emos = [
-            ("Feliz", "feliz", False, False),
-            ("Carinho ^^", "feliz", True, False),
-            ("Falando", "empolgado", False, True),
-            ("Bravo", "bravo", False, False),
-            ("Triste", "triste", False, False),
-            ("Dormindo", "dormindo", False, False),
+            ("Andando", "feliz", False, False, {"walk_vx": 150.0, "walk_phase": 1.4, "grounded": True}),
+            ("Acenando", "empolgado", False, True, {"anim": "wave_hello", "anim_prog": 0.45}),
+            ("Esperando", "curioso", False, False, {"waiting_user": True, "sitting": True}),
+            ("Carinho ^^", "feliz", True, False, {"sitting": True}),
+            ("Jetpack", "empolgado", False, False, {"flying": True, "grounded": False, "jetpack_thrust": 0.95, "jetpack_phase": 0.7}),
+            ("Dormindo", "dormindo", False, False, {"sitting": True}),
         ]
-        cw, ch = 154, 152
+        cw, ch = 158, 174
         w2, h2 = len(emos) * cw + 148, len(pets) * ch + 74
         shot2 = QImage(w2, h2, QImage.Format_ARGB32)
         shot2.fill(QColor("#0f172a"))
@@ -134,18 +137,23 @@ def capture_all():
         for ri, pid in enumerate(pets):
             pdef = config.load_pet(paths, pid)
             ap_p = aparencia_de(pdef.get("aparencia"))
+            ap_jp_d = dict(pdef.get("aparencia") or {})
+            acs_d = dict(ap_jp_d.get("acessorios") or {})
+            acs_d["jetpack"] = "#546e7a"
+            ap_jp_d["acessorios"] = acs_d
+            ap_p_jp = aparencia_de(ap_jp_d)
             p2.setPen(QColor("#38bdf8"))
             p2.setFont(QFont("Segoe UI", 10, QFont.Bold))
             p2.drawText(QRectF(14, 58 + ri * ch, 112, ch), Qt.AlignVCenter | Qt.AlignLeft | Qt.TextWordWrap, pdef["nome"])
-            for ci, (_elbl, emo, car, spk) in enumerate(emos):
+            for ci, (_elbl, emo, car, spk, extra_kw) in enumerate(emos):
                 rx = 132 + ci * cw
                 ry = 58 + ri * ch
                 p2.setPen(QPen(QColor("#24324a"), 1.2))
                 p2.setBrush(QColor("#162135"))
                 p2.drawRoundedRect(QRectF(rx + 6, ry + 6, cw - 12, ch - 12), 14, 14)
                 p2.save()
-                p2.translate(rx + cw / 2, ry + ch / 2 + 4)
-                p2.scale(0.86, 0.86)
+                p2.translate(rx + cw / 2, ry + ch / 2 + 8)
+                p2.scale(0.84, 0.84)
                 draw_face(
                     p2,
                     dict(EYE_SHAPES.get(emo, EYE_SHAPES["observando"])),
@@ -153,16 +161,59 @@ def capture_all():
                     1.0,
                     emo,
                     carinho=car,
-                    aparencia=ap_p,
+                    aparencia=(ap_p_jp if extra_kw.get("flying") else ap_p),
                     pet_id=pid,
                     hd_art=True,
                     art_dir=paths.art,
                     speaking=spk,
                     speech_phase=0.12,
+                    now_t=1.2,
+                    **extra_kw,
                 )
                 p2.restore()
         p2.end()
         shot2.save(str(OUT_DIR / "02-elenco-furry-expressoes.png"))
+
+        cast_w, cast_h = 1280, 360
+        cast_img = QImage(cast_w, cast_h, QImage.Format_ARGB32)
+        pcast = QPainter(cast_img)
+        pcast.setRenderHint(QPainter.Antialiasing, True)
+        bg_c = QLinearGradient(0, 0, cast_w, cast_h)
+        bg_c.setColorAt(0.0, QColor("#0b1222"))
+        bg_c.setColorAt(0.5, QColor("#132038"))
+        bg_c.setColorAt(1.0, QColor("#0d1729"))
+        pcast.fillRect(0, 0, cast_w, cast_h, bg_c)
+        col_w = cast_w / 5.0
+        for idx_c, pid in enumerate(pets):
+            pdef = config.load_pet(paths, pid)
+            ap_c = aparencia_de(pdef.get("aparencia"))
+            cx_c = col_w * idx_c + col_w * 0.5
+            pcast.setPen(QPen(QColor("#24344e"), 1.5))
+            pcast.setBrush(QColor("#131f34"))
+            pcast.drawRoundedRect(QRectF(col_w * idx_c + 14, 18, col_w - 28, cast_h - 36), 18, 18)
+            pcast.save()
+            pcast.translate(cx_c, 188)
+            pcast.scale(1.42, 1.42)
+            draw_face(
+                pcast,
+                dict(EYE_SHAPES["feliz"]),
+                (0.15, -0.08),
+                1.0,
+                "feliz",
+                aparencia=ap_c,
+                pet_id=pid,
+                hd_art=True,
+                art_dir=paths.art,
+                anim=("wave_hello" if pid in ("palacio", "luke") else ""),
+                anim_prog=0.45,
+                now_t=0.8 + idx_c * 0.35,
+            )
+            pcast.restore()
+            pcast.setPen(QColor("#e2e8f0"))
+            pcast.setFont(QFont("Segoe UI", 12, QFont.Bold))
+            pcast.drawText(QRectF(col_w * idx_c + 18, cast_h - 54, col_w - 36, 28), Qt.AlignCenter, pdef["nome"])
+        pcast.end()
+        cast_img.save(str(REPO_ROOT / "docs" / "assets" / "pawmind-cast.png"))
 
         hub = PlusHubDialog(paw, initial_tab=1)
         hub.resize(1020, 700)

@@ -3,9 +3,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versão-1.0.0-38bdf8?style=for-the-badge" alt="Versão 1.0.0" />
+  <img src="https://img.shields.io/badge/Versão-1.1.0-38bdf8?style=for-the-badge" alt="Versão 1.1.0" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Android-22c55e?style=for-the-badge" alt="Windows e Android" />
-  <img src="https://img.shields.io/badge/Visual-100%25%20Furry%20Orgânico-f472b6?style=for-the-badge" alt="Visual Furry Orgânico" />
+  <img src="https://img.shields.io/badge/Visual-Corpo%20Inteiro%20Furry%20Animado-f472b6?style=for-the-badge" alt="Corpo Inteiro Furry Animado" />
   <img src="https://img.shields.io/badge/Privacidade-Zero%20Memória%20no%20Git-a855f7?style=for-the-badge" alt="Zero Memória no Git" />
   <img src="https://img.shields.io/badge/Licença-GPL--3.0--or--later-f59e0b?style=for-the-badge" alt="Licença GPL-3.0-or-later" />
 </p>
@@ -34,16 +34,16 @@
 
 ---
 
-## 📸 Screenshots Reais (PawMind v1.0.0 em Execução)
+## 📸 Screenshots Reais (PawMind v1.1.0 em Execução)
 
-### 1. Mascote Furry Orgânico na Área de Trabalho (Balão de Assistente + Jetpack)
+### 1. Mascote Furry de Corpo Inteiro na Área de Trabalho (Assistente + Jetpack)
 <p align="center">
-  <img src="docs/screenshots/01-mascote-furry-palacio.png" alt="Palacio Corleone furry orgânico com balão de assistente e Jetpack" width="90%" />
+  <img src="docs/screenshots/01-mascote-furry-palacio.png" alt="Palacio Corleone furry de corpo inteiro com balão de assistente e Jetpack" width="90%" />
 </p>
 
-### 2. Rig Facial Vivo em Tempo Real (Piscadas, Carinho, Lip-Sync & 18 Emoções)
+### 2. Animações de Corpo Inteiro & Rig Facial Vivo (Andando, Acenando, Esperando, Carinho, Jetpack & Dormindo)
 <p align="center">
-  <img src="docs/screenshots/02-elenco-furry-expressoes.png" alt="Os 5 mascotes furry do PawMind em múltiplas emoções reais" width="90%" />
+  <img src="docs/screenshots/02-elenco-furry-expressoes.png" alt="Os 5 mascotes furry de corpo inteiro do PawMind em múltiplas poses e emoções reais" width="90%" />
 </p>
 
 ### 3. Central PawMind — Visual Furry, Voz Neural, Microfone & Música
@@ -74,8 +74,10 @@
   - Agende lembretes com recorrência (**Uma vez**, **Todo dia**, **Dias úteis** ou **A cada X minutos**) pela aba **Lembretes & Assistente** ou digitando/falando frases naturais no Chat e Microfone (ex.: *"me lembre às 19h30 de enviar relatório"*, *"daqui a 25 minutos tomar água"*, *"a cada 2 horas alongar"*).
   - Quando chega a hora, o mascote avisa por **voz + som + cartão interativo clicável** com **Concluído ✅**, **Adiar 10 min ⏰** e **Adiar 30 min 💤**.
   - **Modo Assistente Pessoal:** pausa travessuras automáticas e envia lembretes gentis de salvar (`Ctrl+S`), pausas para café e hidratação com frases únicas de cada mascote.
-- **Rig Facial Vivo & 18 Emoções:**
-  - Olhos que acompanham o cursor, piscadas na cor exata do pelo, **lip-sync animado ao falar**, carinho (`^ ^`), sono (`Zzz`), lágrimas, blush, estrelas, corações, veia de raiva e 30 acessórios vestíveis (incluindo **Jetpack Voador** com voo livre entre múltiplos monitores).
+- **Corpo Inteiro Articulado, Rig Facial Vivo & 18 Emoções:**
+  - Mascotes de **corpo inteiro articulado** (cabeça, tronco, braços, pernas, cauda animada por espécie e asas do Luke) que caminham, acenam, comemoram, voam de Jetpack, sentam-se para descansar e **param atentamente sempre que aguardam sua resposta** (enquetes, lembretes, cards, microfone ou chat).
+  - **Ritmo Natural Inteligente:** respeita momentos de digitação/foco e aplica governador global de fala espontânea para só conversar e passear nos melhores momentos, mantendo interações diretas e lembretes 100% instantâneos.
+  - Olhos que acompanham o cursor, piscadas na cor exata do pelo, **lip-sync animado ao falar**, carinho (`^ ^`), sono (`Zzz`), lágrimas, blush, estrelas, corações, veia de raiva e 30 acessórios vestíveis.
 - **Super Cérebro Neural LIF v7 & Cognição Avançada:**
   - Rede neuronal *Leaky Integrate-and-Fire* com **14 neuromoduladores**, **10 camadas cognitivas**, consolidação de memórias e geração de sonhos ao dormir, memória vetorial semântica (RAG local), **Modo Debug de Sentimentos** em tempo real e **Auto-Forja de Módulos** em sandbox AST seguro.
   - No **PC**, escala automaticamente para GPU NVIDIA via **CUDA NVRTC nativo** (compatível com Windows 11 Smart App Control) e libera VRAM automaticamente ao detectar jogos em tela cheia; no **Android**, respeita teto rigoroso de memória (até 8 GB RAM).
@@ -115,7 +117,7 @@ pawmind/
 ├── tools/                       # Scripts de sincronização, auditoria, screenshots, build EXE e ZIP portátil
 ├── docs/                        # Banner, elenco e screenshots reais do app em funcionamento
 ├── shared-core.txt              # Manifesto dos 44 módulos compartilhados PC <-> Android
-├── VERSION                      # Versão oficial (1.0.0)
+├── VERSION                      # Versão oficial (1.1.0)
 ├── CHANGELOG.md                 # Histórico de versões
 ├── PRIVACIDADE.md               # Política de privacidade local
 ├── NOTICE.md                    # Créditos e histórico de licenciamento GPL-3.0
@@ -127,7 +129,7 @@ pawmind/
 ## 🚀 Como Instalar e Executar
 
 ### Opção 1 — Pacote Portátil para Windows (Recomendado / Compatível com Smart App Control)
-1. Baixe `PawMind_v1.0.0_Portatil.zip` na aba **Releases**.
+1. Baixe `PawMind_v1.1.0_Portatil.zip` na aba **Releases**.
 2. Extraia em qualquer pasta e clique em:
    - **`Iniciar_PawMind.bat`** (salva suas memórias em `%LOCALAPPDATA%\PawMind`), ou
    - **`Iniciar_PawMind_Portatil.bat`** (modo 100% portátil: salva tudo em `dados_locais/` ao lado do app), ou

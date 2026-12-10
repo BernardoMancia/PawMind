@@ -186,7 +186,7 @@ def test_cursor_play_visual_and_strict_nudge_safety():
 
     body.grounded = True
     ev_vis = ctrl.tick(
-        240.0, body, (620.0, 890.0), (0.0, 0.0),
+        290.0, body, (620.0, 890.0), (0.0, 0.0),
         cursor_poke_hz=12.0, emotion="feliz",
         allow_visual=True, allow_real_nudge=False,
         idle_seconds=0.2, keyboard_active=False, fullscreen=False, gaming=False, asleep=False, blocked=False,
@@ -456,4 +456,4 @@ def test_app_v3_full_integration_bubble_slingshot_and_hub(tmp_path, monkeypatch)
         hub.close()
     finally:
         pet_app.quit()
-        assert config.APP_VERSAO == "1.0.0"
+        assert config.APP_VERSAO == (ROOT.parent / "VERSION").read_text(encoding="utf-8").strip()

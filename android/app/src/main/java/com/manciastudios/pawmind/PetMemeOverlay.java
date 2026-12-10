@@ -32,6 +32,10 @@ public final class PetMemeOverlay {
         this.wm = windowManager;
     }
 
+    public boolean isShowing() {
+        return rootView != null && rootView.isAttachedToWindow();
+    }
+
     public void show(JSONObject spec, int anchorX, int anchorY, Listener listener) {
         if (spec == null || wm == null) return;
         dismiss(false);
@@ -115,7 +119,7 @@ public final class PetMemeOverlay {
         try {
             wm.addView(box, lp);
             rootView = box;
-            long durMs = Math.max(6000L, Math.round(spec.optDouble("duration", 14.0) * 1000.0));
+            long durMs = Math.max(8000L, Math.round(spec.optDouble("duration", 24.0) * 1000.0));
             ui.removeCallbacks(autoHide);
             ui.postDelayed(autoHide, durMs);
         } catch (Throwable ignored) {

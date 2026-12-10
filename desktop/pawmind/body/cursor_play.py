@@ -26,8 +26,8 @@ class CursorPlayController:
         self._last_visual_t = -1e9
         self._last_nudge_t = -1e9
         self._last_zip_t = -1e9
-        self.visual_cooldown = 28.0
-        self.nudge_cooldown = 65.0
+        self.visual_cooldown = 80.0
+        self.nudge_cooldown = 180.0
 
     def tick(
         self,
@@ -92,7 +92,7 @@ class CursorPlayController:
             body.jump(direction * min(240.0, max(110.0, abs(dx) * 0.65)), -260.0)
             return {
                 "kind": "visual_paw",
-                "comment": random.choice(CURSOR_PLAY_LINES),
+                "comment": random.choice(CURSOR_PLAY_LINES) if random.random() < 0.35 else "",
                 "sensory": 0.80,
             }
         return None

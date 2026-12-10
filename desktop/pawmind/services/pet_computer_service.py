@@ -149,6 +149,7 @@ class PetComputerService(QObject):
             duration=9.0,
             action_url=art.get("link", ""),
             action_label="Clique para abrir matéria PT-BR ↗",
+            ambient=(not force),
         )
         return art
 

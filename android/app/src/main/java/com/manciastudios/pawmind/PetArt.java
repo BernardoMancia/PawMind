@@ -19,9 +19,50 @@ final class PetArt {
         void onLoaded(Bitmap bitmap);
     }
 
+    interface RigCallback {
+        void onLoaded(RigParts rig);
+    }
+
+    static final class RigParts {
+        final Bitmap head;
+        final Bitmap torso;
+        final Bitmap larm;
+        final Bitmap rarm;
+        final Bitmap lleg;
+        final Bitmap rleg;
+        final Bitmap lwing;
+        final Bitmap rwing;
+
+        RigParts(Bitmap head, Bitmap torso, Bitmap larm, Bitmap rarm, Bitmap lleg, Bitmap rleg, Bitmap lwing, Bitmap rwing) {
+            this.head = head;
+            this.torso = torso;
+            this.larm = larm;
+            this.rarm = rarm;
+            this.lleg = lleg;
+            this.rleg = rleg;
+            this.lwing = lwing;
+            this.rwing = rwing;
+        }
+
+        boolean isComplete() {
+            return head != null && torso != null && larm != null && rarm != null && lleg != null && rleg != null;
+        }
+
+        int byteCount() {
+            Bitmap[] all = {head, torso, larm, rarm, lleg, rleg, lwing, rwing};
+            int sum = 0;
+            for (Bitmap b : all) {
+                if (b != null && !b.isRecycled()) sum += b.getWidth() * b.getHeight() * 4;
+            }
+            return sum;
+        }
+    }
+
     static final int DEFAULT_TARGET_SIZE = 256;
     private static final int MAX_CACHE_ENTRIES = 8;
+    private static final int MAX_RIG_CACHE_ENTRIES = 4;
     private static final LinkedHashMap<String, Bitmap> cache = new LinkedHashMap<>(MAX_CACHE_ENTRIES, .75f, true);
+    private static final LinkedHashMap<String, RigParts> rigCache = new LinkedHashMap<>(MAX_RIG_CACHE_ENTRIES, .75f, true);
     private static final HashMap<String, boolean[]> maskCache = new HashMap<>();
     private static ExecutorService loader;
     private static Handler ui;
@@ -64,11 +105,15 @@ final class PetArt {
                 total += bmp.getWidth() * bmp.getHeight() * 4;
             }
         }
+        for (RigParts rig : rigCache.values()) {
+            if (rig != null) total += rig.byteCount();
+        }
         return total;
     }
 
     static synchronized void clearCache() {
         cache.clear();
+        rigCache.clear();
         maskCache.clear();
     }
 
@@ -84,6 +129,69 @@ final class PetArt {
     static synchronized Bitmap getCached(String id, int frame) {
         if (standaloneAssetFor(id) == null) return null;
         return cache.get(id + ":" + frame + ":" + DEFAULT_TARGET_SIZE);
+    }
+
+    static synchronized RigParts getCachedRig(String id) {
+        if (standaloneAssetFor(id) == null) return null;
+        return rigCache.get(id);
+    }
+
+    static void loadRigAsync(Context context, String id, RigCallback cb) {
+        if (standaloneAssetFor(id) == null) {
+            cb.onLoaded(null);
+            return;
+        }
+        RigParts hit = getCachedRig(id);
+        if (hit != null) {
+            cb.onLoaded(hit);
+            return;
+        }
+        final Context appCtx = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        getLoader().execute(() -> {
+            RigParts loaded = loadRig(appCtx, id);
+            Handler h = getUi();
+            if (h != null) h.post(() -> cb.onLoaded(loaded));
+            else cb.onLoaded(loaded);
+        });
+    }
+
+    static synchronized RigParts loadRig(Context context, String id) {
+        if (standaloneAssetFor(id) == null) return null;
+        if (rigCache.containsKey(id)) return rigCache.get(id);
+        try {
+            String base = "art/rig/" + id + "/";
+            Bitmap head = decodeRigPart(context, base + "head.png", 256);
+            Bitmap torso = decodeRigPart(context, base + "torso.png", 256);
+            Bitmap larm = decodeRigPart(context, base + "larm.png", 192);
+            Bitmap rarm = decodeRigPart(context, base + "rarm.png", 192);
+            Bitmap lleg = decodeRigPart(context, base + "lleg.png", 192);
+            Bitmap rleg = decodeRigPart(context, base + "rleg.png", 192);
+            if (head == null || torso == null || larm == null || rarm == null || lleg == null || rleg == null) {
+                return null;
+            }
+            Bitmap lwing = "luke".equals(id) ? decodeRigPart(context, base + "lwing.png", 192) : null;
+            Bitmap rwing = "luke".equals(id) ? decodeRigPart(context, base + "rwing.png", 192) : null;
+            RigParts rig = new RigParts(head, torso, larm, rarm, lleg, rleg, lwing, rwing);
+            rigCache.put(id, rig);
+            while (rigCache.size() > MAX_RIG_CACHE_ENTRIES) {
+                rigCache.remove(rigCache.keySet().iterator().next());
+            }
+            return rig;
+        } catch (OutOfMemoryError | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static Bitmap decodeRigPart(Context context, String assetPath, int maxEdge) {
+        try {
+            Bitmap raw = decodeSampled(context, assetPath, maxEdge, maxEdge);
+            if (raw == null) return null;
+            Bitmap scaled = scaleDownIfNeeded(raw, maxEdge);
+            if (scaled != raw) raw.recycle();
+            return scaled;
+        } catch (IOException | IllegalArgumentException | OutOfMemoryError e) {
+            return null;
+        }
     }
 
     static void loadAsync(Context context, String id, int frame, Callback cb) {

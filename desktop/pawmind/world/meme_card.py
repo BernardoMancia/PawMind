@@ -227,6 +227,7 @@ class PetMemeCard(QWidget):
         self.save_dir = Path(save_dir) if save_dir is not None else None
         self._spec: dict | None = None
         self._until: float = 0.0
+        self._last_follow_t: float = 0.0
         self._last_pos: tuple[int, int] | None = None
 
         outer = QVBoxLayout(self)
@@ -283,7 +284,9 @@ class PetMemeCard(QWidget):
         self._spec = dict(spec)
         self._lbl_title.setText(str(spec.get("title") or "Criação do Pet"))
         self._canvas.set_spec(self._spec)
-        self._until = time.monotonic() + max(6.0, float(spec.get("duration", 14.0)))
+        now = time.monotonic()
+        self._last_follow_t = now
+        self._until = now + max(8.0, float(spec.get("duration", 24.0)))
         self.adjustSize()
         self.show()
         self.update()
@@ -328,13 +331,17 @@ class PetMemeCard(QWidget):
     ):
         if not self.isVisible():
             return
+        dt = max(0.0, min(0.25, now - self._last_follow_t)) if self._last_follow_t > 0.0 else 0.0
+        self._last_follow_t = now
+        if self.underMouse() and self._until > 0.0:
+            self._until += dt
         if not pet_visible or hidden_behind or (self._until > 0.0 and now >= self._until):
             self.hide()
             return
         sc = screen_for_point(pet_x, pet_y, screens) if screens else (0.0, 0.0, 1920.0, 1080.0)
         l, t, r, b = sc
         bx = int(min(r - self.width() - 10, max(l + 10, pet_x - self.width() / 2.0)))
-        by = int(max(t + 10, min(b - self.height() - 12, pet_y - self.height() - 68)))
+        by = int(max(t + 10, min(b - self.height() - 12, pet_y - self.height() - 90)))
         if self._last_pos != (bx, by):
             self._last_pos = (bx, by)
             self.move(bx, by)

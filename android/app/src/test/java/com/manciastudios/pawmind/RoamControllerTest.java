@@ -75,4 +75,18 @@ public class RoamControllerTest {
         assertFalse(rc.jetpackLanding);
         assertEquals(0f, landed.jetpackThrust, 0.001f);
     }
+
+    @Test
+    public void stopsImmediatelyAndCancelsJetpackWhenWaitingForUser() {
+        RoamController rc = new RoamController(new Random(11));
+        rc.triggerFlight(0f, 900f, 50f, 800f, "ativo", true, 1000L);
+        assertTrue(rc.jetpackFlying);
+        RoamController.StepOutput out = rc.step(0.033f, 300f, 500f, 150f, -50f, 0f, 900f, 50f, 800f, 1f, 80, 0.5, 1f, "ativo", "feliz", false, true, 0.88f, 1033L, true);
+        assertFalse(rc.jetpackFlying);
+        assertFalse(rc.jetpackLanding);
+        assertTrue(rc.targetX() < 0f);
+        assertEquals(0f, out.vx, 0.001f);
+        assertEquals(0f, out.jetpackThrust, 0.001f);
+        assertTrue(rc.isResting());
+    }
 }

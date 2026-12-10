@@ -65,12 +65,14 @@ _SPRITE_EMOTION_MAP = {
 _MISSING_PATHS: set[str] = set()
 _MASK_CACHE: dict[tuple[str, str, int], np.ndarray] = {}
 _PIXMAP_CACHE: OrderedDict[tuple[str, str, str, int], QPixmap] = OrderedDict()
+_RIG_CACHE: OrderedDict[tuple[str, str], dict[str, QPixmap]] = OrderedDict()
 _SPRITE_CACHE: OrderedDict[tuple[str, int], QPixmap] = OrderedDict()
 _MAX_CACHE = 24
 
 
 def clear_cache():
     _PIXMAP_CACHE.clear()
+    _RIG_CACHE.clear()
     _SPRITE_CACHE.clear()
     _MASK_CACHE.clear()
     _MISSING_PATHS.clear()
@@ -80,6 +82,9 @@ def cache_memory_bytes() -> int:
     total = 0
     for pm in _PIXMAP_CACHE.values():
         total += pm.width() * pm.height() * 4
+    for parts in _RIG_CACHE.values():
+        for pm in parts.values():
+            total += pm.width() * pm.height() * 4
     for pm in _SPRITE_CACHE.values():
         total += pm.width() * pm.height() * 4
     return total
@@ -267,3 +272,32 @@ def load_pet_art(
     while len(_PIXMAP_CACHE) > _MAX_CACHE:
         _PIXMAP_CACHE.popitem(last=False)
     return pm
+
+
+def load_rig_parts(
+    art_id: str,
+    art_dir: Path | None = None,
+) -> dict[str, QPixmap]:
+    aid = str(art_id or "").strip().lower()
+    if aid not in STANDALONE_ART_FILES:
+        return {}
+    folder = Path(art_dir) if art_dir is not None else Paths().art
+    cache_key = (str(folder), aid)
+    if cache_key in _RIG_CACHE:
+        _RIG_CACHE.move_to_end(cache_key)
+        return _RIG_CACHE[cache_key]
+
+    rig_dir = folder / "rig" / aid
+    parts: dict[str, QPixmap] = {}
+    if rig_dir.is_dir():
+        for pname in ("head", "torso", "larm", "rarm", "lleg", "rleg", "lwing", "rwing"):
+            fp = rig_dir / f"{pname}.png"
+            if not fp.is_file():
+                continue
+            src = _load_source_image(fp)
+            if src is not None and not src.isNull():
+                parts[pname] = QPixmap.fromImage(src)
+    _RIG_CACHE[cache_key] = parts
+    while len(_RIG_CACHE) > _MAX_CACHE:
+        _RIG_CACHE.popitem(last=False)
+    return parts

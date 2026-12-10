@@ -63,8 +63,6 @@ class Behavior:
             self.target_x = None
             self.travel_target_screen = None
             self.next_roam = now
-        elif self.target_x is None:
-            self.next_roam = min(self.next_roam, now + 0.35)
         if emotion == "assustado" and self.body.grounded:
             power = self.tone.startle_power()
             self.body.jump(random.uniform(-150, 150), -power, random.uniform(-200, 200))
@@ -178,6 +176,7 @@ class Behavior:
         st.shake = self.tone.shake()
 
         if body.held:
+            st.sitting = False
             self.drop_carried(bounds=cur_bounds, screens=screen_list if multi else [bounds])
             self.target_x = None
             self._walk_deadline = 0.0
@@ -204,6 +203,7 @@ class Behavior:
                 )
 
         if not body.grounded or getattr(body, "flying", False):
+            st.sitting = False
             return
 
         if self.fuga_alvo is not None:
@@ -225,11 +225,24 @@ class Behavior:
 
         if st.at_desk:
             body.vx = 0.0
+            st.sitting = True
             st.gaze = (0.0, 0.9)
             self.next_roam = now + 1.0
             return
+        if getattr(st, "waiting_user", False):
+            self.target_x = None
+            self.travel_target_screen = None
+            self._walk_deadline = 0.0
+            body.vx = 0.0
+            st.sitting = True
+            dx, dy = cursor[0] - body.x, cursor[1] - body.y
+            dist = math.hypot(dx, dy) or 1.0
+            st.gaze = (max(-0.55, min(0.55, dx / dist * 0.6)), max(-0.35, min(0.25, dy / dist * 0.4)))
+            self.next_roam = max(self.next_roam, now + 2.5)
+            return
         if dizzy or self.emotion == "dormindo" or (st.caressing(now) and not self.mission):
             body.vx = 0.0
+            st.sitting = (self.emotion == "dormindo" or st.caressing(now))
             self.next_roam = now + 1.0
             return
 
@@ -333,10 +346,18 @@ class Behavior:
                 self._walk_deadline = 0.0
                 self._local_walks_done += 1
                 self.next_roam = self._pause_after_walk(now, prof, preset)
+                st.sitting = self.emotion not in ("assustado", "dramatico", "bravo", "empolgado")
             else:
+                st.sitting = False
                 base_spd = tone.mobility_speed(preset["speed_mult"], preset["min_speed"])
                 spd = max(base_spd, 200.0) if self.travel_target_screen is not None else base_spd
                 self._slide_to(self.target_x, spd)
+        else:
+            st.sitting = (
+                abs(body.vx) <= 10.0
+                and self.emotion not in ("assustado", "dramatico", "bravo", "empolgado")
+                and ((self.next_roam - now) > 3.5 or self.emotion in ("observando", "contente", "entediado", "triste"))
+            )
 
     def walk_to(self, x, speed):
         self._slide_to(x, speed)
@@ -368,6 +389,8 @@ class Behavior:
         else:
             iv_lo, iv_hi = preset["roam_interval"]
         scale = max(0.55, self.tone.roam_scale() * (0.82 if self.mobility_mode != "calmo" else 1.0))
+        if getattr(self.state, "user_busy", False) and self.mobility_mode != "hiperativo":
+            scale *= 1.75
         return now + random.uniform(iv_lo, iv_hi) * scale
 
     def _local_roam_bounds(self, left, right, screens, cur_idx):

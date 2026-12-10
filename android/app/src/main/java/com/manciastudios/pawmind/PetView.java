@@ -28,6 +28,8 @@ public class PetView extends View {
     public boolean hasScarf = false;
     public boolean starFxEnabled = false;
     public float walkSpeed = 0f;
+    public boolean waitingUser = false, sitting = false, grounded = true, held = false;
+    private float walkPhase = 0f;
     private float squashX = 1f, squashY = 1f;
     private String livingAnim = "";
     private long livingAnimStart = 0L, livingAnimUntil = 0L;
@@ -46,6 +48,7 @@ public class PetView extends View {
             screen = Color.parseColor("#171e19"), eye = Color.parseColor("#3ee877"), shine = Color.parseColor("#c8ffd8");
     private boolean lulaStyle = false;
     private Bitmap detailed;
+    private PetArt.RigParts rigParts;
     private String artId = "palacio";
     private boolean skipTie = false, skipHelmet = false, skipBow = false, skipBeard = false, skipSash = false;
     private boolean skipPizzaNecklace = false, skipNeonMane = false, skipGoodBoyCollar = false, skipChefHat = false, skipDragonHorns = false;
@@ -67,7 +70,9 @@ public class PetView extends View {
     private float[] target = {30, 40, .14f, 0, 0, 0};
     private long previous = 0;
     private final ArrayList<Particle> particles = new ArrayList<>();
-    private final RectF detailedDst = new RectF(-64, -62, 64, 66);
+    private final RectF detailedDst = new RectF(-80, -86, 80, 74);
+    private final RectF partDst = new RectF();
+    private final float[] poseBuf = new float[16];
     private final Path eyePath = new Path();
     private final Path lidPath = new Path();
     private final Path cutPath = new Path();
@@ -83,14 +88,25 @@ public class PetView extends View {
         super(c);
         setContentDescription("PawMind");
         detailed = PetArt.getCached("palacio", frame);
-        if (detailed == null) {
+        rigParts = PetArt.getCachedRig("palacio");
+        if (detailed == null || rigParts == null) {
             final int gen = ++artGeneration;
-            PetArt.loadAsync(c, "palacio", frame, bmp -> {
-                if (artGeneration == gen) {
-                    detailed = bmp;
-                    invalidate();
-                }
-            });
+            if (detailed == null) {
+                PetArt.loadAsync(c, "palacio", frame, bmp -> {
+                    if (artGeneration == gen) {
+                        detailed = bmp;
+                        invalidate();
+                    }
+                });
+            }
+            if (rigParts == null) {
+                PetArt.loadRigAsync(c, "palacio", rig -> {
+                    if (artGeneration == gen) {
+                        rigParts = rig;
+                        invalidate();
+                    }
+                });
+            }
         }
     }
 
@@ -126,8 +142,8 @@ public class PetView extends View {
         if (t <= 0.08f) return;
         for (int side : exhaustSides) {
             Particle pt = new Particle();
-            pt.x = side * 70f + (float) ((Math.random() - 0.5) * 6.0);
-            pt.y = 40f;
+            pt.x = side * 53f + (float) ((Math.random() - 0.5) * 6.0);
+            pt.y = 42f;
             pt.vx = (float) ((Math.random() - 0.5) * 26.0);
             pt.vy = 55f + (float) (Math.random() * 65f) * (0.6f + 0.4f * t);
             pt.age = 0;
@@ -317,22 +333,31 @@ public class PetView extends View {
         skipDragonHorns = "luke".equals(artId);
         skipWings = "luke".equals(artId);
         Bitmap cached = PetArt.getCached(artId, frame);
-        if (cached != null) {
-            detailed = cached;
-            invalidate();
-        } else {
-            detailed = null;
+        PetArt.RigParts cachedRig = PetArt.getCachedRig(artId);
+        detailed = cached;
+        rigParts = cachedRig;
+        if (artId != null && !artId.isEmpty() && (cached == null || cachedRig == null)) {
             final int gen = ++artGeneration;
             final String reqArt = artId;
             final int reqFrame = frame;
-            PetArt.loadAsync(getContext(), reqArt, reqFrame, bmp -> {
-                if (artGeneration == gen) {
-                    detailed = bmp;
-                    invalidate();
-                }
-            });
-            invalidate();
+            if (cached == null) {
+                PetArt.loadAsync(getContext(), reqArt, reqFrame, bmp -> {
+                    if (artGeneration == gen) {
+                        detailed = bmp;
+                        invalidate();
+                    }
+                });
+            }
+            if (cachedRig == null) {
+                PetArt.loadRigAsync(getContext(), reqArt, rig -> {
+                    if (artGeneration == gen) {
+                        rigParts = rig;
+                        invalidate();
+                    }
+                });
+            }
         }
+        invalidate();
     }
 
     private int color(JSONObject d, String key, int fallback) {
@@ -370,9 +395,13 @@ public class PetView extends View {
         float k = 1 - (float) Math.exp(-dt / .12);
         for (int i = 0; i < shape.length; i++) shape[i] += (target[i] - shape[i]) * k;
 
-        float scale = Math.min(getWidth() / 160f, getHeight() / 130f);
+        if (grounded && Math.abs(walkSpeed) > 6f && !notebook && !corner && !waitingUser) {
+            walkPhase += Math.abs(walkSpeed) * dt * 0.085f;
+        }
+
+        float scale = Math.min(getWidth() / 176f, getHeight() / 186f);
         canvas.save();
-        canvas.translate(getWidth() / 2f, getHeight() / 2f);
+        canvas.translate(getWidth() / 2f, getHeight() / 2f + 2f * scale);
         canvas.scale(scale, scale);
 
         float portalScale = 1f;
@@ -402,10 +431,8 @@ public class PetView extends View {
         squashX += (1f - squashX) * relax;
         squashY += (1f - squashY) * relax;
         float breath = (float) Math.sin(now / 1000.0 * (emotion.equals("dormindo") ? 1.5 : 2.4));
-        float sx = squashX * (1f - (emotion.equals("dormindo") ? 0.030f : 0.020f) * breath);
-        float sy = squashY * (1f + (emotion.equals("dormindo") ? 0.035f : 0.022f) * breath);
-        if (helmet != 0 && detailed == null) { canvas.translate(0, 4); canvas.scale(.78f, .78f); }
-        if (detailed != null) canvas.scale(.84f, .84f);
+        float sx = squashX * (1f - (emotion.equals("dormindo") ? 0.016f : 0.010f) * breath);
+        float sy = squashY * (1f + (emotion.equals("dormindo") ? 0.018f : 0.012f) * breath);
         float extraAngle = 0f;
         float extraY = 0f;
         int winkSide = 0;
@@ -418,14 +445,7 @@ public class PetView extends View {
         float yawn = 0f;
         String badgeGlyph = "assustado".equals(emotion) ? "!" : ("confuso".equals(emotion) ? "?" : ("inspirado".equals(emotion) ? "✦" : ""));
 
-        if (!emotion.equals("dormindo") && !notebook && !corner && Math.abs(walkSpeed) > 25f) {
-            float sp = Math.min(1f, Math.abs(walkSpeed) / 220f);
-            extraY -= (float) Math.abs(Math.sin(now / 85.0)) * 4.5f * sp;
-            extraAngle += Math.max(-4.5f, Math.min(4.5f, walkSpeed * 0.015f));
-        }
         if (dancing) {
-            extraY -= (float) Math.abs(Math.sin(now / 110.0)) * 10f;
-            extraAngle += (float) Math.sin(now / 110.0) * 14f;
             if (now - lastDanceNoteAt >= 280L) {
                 lastDanceNoteAt = now;
                 post(() -> emitParticles("notes", 1));
@@ -439,40 +459,30 @@ public class PetView extends View {
         } else if (hasLiving) {
             float bell = (float) Math.sin(animProg * Math.PI);
             if ("stretch_yawn".equals(livingAnim)) {
-                sx *= 1f - 0.10f * bell;
-                sy *= 1f + 0.14f * bell;
-                extraY -= 4f * bell;
+                sx *= 1f - 0.05f * bell;
+                sy *= 1f + 0.07f * bell;
                 yawn = bell;
             } else if ("wave_hello".equals(livingAnim)) {
-                extraAngle += (float) Math.sin(animProg * Math.PI * 6.0) * 10f * bell;
-                extraY -= (float) Math.abs(Math.sin(animProg * Math.PI * 4.0)) * 5f * bell;
                 if (animProg > 0.25f && animProg < 0.72f) winkSide = 1;
                 blush = Math.max(blush, 0.55f * bell);
             } else if ("wiggle_excite".equals(livingAnim)) {
                 float w = (float) Math.sin(animProg * Math.PI * 10.0);
-                sx *= 1f + 0.08f * w * bell;
-                sy *= 1f - 0.08f * w * bell;
-                extraAngle += w * 7f * bell;
+                sx *= 1f + 0.05f * w * bell;
+                sy *= 1f - 0.05f * w * bell;
                 starEyes = true;
             } else if ("celebrate".equals(livingAnim)) {
                 extraAngle += animProg * 360f * livingAnimDir;
-                extraY -= bell * 22f;
+                extraY -= bell * 18f;
                 starEyes = true;
                 blush = 0.75f;
             } else if ("curious_tilt".equals(livingAnim)) {
-                extraAngle += 12f * livingAnimDir * bell;
                 badgeGlyph = "?";
             } else if ("joy_bounce".equals(livingAnim)) {
                 float hop = (float) Math.abs(Math.sin(animProg * Math.PI * 3.0));
-                extraY -= hop * 15f;
-                sx *= 1f - 0.07f * hop;
-                sy *= 1f + 0.09f * hop;
+                sx *= 1f - 0.05f * hop;
+                sy *= 1f + 0.06f * hop;
                 starEyes = true;
                 blush = 0.75f;
-            } else if ("nod_off".equals(livingAnim)) {
-                float nod = (float) Math.sin(animProg * Math.PI * 4.0);
-                extraAngle += nod * 6f;
-                extraY += Math.max(0f, nod) * 5f;
             } else if ("purr_glow".equals(livingAnim)) {
                 purrGlow = 0.5f + 0.5f * (float) Math.sin(now / 150.0) * bell;
                 blush = Math.max(blush, 0.95f * bell);
@@ -482,14 +492,23 @@ public class PetView extends View {
         canvas.translate(0, extraY);
         canvas.rotate(bodyAngle + portalSpin + extraAngle);
         canvas.scale(portalScale * sx, portalScale * sy);
-        if (emotion.equals("dormindo")) canvas.translate(0, breath * 1.5f);
+
+        float nowSec = now / 1000f;
+        boolean flyingNow = jetpackThrust > 0.05f;
+        String faceEmo = dramatic ? "drama_morto" : (dancing ? "feliz" : emotion);
+        boolean happyClosed = caressing || (hasLiving && ("stretch_yawn".equals(livingAnim) || "purr_glow".equals(livingAnim)));
+        computeFullbodyPose(
+                poseBuf, nowSec, faceEmo, walkSpeed, walkPhase, grounded, flyingNow, held,
+                dancing, waitingUser, sitting || notebook, speaking, happyClosed,
+                hasLiving ? livingAnim : "", animProg, livingAnimDir
+        );
 
         if (purrGlow > 0.02f) {
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
             p.setColor(Color.argb(Math.min(130, (int) (45 + 75 * purrGlow)), 255, 128, 171));
-            float rGlow = 66f + 8f * purrGlow;
-            canvas.drawOval(-rGlow, -rGlow * 0.80f, rGlow, rGlow * 0.80f, p);
+            float rGlow = 68f + 8f * purrGlow;
+            canvas.drawOval(-rGlow, -rGlow * 0.88f, rGlow, rGlow * 0.88f, p);
         }
         if (starFxEnabled) {
             p.setStyle(Paint.Style.FILL);
@@ -497,66 +516,49 @@ public class PetView extends View {
             for (int sIdx = 0; sIdx < 4; sIdx++) {
                 double aSt = (now / 1100.0) + sIdx * (Math.PI / 2.0);
                 float sxp = (float) Math.cos(aSt) * 72f;
-                float syp = (float) Math.sin(aSt) * 54f;
+                float syp = (float) Math.sin(aSt) * 64f;
                 canvas.drawCircle(sxp, syp, 2.6f, p);
             }
         }
         if (neonAura != 0) drawNeonAura(canvas);
         if (singularityAura != 0) drawSingularityAura(canvas);
-        if (cape != 0) drawCape(canvas);
-        if (wings != 0 && !(detailed != null && skipWings)) drawWings(canvas);
-        if (photonicWings != 0) drawPhotonicWings(canvas);
-        if (jetpack != 0) drawJetpack(canvas, now);
 
-        boolean hasDetailed = detailed != null;
-        if (hasDetailed) {
+        boolean hasRig = rigParts != null && rigParts.isComplete();
+        boolean hasDetailed = hasRig || detailed != null;
+        float blink = now % 4800 < 110 ? .08f : 1f;
+        if (hasRig) {
+            drawOrganicFullbodyRig(
+                    canvas, artId, rigParts, poseBuf, now, blink, faceEmo,
+                    happyClosed, winkSide, blush, starEyes, yawn, speaking, nowSec
+            );
+        } else if (detailed != null) {
+            if (cape != 0) drawCape(canvas);
+            if (wings != 0 && !skipWings) drawWings(canvas);
+            if (photonicWings != 0) drawPhotonicWings(canvas);
+            if (jetpack != 0) drawJetpack(canvas, now);
+            drawFurryTail(canvas, artId, poseBuf, nowSec);
             p.setShader(null);
             p.setAlpha(255);
+            canvas.save();
+            canvas.translate(poseBuf[0], poseBuf[1]);
+            canvas.rotate(poseBuf[2]);
             canvas.drawBitmap(detailed, null, detailedDst, p);
+            drawOrganicFurryOverlay(canvas, artId, blink, faceEmo, happyClosed, winkSide, blush, starEyes, yawn, speaking, nowSec);
+            drawHeadAndNeckAccessories(canvas, true);
+            canvas.restore();
         } else {
-            drawOrganicFurryVector(canvas);
+            if (cape != 0) drawCape(canvas);
+            if (wings != 0) drawWings(canvas);
+            if (photonicWings != 0) drawPhotonicWings(canvas);
+            if (jetpack != 0) drawJetpack(canvas, now);
+            drawOrganicFurryVector(canvas, poseBuf, nowSec);
+            canvas.save();
+            canvas.translate(poseBuf[0], poseBuf[1] + poseBuf[4]);
+            canvas.rotate(poseBuf[2] + poseBuf[3]);
+            drawOrganicFurryOverlay(canvas, "", blink, faceEmo, happyClosed, winkSide, blush, starEyes, yawn, speaking, nowSec);
+            drawHeadAndNeckAccessories(canvas, false);
+            canvas.restore();
         }
-
-        if (tie != 0 && !(hasDetailed && skipTie)) drawTie(canvas);
-        if (pizzaNecklace != 0 && !(hasDetailed && skipPizzaNecklace)) drawPizzaNecklace(canvas);
-        if (goodBoyCollar != 0 && !(hasDetailed && skipGoodBoyCollar)) drawGoodBoyCollar(canvas);
-
-        float blink = now % 4800 < 110 ? .08f : 1f;
-        drawOrganicFurryOverlay(
-                canvas,
-                hasDetailed ? artId : "",
-                blink,
-                dramatic ? "drama_morto" : emotion,
-                caressing || (hasLiving && ("stretch_yawn".equals(livingAnim) || "purr_glow".equals(livingAnim))),
-                winkSide,
-                blush,
-                starEyes,
-                yawn,
-                speaking,
-                now / 1000f
-        );
-
-        if (bow != 0 && !(hasDetailed && skipBow)) drawBow(canvas);
-        if (beard != 0 && !(hasDetailed && skipBeard)) drawBeard(canvas);
-        if (helmet != 0 && !(hasDetailed && skipHelmet)) { drawFur(canvas); drawHelmet(canvas); }
-        if (sash != 0 && !(hasDetailed && skipSash)) drawSash(canvas);
-        if (glasses != 0) drawGlasses(canvas);
-        if (shades != 0) drawShades(canvas);
-        if (neuralVisor != 0) drawNeuralVisor(canvas);
-        if (headset != 0 && !(hasDetailed && skipHeadset)) drawHeadset(canvas);
-        if (crown != 0) drawCrown(canvas);
-        if (synapticHalo != 0) drawSynapticHalo(canvas);
-        if (wizardHat != 0) drawWizardHat(canvas);
-        if (mustache != 0) drawMustache(canvas);
-        if (topHat != 0) drawTopHat(canvas);
-        if (pirateHat != 0) drawPirateHat(canvas);
-        if (holoVisor != 0) drawHoloVisor(canvas);
-        if (runicNecklace != 0) drawRunicNecklace(canvas);
-        if (quantumCrown != 0) drawQuantumCrown(canvas);
-        if (cosmicAntenna != 0) drawCosmicAntenna(canvas);
-        if (neonMane != 0 && !(hasDetailed && skipNeonMane)) drawNeonMane(canvas);
-        if (chefHat != 0 && !(hasDetailed && skipChefHat)) drawChefHat(canvas);
-        if (dragonHorns != 0 && !(hasDetailed && skipDragonHorns)) drawDragonHorns(canvas);
 
         p.setStyle(Paint.Style.FILL);
         if (notebook) {
@@ -602,7 +604,7 @@ public class PetView extends View {
             p.setColor("?".equals(badgeGlyph) ? Color.rgb(255, 213, 79) : Color.rgb(255, 82, 82));
             p.setTextSize(16f);
             p.setTypeface(mediumTypeface);
-            canvas.drawText(badgeGlyph, 32f, -44f + (float) Math.sin(now / 180.0) * 3f, p);
+            canvas.drawText(badgeGlyph, 32f, -72f + (float) Math.sin(now / 180.0) * 3f, p);
         }
         if (dayNightEnabled && detailed == null) {
             int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
@@ -1108,11 +1110,11 @@ public class PetView extends View {
     private void drawJetpack(Canvas c, long now) {
         float t = Math.max(0f, Math.min(1f, jetpackThrust));
         for (int side : exhaustSides) {
-            float cx = side * 70f;
+            float cx = side * 53f;
             p.setStyle(Paint.Style.FILL);
             p.setColor(shade(jetpack, .72f));
-            float sx = side < 0 ? -68f : 44f;
-            c.drawRoundRect(sx, -12f, sx + 24f, 8f, 4f, 4f, p);
+            float sx = side < 0 ? -52f : 28f;
+            c.drawRoundRect(sx, -10f, sx + 24f, 10f, 4f, 4f, p);
 
             Path fin = new Path();
             fin.moveTo(cx + side * 9f, -10f);
@@ -1340,20 +1342,20 @@ public class PetView extends View {
     }
 
     private float[] furryRig(String id) {
-        if ("palacio".equals(id)) return new float[]{-15.5f, 15.5f, -16f, 17.5f, 19.5f, -28f, 8.5f, 28f, -3f};
-        if ("lupy".equals(id)) return new float[]{-14.5f, 14.5f, -12f, 15.5f, 17.5f, -24.5f, 13f, 26.5f, 2f};
-        if ("dokkie".equals(id)) return new float[]{-15.5f, 15.5f, -13f, 16.5f, 18f, -25.5f, 16f, 28f, 1f};
-        if ("delphy".equals(id)) return new float[]{-15.5f, 15.5f, 1f, 15.5f, 16f, -10.5f, 21.5f, 27.5f, 11.5f};
-        if ("luke".equals(id)) return new float[]{-14.5f, 14.5f, -14f, 17.5f, 19.5f, -26.5f, 12.5f, 27f, -1f};
-        return new float[]{-16f, 16f, -10f, 16f, 17.5f, -22.5f, 13f, 28f, 3f};
+        if ("palacio".equals(id)) return new float[]{-13.8f, 13.8f, -36.5f, 14.8f, 16.0f, -47.5f, -16.2f, 25.0f, -26.0f};
+        if ("lupy".equals(id)) return new float[]{-11.2f, 11.2f, -42.5f, 12.8f, 14.5f, -53.0f, -26.0f, 21.5f, -33.0f};
+        if ("dokkie".equals(id)) return new float[]{-12.5f, 12.5f, -42.0f, 13.8f, 15.0f, -52.5f, -23.2f, 23.5f, -31.0f};
+        if ("delphy".equals(id)) return new float[]{-12.0f, 12.0f, -30.5f, 13.2f, 13.8f, -41.0f, -13.4f, 23.0f, -21.0f};
+        if ("luke".equals(id)) return new float[]{-11.6f, 11.6f, -38.0f, 14.0f, 15.8f, -49.0f, -21.0f, 22.5f, -28.0f};
+        return new float[]{-12.5f, 12.5f, -36.0f, 13.5f, 14.5f, -46.5f, -18.0f, 22.0f, -26.0f};
     }
 
     private int furryLidColor(String id) {
-        if ("palacio".equals(id)) return Color.parseColor("#58534e");
-        if ("lupy".equals(id)) return Color.parseColor("#b9bec1");
-        if ("dokkie".equals(id)) return Color.parseColor("#f7f6f0");
-        if ("delphy".equals(id)) return Color.parseColor("#60656b");
-        if ("luke".equals(id)) return Color.parseColor("#39b9f3");
+        if ("palacio".equals(id)) return Color.parseColor("#534f4a");
+        if ("lupy".equals(id)) return Color.parseColor("#b8bec2");
+        if ("dokkie".equals(id)) return Color.parseColor("#f7f7f2");
+        if ("delphy".equals(id)) return Color.parseColor("#5e646a");
+        if ("luke".equals(id)) return Color.parseColor("#39b9f4");
         return frame;
     }
 
@@ -1367,21 +1369,499 @@ public class PetView extends View {
     }
 
     private float[] furryMouthRig(String id) {
-        if ("palacio".equals(id)) return new float[]{8.03f, 10.42f, 5.67f, 3.28f, 13.89f, 15.18f, 9.14f, 4.56f, -999.0f, 0.0f, 5.02f};
-        if ("lupy".equals(id)) return new float[]{10.23f, 9.87f, 6.03f, 4.74f, 17.91f, 14.99f, 7.86f, 7.3f, -999.0f, 1.0f, 7.76f};
-        if ("dokkie".equals(id)) return new float[]{14.25f, 12.25f, 8.59f, 5.84f, 26.5f, 19.57f, 10.42f, 10.23f, -999.0f, 1.0f, 10.78f};
-        if ("delphy".equals(id)) return new float[]{21.75f, 9.14f, 4.75f, 17.73f, 26.87f, 13.71f, 7.86f, 19.37f, -999.0f, 0.0f, 19.83f};
-        if ("luke".equals(id)) return new float[]{10.59f, 8.23f, 4.85f, 9.86f, 16.63f, 7.68f, 6.58f, -999.0f, 9.86f, 1.0f, 9.86f};
-        return new float[]{13.5f, 10.2f, 6.4f, 10.5f, 22.5f, 13.0f, 9.5f, -999.0f, -999.0f, 0.0f, 10.5f};
+        if ("palacio".equals(id)) return new float[]{-16.2f, 9.6f, 5.2f, -21.0f, -10.0f, 15.0f, 9.0f, -20.0f, -999.0f, 0.0f, -19.4f};
+        if ("lupy".equals(id)) return new float[]{-26.0f, 8.6f, 5.4f, -32.2f, -19.0f, 13.6f, 7.4f, -29.2f, -999.0f, 1.0f, -28.6f};
+        if ("dokkie".equals(id)) return new float[]{-23.2f, 10.2f, 7.2f, -31.5f, -12.6f, 15.6f, 8.8f, -27.2f, -999.0f, 1.0f, -26.5f};
+        if ("delphy".equals(id)) return new float[]{-13.4f, 8.4f, 4.4f, -18.5f, -8.8f, 13.4f, 7.5f, -16.2f, -999.0f, 0.0f, -15.6f};
+        if ("luke".equals(id)) return new float[]{-21.0f, 7.6f, 4.6f, -21.8f, -15.4f, 7.2f, 6.4f, -999.0f, -21.8f, 1.0f, -21.8f};
+        return new float[]{-18.0f, 8.6f, 5.2f, -21.0f, -12.0f, 11.5f, 7.5f, -999.0f, -999.0f, 0.0f, -20.0f};
     }
 
     private int furryMuzzleColor(String id) {
-        if ("palacio".equals(id)) return Color.parseColor("#ece8dd");
+        if ("palacio".equals(id)) return Color.parseColor("#ece9dd");
         if ("lupy".equals(id)) return Color.parseColor("#ece9da");
-        if ("dokkie".equals(id)) return Color.parseColor("#f8f7f2");
-        if ("delphy".equals(id)) return Color.parseColor("#f5ebd4");
+        if ("dokkie".equals(id)) return Color.parseColor("#f8f8f3");
+        if ("delphy".equals(id)) return Color.parseColor("#f6ebd5");
         if ("luke".equals(id)) return Color.parseColor("#e9f6fc");
         return Color.parseColor("#f5efe6");
+    }
+
+    private float[] rigRect(String id, String part) {
+        if ("palacio".equals(id)) {
+            if ("head".equals(part)) return new float[]{-43.12f, -80.38f, 86.25f, 75.47f};
+            if ("torso".equals(part)) return new float[]{-26.56f, -12.41f, 52.97f, 59.06f};
+            if ("larm".equals(part)) return new float[]{-48.91f, -5.84f, 31.56f, 38.12f};
+            if ("rarm".equals(part)) return new float[]{17.50f, -5.69f, 31.41f, 37.19f};
+            if ("lleg".equals(part)) return new float[]{-26.25f, 34.47f, 26.56f, 33.91f};
+            if ("rleg".equals(part)) return new float[]{-0.31f, 34.47f, 26.56f, 33.91f};
+        } else if ("lupy".equals(id)) {
+            if ("head".equals(part)) return new float[]{-37.03f, -80.38f, 73.91f, 80.47f};
+            if ("torso".equals(part)) return new float[]{-22.66f, -10.06f, 45.47f, 55.47f};
+            if ("larm".equals(part)) return new float[]{-37.03f, -10.22f, 23.44f, 50.00f};
+            if ("rarm".equals(part)) return new float[]{13.75f, -10.06f, 23.12f, 49.84f};
+            if ("lleg".equals(part)) return new float[]{-26.72f, 33.22f, 25.62f, 35.16f};
+            if ("rleg".equals(part)) return new float[]{0.94f, 33.22f, 25.62f, 35.16f};
+        } else if ("dokkie".equals(id)) {
+            if ("head".equals(part)) return new float[]{-33.28f, -80.38f, 66.41f, 70.47f};
+            if ("torso".equals(part)) return new float[]{-23.59f, -16.47f, 47.34f, 58.91f};
+            if ("larm".equals(part)) return new float[]{-46.56f, -10.69f, 32.19f, 44.22f};
+            if ("rarm".equals(part)) return new float[]{14.53f, -10.69f, 31.88f, 44.22f};
+            if ("lleg".equals(part)) return new float[]{-26.25f, 27.28f, 26.88f, 41.09f};
+            if ("rleg".equals(part)) return new float[]{-0.62f, 27.28f, 26.56f, 41.09f};
+        } else if ("delphy".equals(id)) {
+            if ("head".equals(part)) return new float[]{-34.84f, -80.38f, 69.38f, 74.84f};
+            if ("torso".equals(part)) return new float[]{-22.97f, -11.31f, 46.09f, 59.84f};
+            if ("larm".equals(part)) return new float[]{-45.47f, -3.34f, 31.41f, 36.88f};
+            if ("rarm".equals(part)) return new float[]{14.22f, -3.34f, 31.09f, 36.88f};
+            if ("lleg".equals(part)) return new float[]{-26.09f, 35.09f, 26.72f, 33.28f};
+            if ("rleg".equals(part)) return new float[]{-0.62f, 35.09f, 26.41f, 33.28f};
+        } else if ("luke".equals(id)) {
+            if ("head".equals(part)) return new float[]{-38.91f, -80.38f, 77.81f, 68.28f};
+            if ("torso".equals(part)) return new float[]{-22.03f, -18.19f, 44.22f, 60.62f};
+            if ("larm".equals(part)) return new float[]{-47.50f, 0.41f, 34.38f, 35.47f};
+            if ("rarm".equals(part)) return new float[]{13.28f, 0.41f, 34.22f, 35.47f};
+            if ("lleg".equals(part)) return new float[]{-27.34f, 27.59f, 27.97f, 40.78f};
+            if ("rleg".equals(part)) return new float[]{-0.62f, 27.59f, 27.81f, 40.78f};
+            if ("lwing".equals(part)) return new float[]{-50.94f, -22.41f, 38.28f, 36.09f};
+            if ("rwing".equals(part)) return new float[]{12.81f, -22.41f, 38.12f, 36.09f};
+        }
+        return new float[]{-40f, -40f, 80f, 80f};
+    }
+
+    private float[] rigPivot(String id, String joint) {
+        if ("palacio".equals(id)) {
+            if ("neck".equals(joint)) return new float[]{0.0f, -7.56f};
+            if ("larm".equals(joint)) return new float[]{-23.12f, 1.19f};
+            if ("rarm".equals(joint)) return new float[]{23.12f, 1.19f};
+            if ("lleg".equals(joint)) return new float[]{-12.81f, 41.81f};
+            if ("rleg".equals(joint)) return new float[]{12.81f, 41.81f};
+            if ("tail".equals(joint)) return new float[]{9.38f, 35.09f};
+        } else if ("lupy".equals(id)) {
+            if ("neck".equals(joint)) return new float[]{0.0f, -13.81f};
+            if ("larm".equals(joint)) return new float[]{-19.38f, -4.75f};
+            if ("rarm".equals(joint)) return new float[]{19.38f, -4.75f};
+            if ("lleg".equals(joint)) return new float[]{-11.56f, 40.56f};
+            if ("rleg".equals(joint)) return new float[]{11.56f, 40.56f};
+            if ("tail".equals(joint)) return new float[]{9.69f, 34.31f};
+        } else if ("dokkie".equals(id)) {
+            if ("neck".equals(joint)) return new float[]{0.0f, -11.94f};
+            if ("larm".equals(joint)) return new float[]{-20.00f, -1.62f};
+            if ("rarm".equals(joint)) return new float[]{20.00f, -1.62f};
+            if ("lleg".equals(joint)) return new float[]{-12.50f, 35.56f};
+            if ("rleg".equals(joint)) return new float[]{12.50f, 35.56f};
+            if ("tail".equals(joint)) return new float[]{10.00f, 32.44f};
+        } else if ("delphy".equals(id)) {
+            if ("neck".equals(joint)) return new float[]{0.0f, -8.19f};
+            if ("larm".equals(joint)) return new float[]{-19.69f, 1.19f};
+            if ("rarm".equals(joint)) return new float[]{19.69f, 1.19f};
+            if ("lleg".equals(joint)) return new float[]{-11.25f, 42.44f};
+            if ("rleg".equals(joint)) return new float[]{11.25f, 42.44f};
+            if ("tail".equals(joint)) return new float[]{9.69f, 36.66f};
+        } else if ("luke".equals(id)) {
+            if ("neck".equals(joint)) return new float[]{0.0f, -14.12f};
+            if ("larm".equals(joint)) return new float[]{-18.44f, 6.81f};
+            if ("rarm".equals(joint)) return new float[]{18.44f, 6.81f};
+            if ("lleg".equals(joint)) return new float[]{-12.50f, 35.88f};
+            if ("rleg".equals(joint)) return new float[]{12.50f, 35.88f};
+            if ("tail".equals(joint)) return new float[]{10.00f, 32.12f};
+            if ("lwing".equals(joint)) return new float[]{-19.06f, -3.81f};
+            if ("rwing".equals(joint)) return new float[]{19.06f, -3.81f};
+        }
+        if ("neck".equals(joint)) return new float[]{0.0f, -8.0f};
+        if ("larm".equals(joint)) return new float[]{-18.0f, 2.0f};
+        if ("rarm".equals(joint)) return new float[]{18.0f, 2.0f};
+        if ("lleg".equals(joint)) return new float[]{-11.0f, 38.0f};
+        if ("rleg".equals(joint)) return new float[]{11.0f, 38.0f};
+        return new float[]{10.0f, 34.0f};
+    }
+
+    private void computeFullbodyPose(
+            float[] out, float now, String emo, float walkVx, float wPhase,
+            boolean isGrounded, boolean isFlying, boolean isHeld, boolean isDancing,
+            boolean isWaiting, boolean isSitting, boolean isSpeaking, boolean isCarinho,
+            String anim, float animProg, float animDir
+    ) {
+        float breath = (float) Math.sin(now * ("dormindo".equals(emo) ? 1.45f : 2.25f));
+        float bodyDx = 0f;
+        float bodyDy = 0.9f * breath;
+        float torsoRot = 0f;
+        float headRot = (float) Math.sin(now * 1.1f) * 1.6f;
+        float headDy = -0.7f * breath;
+        float larmRot = 3.0f * breath;
+        float rarmRot = -3.0f * breath;
+        float llegRot = 0f;
+        float rlegRot = 0f;
+        float llegDy = 0f;
+        float rlegDy = 0f;
+        float tailSpeed = 3.2f;
+        float tailAmp = 11.0f;
+        float tailBias = 0f;
+        float wingFlap = (float) Math.sin(now * 2.6f) * 5.0f;
+        float shadowScale = 1.0f;
+
+        boolean walking = isGrounded && !isFlying && !isHeld && !isWaiting && !isSitting && Math.abs(walkVx) > 14f;
+        float walkSpd = walking ? Math.min(1f, Math.abs(walkVx) / 180f) : 0f;
+        float walkDir = walkVx >= 0f ? 1f : -1f;
+
+        if ("dormindo".equals(emo)) {
+            bodyDy = 12.0f + 1.4f * breath;
+            headRot = 9.0f + 2.5f * breath;
+            headDy = 3.2f + 0.8f * breath;
+            larmRot = -14f + 1.8f * breath;
+            rarmRot = 14f - 1.8f * breath;
+            llegRot = 38f;
+            rlegRot = -38f;
+            llegDy = -5.5f;
+            rlegDy = -5.5f;
+            tailSpeed = 1.2f;
+            tailAmp = 4.5f;
+            tailBias = -18f;
+            wingFlap = -8f + 2f * breath;
+            shadowScale = 1.12f;
+        } else if (isFlying) {
+            bodyDy = (float) Math.sin(now * 6.5f) * 3.5f;
+            torsoRot = Math.max(-14f, Math.min(14f, walkVx * 0.04f));
+            headRot = -torsoRot * 0.45f;
+            larmRot = 26f + (float) Math.sin(now * 8f) * 8f;
+            rarmRot = -26f - (float) Math.sin(now * 8f) * 8f;
+            float trail = Math.max(-18f, Math.min(18f, -walkVx * 0.05f));
+            llegRot = 14f + trail + (float) Math.sin(now * 9.5f) * 9f;
+            rlegRot = -14f + trail - (float) Math.sin(now * 9.5f) * 9f;
+            llegDy = -2f;
+            rlegDy = -2f;
+            tailSpeed = 9f;
+            tailAmp = 15f;
+            wingFlap = (float) Math.sin(now * 16f) * 26f;
+            shadowScale = 0.55f;
+        } else if (isHeld) {
+            float sw = (float) Math.sin(now * 7f);
+            larmRot = 48f + sw * 12f;
+            rarmRot = -48f + sw * 12f;
+            llegRot = 10f + sw * 14f;
+            rlegRot = -10f - sw * 14f;
+            tailSpeed = 7.5f;
+            tailAmp = 14f;
+            wingFlap = (float) Math.sin(now * 12f) * 18f;
+            shadowScale = 0.45f;
+        } else if (!isGrounded) {
+            larmRot = 42f;
+            rarmRot = -42f;
+            llegRot = 18f;
+            rlegRot = -18f;
+            llegDy = -4f;
+            rlegDy = -4f;
+            wingFlap = (float) Math.sin(now * 14f) * 22f;
+            shadowScale = 0.65f;
+        } else if (isDancing) {
+            float beat = (float) Math.sin(now * 10.5f);
+            float hop = Math.abs(beat);
+            bodyDy = -hop * 9.5f;
+            torsoRot = beat * 9f;
+            headRot = -beat * 7.5f;
+            larmRot = 48f + beat * 42f;
+            rarmRot = -48f + beat * 42f;
+            llegRot = beat * 16f;
+            rlegRot = -beat * 16f;
+            llegDy = -Math.max(0f, beat) * 5f;
+            rlegDy = -Math.max(0f, -beat) * 5f;
+            tailSpeed = 11f;
+            tailAmp = 22f;
+            wingFlap = beat * 20f;
+            shadowScale = 1f - 0.14f * hop;
+        } else if (walking) {
+            float s = (float) Math.sin(wPhase);
+            float c = (float) Math.cos(wPhase);
+            bodyDy = -Math.abs(s) * 4.5f * walkSpd;
+            torsoRot = walkDir * (3.2f + 3.0f * walkSpd) + s * 3.0f * walkSpd;
+            headRot = -torsoRot * 0.42f + c * 2.2f * walkSpd;
+            float swingA = s * (9.5f + 5.5f * walkSpd) + walkDir * 4.0f * walkSpd;
+            llegRot = swingA + Math.max(0f, s) * 6.0f * walkSpd;
+            rlegRot = swingA - Math.max(0f, -s) * 6.0f * walkSpd;
+            llegDy = -Math.max(0f, s) * 6.8f * walkSpd;
+            rlegDy = -Math.max(0f, -s) * 6.8f * walkSpd;
+            larmRot = -s * (15f + 10f * walkSpd);
+            rarmRot = -s * (15f + 10f * walkSpd);
+            tailSpeed = 7.5f + 3.0f * walkSpd;
+            tailAmp = 16f + 6f * walkSpd;
+            wingFlap = s * 10f;
+        } else if (isWaiting) {
+            bodyDy = 9.0f + 0.8f * breath;
+            headRot = 6.0f + (float) Math.sin(now * 1.8f) * 1.5f;
+            headDy = -0.5f + 0.4f * breath;
+            larmRot = -16f + 2f * breath;
+            rarmRot = -32f + (float) Math.sin(now * 2.4f) * 5f;
+            llegRot = 36f;
+            rlegRot = -36f;
+            llegDy = -4.5f;
+            rlegDy = -4.5f;
+            tailSpeed = 3.8f;
+            tailAmp = 12f;
+            wingFlap = (float) Math.sin(now * 3f) * 6f;
+            shadowScale = 1.08f;
+        } else if (isSitting) {
+            bodyDy = 10.0f + 0.9f * breath;
+            headRot = (float) Math.sin(now * 1.0f) * 1.8f;
+            larmRot = -12f + 2f * breath;
+            rarmRot = 12f - 2f * breath;
+            llegRot = 38f;
+            rlegRot = -38f;
+            llegDy = -5f;
+            rlegDy = -5f;
+            tailSpeed = 2.4f;
+            tailAmp = 9f;
+            shadowScale = 1.08f;
+        }
+
+        if (anim != null && !anim.isEmpty() && animProg >= 0f && animProg <= 1f) {
+            float bell = (float) Math.sin(animProg * Math.PI);
+            if ("wave_hello".equals(anim)) {
+                float wv = (float) Math.sin(animProg * Math.PI * 7.0);
+                rarmRot = -82f * bell + wv * 20f * bell;
+                larmRot = -10f * bell;
+                headRot += 7f * bell;
+                bodyDy -= Math.abs(wv) * 3f * bell;
+                tailSpeed = 10f;
+                tailAmp = 22f;
+                wingFlap = 16f * bell + wv * 10f;
+            } else if ("celebrate".equals(anim) || "joy_bounce".equals(anim)) {
+                float hop = (float) Math.abs(Math.sin(animProg * Math.PI * 4.0));
+                larmRot = 66f * bell;
+                rarmRot = -66f * bell;
+                bodyDy -= hop * 9f;
+                llegRot = 14f * hop;
+                rlegRot = -14f * hop;
+                tailSpeed = 11f;
+                tailAmp = 24f;
+                wingFlap = 22f * bell;
+            } else if ("stretch_yawn".equals(anim)) {
+                larmRot = 58f * bell;
+                rarmRot = -58f * bell;
+                bodyDy -= 3f * bell;
+                headRot = -6f * bell;
+            } else if ("curious_tilt".equals(anim)) {
+                headRot += 14f * animDir * bell;
+                larmRot -= 12f * bell;
+            } else if ("nod_off".equals(anim)) {
+                float nod = (float) Math.sin(animProg * Math.PI * 4.0);
+                headRot += nod * 8f;
+                headDy += Math.max(0f, nod) * 4f;
+            }
+        }
+
+        if (isSpeaking && !"dormindo".equals(emo)) {
+            float g = (float) Math.sin(now * 9.0f);
+            headRot += g * 2.6f;
+            headDy -= Math.abs(g) * 1.1f;
+            rarmRot -= 12f + Math.abs(g) * 10f;
+            larmRot += 5f + g * 5f;
+        }
+        if (isCarinho || "feliz".equals(emo) || "empolgado".equals(emo)) {
+            tailSpeed = Math.max(tailSpeed, 7.5f);
+            tailAmp = Math.max(tailAmp, 17f);
+        }
+
+        out[0] = bodyDx;
+        out[1] = bodyDy;
+        out[2] = torsoRot;
+        out[3] = headRot;
+        out[4] = headDy;
+        out[5] = larmRot;
+        out[6] = rarmRot;
+        out[7] = llegRot;
+        out[8] = rlegRot;
+        out[9] = llegDy;
+        out[10] = rlegDy;
+        out[11] = tailSpeed;
+        out[12] = tailAmp;
+        out[13] = tailBias;
+        out[14] = wingFlap;
+        out[15] = shadowScale;
+    }
+
+    private void drawFurryTail(Canvas c, String id, float[] pose, float nowSec) {
+        float[] tp = rigPivot(id, "tail");
+        float wag = pose[13] + (float) Math.sin(nowSec * pose[11]) * pose[12];
+        int baseCol = "palacio".equals(id) ? Color.parseColor("#6f6d6c")
+                : "lupy".equals(id) ? Color.parseColor("#8e969e")
+                : "dokkie".equals(id) ? Color.parseColor("#66b5f5")
+                : "delphy".equals(id) ? Color.parseColor("#4c5158")
+                : "luke".equals(id) ? Color.parseColor("#36b6f4") : frame;
+        int accCol = "palacio".equals(id) ? Color.parseColor("#2d2a2a")
+                : "lupy".equals(id) ? Color.parseColor("#22f0ff")
+                : "dokkie".equals(id) ? Color.parseColor("#f8f9fc")
+                : "delphy".equals(id) ? Color.parseColor("#f6ebd5")
+                : "luke".equals(id) ? Color.parseColor("#f1f9fe") : Color.parseColor("#f5efe6");
+        int ink = furryLidInk(id);
+
+        c.save();
+        c.translate(pose[0] + tp[0], pose[1] + tp[1]);
+        c.rotate(pose[2] * 0.7f + wag);
+
+        eyePath.reset();
+        if ("dragon".equals("luke".equals(id) ? "dragon" : "")) {
+            eyePath.moveTo(0f, -2f);
+            eyePath.cubicTo(16f, -4f, 28f, -14f, 34f, -24f);
+            eyePath.cubicTo(40f, -18f, 36f, -2f, 24f, 6f);
+            eyePath.cubicTo(14f, 11f, 4f, 10f, 0f, 6f);
+            eyePath.close();
+        } else {
+            eyePath.moveTo(0f, -3f);
+            eyePath.cubicTo(18f, -10f, 32f, -22f, 36f, -30f);
+            eyePath.cubicTo(44f, -22f, 42f, 0f, 28f, 10f);
+            eyePath.cubicTo(16f, 16f, 5f, 12f, 0f, 6f);
+            eyePath.close();
+        }
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(baseCol);
+        c.drawPath(eyePath, p);
+
+        c.save();
+        c.clipPath(eyePath);
+        p.setColor(accCol);
+        if ("palacio".equals(id)) {
+            c.drawRect(10f, -22f, 17f, 18f, p);
+            c.drawRect(22f, -30f, 29f, 16f, p);
+            c.drawCircle(35f, -24f, 7f, p);
+        } else if ("lupy".equals(id)) {
+            c.drawCircle(33f, -22f, 13f, p);
+            p.setColor(Color.argb(140, 224, 252, 255));
+            c.drawCircle(36f, -25f, 7f, p);
+        } else if ("luke".equals(id)) {
+            c.drawCircle(34f, -22f, 11f, p);
+        } else {
+            c.drawCircle(34f, -22f, 12f, p);
+        }
+        c.restore();
+
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2.6f);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setColor(ink);
+        c.drawPath(eyePath, p);
+        p.setStyle(Paint.Style.FILL);
+        c.restore();
+    }
+
+    private void drawRigPart(Canvas c, Bitmap bmp, float[] r, float px, float py, float rotDeg, float dx, float dy) {
+        if (bmp == null || bmp.isRecycled()) return;
+        c.save();
+        c.translate(px + dx, py + dy);
+        c.rotate(rotDeg);
+        partDst.set(r[0] - px, r[1] - py, r[0] + r[2] - px, r[1] + r[3] - py);
+        p.setShader(null);
+        p.setAlpha(255);
+        c.drawBitmap(bmp, null, partDst, p);
+        c.restore();
+    }
+
+    private void drawOrganicFullbodyRig(
+            Canvas c, String id, PetArt.RigParts rig, float[] pose, long now,
+            float blink, String emo, boolean happyClosed, int winkSide,
+            float blushVal, boolean starEyes, float yawnVal, boolean isSpeaking, float nowSec
+    ) {
+        if (grounded) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.argb(54, 8, 12, 18));
+            float sr = 32f * pose[15];
+            c.drawOval(-sr, 63f, sr, 73f, p);
+        }
+
+        if (cape != 0) drawCape(c);
+        if (wings != 0 && !skipWings) drawWings(c);
+        if (photonicWings != 0) drawPhotonicWings(c);
+        if (jetpack != 0) {
+            c.save();
+            c.translate(pose[0], pose[1]);
+            c.rotate(pose[2]);
+            drawJetpack(c, now);
+            c.restore();
+        }
+
+        drawFurryTail(c, id, pose, nowSec);
+
+        c.save();
+        c.translate(pose[0], pose[1]);
+        c.rotate(pose[2]);
+
+        if ("luke".equals(id) && rig.lwing != null && rig.rwing != null) {
+            float[] lwp = rigPivot(id, "lwing");
+            float[] rwp = rigPivot(id, "rwing");
+            drawRigPart(c, rig.lwing, rigRect(id, "lwing"), lwp[0], lwp[1], pose[14], 0f, 0f);
+            drawRigPart(c, rig.rwing, rigRect(id, "rwing"), rwp[0], rwp[1], -pose[14], 0f, 0f);
+        }
+
+        float[] llp = rigPivot(id, "lleg");
+        float[] rlp = rigPivot(id, "rleg");
+        drawRigPart(c, rig.lleg, rigRect(id, "lleg"), llp[0], llp[1], pose[7], 0f, pose[9]);
+        drawRigPart(c, rig.rleg, rigRect(id, "rleg"), rlp[0], rlp[1], pose[8], 0f, pose[10]);
+
+        float[] tr = rigRect(id, "torso");
+        partDst.set(tr[0], tr[1], tr[0] + tr[2], tr[1] + tr[3]);
+        p.setShader(null);
+        p.setAlpha(255);
+        c.drawBitmap(rig.torso, null, partDst, p);
+
+        if (tie != 0 && !skipTie) drawTie(c);
+        if (pizzaNecklace != 0 && !skipPizzaNecklace) drawPizzaNecklace(c);
+        if (goodBoyCollar != 0 && !skipGoodBoyCollar) drawGoodBoyCollar(c);
+        if (runicNecklace != 0) drawRunicNecklace(c);
+
+        float[] lap = rigPivot(id, "larm");
+        float[] rap = rigPivot(id, "rarm");
+        drawRigPart(c, rig.larm, rigRect(id, "larm"), lap[0], lap[1], pose[5], 0f, 0f);
+        drawRigPart(c, rig.rarm, rigRect(id, "rarm"), rap[0], rap[1], pose[6], 0f, 0f);
+
+        float[] np = rigPivot(id, "neck");
+        c.save();
+        c.translate(np[0], np[1] + pose[4]);
+        c.rotate(pose[3]);
+        c.translate(-np[0], -np[1]);
+        float[] hr = rigRect(id, "head");
+        partDst.set(hr[0], hr[1], hr[0] + hr[2], hr[1] + hr[3]);
+        p.setShader(null);
+        p.setAlpha(255);
+        c.drawBitmap(rig.head, null, partDst, p);
+        drawOrganicFurryOverlay(c, id, blink, emo, happyClosed, winkSide, blushVal, starEyes, yawnVal, isSpeaking, nowSec);
+        drawHeadAccessoriesOnly(c, true);
+        c.restore();
+
+        c.restore();
+    }
+
+    private void drawHeadAndNeckAccessories(Canvas c, boolean hasDetailed) {
+        if (tie != 0 && !(hasDetailed && skipTie)) drawTie(c);
+        if (pizzaNecklace != 0 && !(hasDetailed && skipPizzaNecklace)) drawPizzaNecklace(c);
+        if (goodBoyCollar != 0 && !(hasDetailed && skipGoodBoyCollar)) drawGoodBoyCollar(c);
+        if (runicNecklace != 0) drawRunicNecklace(c);
+        drawHeadAccessoriesOnly(c, hasDetailed);
+    }
+
+    private void drawHeadAccessoriesOnly(Canvas c, boolean hasDetailed) {
+        c.save();
+        c.translate(0f, -26f);
+        c.scale(0.76f, 0.76f);
+        if (bow != 0 && !(hasDetailed && skipBow)) drawBow(c);
+        if (beard != 0 && !(hasDetailed && skipBeard)) drawBeard(c);
+        if (helmet != 0 && !(hasDetailed && skipHelmet)) { drawFur(c); drawHelmet(c); }
+        if (sash != 0 && !(hasDetailed && skipSash)) drawSash(c);
+        if (glasses != 0) drawGlasses(c);
+        if (shades != 0) drawShades(c);
+        if (neuralVisor != 0) drawNeuralVisor(c);
+        if (headset != 0 && !(hasDetailed && skipHeadset)) drawHeadset(c);
+        if (crown != 0) drawCrown(c);
+        if (synapticHalo != 0) drawSynapticHalo(c);
+        if (wizardHat != 0) drawWizardHat(c);
+        if (mustache != 0) drawMustache(c);
+        if (topHat != 0) drawTopHat(c);
+        if (pirateHat != 0) drawPirateHat(c);
+        if (holoVisor != 0) drawHoloVisor(c);
+        if (quantumCrown != 0) drawQuantumCrown(c);
+        if (cosmicAntenna != 0) drawCosmicAntenna(c);
+        if (neonMane != 0 && !(hasDetailed && skipNeonMane)) drawNeonMane(c);
+        if (chefHat != 0 && !(hasDetailed && skipChefHat)) drawChefHat(c);
+        if (dragonHorns != 0 && !(hasDetailed && skipDragonHorns)) drawDragonHorns(c);
+        c.restore();
     }
 
     private void maskFurryMouth(Canvas c, float[] mr, int muzzleColor, boolean hideCorners) {
@@ -1736,128 +2216,175 @@ public class PetView extends View {
         }
     }
 
-    private void drawOrganicFurryVector(Canvas c) {
+    private void drawOrganicFurryVector(Canvas c, float[] pose, float nowSec) {
         int fur = frame;
         int furLight = mix(fur, Color.WHITE, .28f);
         int furDark = shade(fur, .68f);
         int cream = Color.parseColor("#f5efe6");
         int outline = Color.parseColor("#1f242c");
 
+        drawFurryTail(c, "", pose, nowSec);
+
+        c.save();
+        c.translate(pose[0], pose[1]);
+        c.rotate(pose[2]);
+
+        for (int idx = 0; idx < 2; idx++) {
+            int side = idx == 0 ? -1 : 1;
+            c.save();
+            c.translate(side * 11f, 36f + (idx == 0 ? pose[9] : pose[10]));
+            c.rotate(idx == 0 ? pose[7] : pose[8]);
+            p.setShader(null);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(furDark);
+            c.drawRoundRect(-9f, -4f, 9f, 27f, 8f, 8f, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2.6f);
+            p.setColor(outline);
+            c.drawRoundRect(-9f, -4f, 9f, 27f, 8f, 8f, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(cream);
+            c.drawOval(-8f, 19f, 8f, 29f, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setColor(outline);
+            c.drawOval(-8f, 19f, 8f, 29f, p);
+            c.restore();
+        }
+
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(fur);
+        c.drawRoundRect(-23f, -12f, 23f, 44f, 18f, 18f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2.8f);
+        p.setColor(outline);
+        c.drawRoundRect(-23f, -12f, 23f, 44f, 18f, 18f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(cream);
+        c.drawOval(-13f, -3f, 13f, 36f, p);
+
+        for (int idx = 0; idx < 2; idx++) {
+            int side = idx == 0 ? -1 : 1;
+            c.save();
+            c.translate(side * 20f, 0f);
+            c.rotate(idx == 0 ? pose[5] : pose[6]);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(fur);
+            c.drawRoundRect(-7.5f, -4f, 7.5f, 30f, 7f, 7f, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2.5f);
+            p.setColor(outline);
+            c.drawRoundRect(-7.5f, -4f, 7.5f, 30f, 7f, 7f, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(cream);
+            c.drawCircle(0f, 28f, 6.5f, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setColor(outline);
+            c.drawCircle(0f, 28f, 6.5f, p);
+            c.restore();
+        }
+
+        c.save();
+        c.translate(0f, -8f + pose[4]);
+        c.rotate(pose[3]);
+        c.translate(0f, 8f);
+
         for (int side : eyeSides) {
             eyePath.reset();
-            eyePath.moveTo(side * 16f, -34f);
-            eyePath.quadTo(side * 44f, -68f, side * 46f, -54f);
-            eyePath.quadTo(side * 48f, -28f, side * 38f, -10f);
+            eyePath.moveTo(side * 12f, -55f);
+            eyePath.quadTo(side * 33f, -82f, side * 35f, -71f);
+            eyePath.quadTo(side * 37f, -49f, side * 28f, -35f);
             eyePath.close();
             p.setShader(null);
             p.setStyle(Paint.Style.FILL);
             p.setColor(fur);
             c.drawPath(eyePath, p);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(3f);
+            p.setStrokeWidth(2.8f);
             p.setStrokeJoin(Paint.Join.ROUND);
             p.setColor(outline);
             c.drawPath(eyePath, p);
 
             lidPath.reset();
-            lidPath.moveTo(side * 22f, -33f);
-            lidPath.quadTo(side * 39f, -56f, side * 40.5f, -47f);
-            lidPath.quadTo(side * 41f, -30f, side * 34f, -18f);
+            lidPath.moveTo(side * 16f, -54f);
+            lidPath.quadTo(side * 29f, -72f, side * 30f, -65f);
+            lidPath.quadTo(side * 31f, -52f, side * 25f, -42f);
             lidPath.close();
             p.setStyle(Paint.Style.FILL);
             p.setColor(Color.parseColor("#f4a4be"));
             c.drawPath(lidPath, p);
         }
 
-        eyePath.reset();
-        eyePath.moveTo(-36f, 32f);
-        eyePath.quadTo(-40f, 56f, 0f, 60f);
-        eyePath.quadTo(40f, 56f, 36f, 32f);
-        eyePath.close();
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(furDark);
-        c.drawPath(eyePath, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(3f);
-        p.setColor(outline);
-        c.drawPath(eyePath, p);
-
-        lidPath.reset();
-        lidPath.moveTo(-16f, 34f);
-        lidPath.quadTo(0f, 56f, 16f, 34f);
-        lidPath.close();
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(cream);
-        c.drawPath(lidPath, p);
-
         if (frameGradCache == null || gradCacheFrame != frame || gradCacheShell != shell || gradCacheScreen != screen) {
             gradCacheFrame = frame;
             gradCacheShell = shell;
             gradCacheScreen = screen;
-            frameGradCache = new LinearGradient(0, -46, 0, 42, new int[]{furLight, fur, furDark}, new float[]{0f, .55f, 1f}, Shader.TileMode.CLAMP);
+            frameGradCache = new LinearGradient(0, -66, 0, -4, new int[]{furLight, fur, furDark}, new float[]{0f, .55f, 1f}, Shader.TileMode.CLAMP);
         }
         eyePath.reset();
-        eyePath.moveTo(0f, -44f);
-        eyePath.cubicTo(24f, -44f, 42f, -28f, 44f, -8f);
-        eyePath.lineTo(54f, 1f);
-        eyePath.quadTo(44f, 8f, 47f, 15f);
-        eyePath.quadTo(35f, 26f, 22f, 34f);
-        eyePath.quadTo(0f, 43f, -22f, 34f);
-        eyePath.quadTo(-35f, 26f, -47f, 15f);
-        eyePath.quadTo(-44f, 8f, -54f, 1f);
-        eyePath.lineTo(-44f, -8f);
-        eyePath.cubicTo(-42f, -28f, -24f, -44f, 0f, -44f);
+        eyePath.moveTo(0f, -65f);
+        eyePath.cubicTo(19f, -65f, 33f, -52f, 34f, -35f);
+        eyePath.lineTo(42f, -27f);
+        eyePath.quadTo(34f, -21f, 36f, -16f);
+        eyePath.quadTo(27f, -8f, 17f, -4f);
+        eyePath.quadTo(0f, 2f, -17f, -4f);
+        eyePath.quadTo(-27f, -8f, -36f, -16f);
+        eyePath.quadTo(-34f, -21f, -42f, -27f);
+        eyePath.lineTo(-34f, -35f);
+        eyePath.cubicTo(-33f, -52f, -19f, -65f, 0f, -65f);
         eyePath.close();
         p.setStyle(Paint.Style.FILL);
         p.setShader(frameGradCache);
         c.drawPath(eyePath, p);
         p.setShader(null);
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(3.2f);
+        p.setStrokeWidth(2.8f);
         p.setColor(outline);
         c.drawPath(eyePath, p);
 
         p.setStyle(Paint.Style.FILL);
         p.setColor(cream);
-        c.drawOval(-25f, -5.5f, 25f, 29.5f, p);
+        c.drawOval(-20f, -33f, 20f, -6f, p);
 
         for (int side : eyeSides) {
-            float cx = side * 16f, cy = -10f;
+            float cx = side * 12.5f, cy = -36f;
             p.setStyle(Paint.Style.FILL);
             p.setColor(Color.WHITE);
-            c.drawOval(cx - 9f, cy - 10.5f, cx + 9f, cy + 10.5f, p);
+            c.drawOval(cx - 7.5f, cy - 8.5f, cx + 7.5f, cy + 8.5f, p);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(2.2f);
+            p.setStrokeWidth(2.0f);
             p.setColor(outline);
-            c.drawOval(cx - 9f, cy - 10.5f, cx + 9f, cy + 10.5f, p);
+            c.drawOval(cx - 7.5f, cy - 8.5f, cx + 7.5f, cy + 8.5f, p);
             p.setStyle(Paint.Style.FILL);
             p.setColor(eye);
-            c.drawOval(cx - 6.2f, cy - 7.6f, cx + 6.2f, cy + 7.6f, p);
+            c.drawOval(cx - 5.2f, cy - 6.2f, cx + 5.2f, cy + 6.2f, p);
             p.setColor(Color.parseColor("#141820"));
-            c.drawOval(cx - 3.1f, cy - 4.1f, cx + 3.1f, cy + 4.1f, p);
+            c.drawOval(cx - 2.6f, cy - 3.3f, cx + 2.6f, cy + 3.3f, p);
             p.setColor(Color.WHITE);
-            c.drawCircle(cx - 2.3f, cy - 3.2f, 2.2f, p);
+            c.drawCircle(cx - 2.0f, cy - 2.6f, 1.9f, p);
         }
 
         lidPath.reset();
-        lidPath.moveTo(-5.5f, 2f);
-        lidPath.quadTo(0f, -0.5f, 5.5f, 2f);
-        lidPath.quadTo(0f, 9.5f, -5.5f, 2f);
+        lidPath.moveTo(-4.5f, -26.5f);
+        lidPath.quadTo(0f, -28.5f, 4.5f, -26.5f);
+        lidPath.quadTo(0f, -20.5f, -4.5f, -26.5f);
         lidPath.close();
         p.setStyle(Paint.Style.FILL);
         p.setColor(outline);
         c.drawPath(lidPath, p);
 
         cutPath.reset();
-        cutPath.moveTo(-9.5f, 13.5f);
-        cutPath.quadTo(-4.5f, 19f, 0f, 13.5f);
-        cutPath.quadTo(4.5f, 19f, 9.5f, 13.5f);
+        cutPath.moveTo(-8f, -17.5f);
+        cutPath.quadTo(-4f, -13f, 0f, -17.5f);
+        cutPath.quadTo(4f, -13f, 8f, -17.5f);
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(2.2f);
+        p.setStrokeWidth(2.0f);
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setColor(outline);
         c.drawPath(cutPath, p);
         p.setStyle(Paint.Style.FILL);
+
+        c.restore();
+        c.restore();
     }
 
     private void drawFurryLid(Canvas c, float cx, float cy, float ew, float eh, int lidColor, int lidInk, String mode) {

@@ -51,7 +51,7 @@ if (-not (Test-Path $BuiltExe)) {
 $DestExe = Join-Path $OutDir ("PawMind_v{0}.exe" -f $Version)
 Copy-Item -Force $BuiltExe $DestExe
 
-& $PythonExe -c "import sys; from PyInstaller.archive.readers import CArchiveReader; r = CArchiveReader(sys.argv[1]); names = {n.replace(chr(92), '/') for n in r.toc.keys()}; req = ['VERSION', 'assets/art/palacio-furry.png', 'assets/art/lupy-furry.png', 'assets/art/dokkie-furry.png', 'assets/art/delphy-furry.png', 'assets/art/luke-furry.png', 'assets/comum/pawmind.ico', 'pets/palacio.json', 'pets/lupy.json', 'pets/dokkie.json', 'pets/delphy.json', 'pets/luke.json']; missing = [k for k in req if k not in names]; print('ARCHIVE_ENTRIES=', len(names), 'MISSING=', missing); sys.exit(1 if missing else 0)" $DestExe
+& $PythonExe -c "import sys; from PyInstaller.archive.readers import CArchiveReader; r = CArchiveReader(sys.argv[1]); names = {n.replace(chr(92), '/') for n in r.toc.keys()}; req = ['VERSION', 'assets/art/palacio-furry.png', 'assets/art/lupy-furry.png', 'assets/art/dokkie-furry.png', 'assets/art/delphy-furry.png', 'assets/art/luke-furry.png', 'assets/art/rig/palacio/head.png', 'assets/art/rig/palacio/torso.png', 'assets/art/rig/luke/lwing.png', 'assets/art/rig/luke/rwing.png', 'assets/comum/pawmind.ico', 'pets/palacio.json', 'pets/lupy.json', 'pets/dokkie.json', 'pets/delphy.json', 'pets/luke.json']; missing = [k for k in req if k not in names]; print('ARCHIVE_ENTRIES=', len(names), 'MISSING=', missing); sys.exit(1 if missing else 0)" $DestExe
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller archive verification failed!"
 }

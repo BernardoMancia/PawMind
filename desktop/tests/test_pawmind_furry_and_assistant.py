@@ -12,14 +12,19 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from pawmind import config
+from pawmind.app import PawMindApp
+from pawmind.body.behavior import Behavior
 from pawmind.body.desenho_rosto import aparencia_de, draw_face
-from pawmind.body.furry_face import FURRY_RIGS
-from pawmind.body.pet_art import BUILTIN_ART_IDS, clear_cache, load_pet_art, load_sprite_pack_frame, resolve_art_id
+from pawmind.body.furry_face import FURRY_RIGS, compute_fullbody_pose
+from pawmind.body.pet_art import BUILTIN_ART_IDS, clear_cache, load_pet_art, load_rig_parts, load_sprite_pack_frame, resolve_art_id
+from pawmind.body.pet_state import PetState
 from pawmind.core.assistant_mode import AssistantDirector
 from pawmind.core.emotion import EYE_SHAPES
 from pawmind.core.pet_studio import BUILTIN_IDS
+from pawmind.core.physics import Body
 from pawmind.core.reminders import ReminderManager, format_due_ptbr, parse_reminder_command
 from pawmind.paths import Paths
+from pawmind.settings_store import SettingsStore
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 DESKTOP_ROOT = REPO_ROOT / "desktop"
@@ -249,3 +254,96 @@ def test_repo_clean_zero_memory_and_zero_secrets():
         check=False,
     )
     assert proc.returncode == 0, f"Auditoria falhou:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_fullbody_articulated_rigs_pc_android_parity_and_kinematics():
+    QApplication.instance() or QApplication([])
+    clear_cache()
+    pc_rig_root = DESKTOP_ROOT / "assets" / "art" / "rig"
+    an_rig_root = ANDROID_ROOT / "app" / "src" / "main" / "assets" / "art" / "rig"
+    base_parts = ("head", "torso", "larm", "rarm", "lleg", "rleg")
+    for pid in FURRY_FIVE:
+        expected_parts = base_parts + (("lwing", "rwing") if pid == "luke" else ())
+        for part in expected_parts:
+            fp_pc = pc_rig_root / pid / f"{part}.png"
+            fp_an = an_rig_root / pid / f"{part}.png"
+            assert fp_pc.is_file()
+            assert fp_an.is_file()
+            assert hashlib.sha256(fp_pc.read_bytes()).hexdigest() == hashlib.sha256(fp_an.read_bytes()).hexdigest()
+        loaded = load_rig_parts(pid, art_dir=DESKTOP_ROOT / "assets" / "art")
+        assert set(expected_parts).issubset(set(loaded.keys()))
+
+    walk_p = compute_fullbody_pose(now=1.0, walk_vx=140.0, walk_phase=1.57, grounded=True)
+    assert walk_p["lleg_dy"] < -3.0 and abs(walk_p["rleg_dy"]) < 0.5
+    assert abs(walk_p["larm_rot"]) > 10.0
+
+    wait_p = compute_fullbody_pose(now=1.0, waiting_user=True, grounded=True)
+    assert wait_p["body_dy"] > 7.0
+    assert wait_p["lleg_rot"] > 25.0 and wait_p["rleg_rot"] < -25.0
+
+    wave_p = compute_fullbody_pose(now=1.0, anim="wave_hello", anim_prog=0.5, grounded=True)
+    assert wave_p["rarm_rot"] < -55.0
+
+    fly_p = compute_fullbody_pose(now=1.0, flying=True, grounded=False, walk_vx=120.0)
+    assert fly_p["shadow_scale"] < 0.7
+
+    sleep_p = compute_fullbody_pose(now=1.0, emotion="dormindo", grounded=True)
+    assert sleep_p["body_dy"] > 10.0
+
+
+def test_behavior_halts_when_waiting_for_user_and_sits_while_resting():
+    body = Body(600.0, 980.0, 56.0, 67.0)
+    body.grounded = True
+    state = PetState()
+    beh = Behavior(body, state, mischief=None)
+    beh.target_x = 1200.0
+    body.vx = 140.0
+    bounds = (0.0, 0.0, 1920.0, 1032.0)
+    prof = config.PROFILES["normal"]
+
+    state.waiting_user = True
+    beh.tick(0.05, 10.0, (700.0, 500.0), bounds, prof, platforms=())
+    assert body.vx == 0.0
+    assert beh.target_x is None
+    assert state.sitting is True
+
+    state.waiting_user = False
+    beh.next_roam = 30.0
+    beh.tick(0.05, 11.0, (700.0, 500.0), bounds, prof, platforms=())
+    assert state.sitting is True
+    assert beh.target_x is None
+
+    beh.on_emotion("curioso", 12.0)
+    assert beh.next_roam >= 29.0
+
+
+def test_ambient_speech_governor_and_awaiting_user_detection(tmp_path):
+    QApplication.instance() or QApplication([])
+    paths = Paths(bundle_root=DESKTOP_ROOT, data_root=tmp_path)
+    store = SettingsStore(paths)
+    paw = PawMindApp(store, paths=paths)
+    try:
+        paw.voice_engine.enabled = False
+        paw.sound.enabled = False
+        paw.pet.show()
+        now = time.monotonic()
+
+        paw.keyboard_active = True
+        assert paw._can_speak_ambient(now + 500.0) is False
+
+        paw.keyboard_active = False
+        paw.say("Oi direto!", duration=5.0, speak_voice=False, ambient=False)
+        assert paw.speech_bubble.isVisible() is True
+        assert paw._can_speak_ambient(now + 10.0) is False
+
+        paw.say("Pergunta rápida?", duration=5.0, speak_voice=False, ambient=False)
+        assert paw.is_awaiting_user_response(now + 1.0) is True
+        assert paw._can_speak_ambient(now + 500.0) is False
+
+        paw.speech_bubble.hide()
+        assert paw.is_awaiting_user_response(now + 2.0) is False
+        paw._last_ambient_speech_t = now - 400.0
+        paw._last_any_speech_t = now - 60.0
+        assert paw._can_speak_ambient(now) is True
+    finally:
+        paw.quit()

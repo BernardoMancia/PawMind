@@ -276,7 +276,7 @@ public class PetService extends Service {
             }
         });
         float density = getResources().getDisplayMetrics().density;
-        pos = new WindowManager.LayoutParams((int) (150 * density), (int) (122 * density),
+        pos = new WindowManager.LayoutParams((int) (152 * density), (int) (166 * density),
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         pos.gravity = Gravity.TOP | Gravity.LEFT;
@@ -568,11 +568,11 @@ public class PetService extends Service {
                                 long durMs = Math.round(action.optDouble("duration", 1.8) * 1000.0);
                                 pet.triggerLivingAnim(anim, durMs);
                             }
-                            if (!playing && kind.equals("interactive_card") && interactiveCard != null && !interactiveCard.isShowing()) {
+                            if (!playing && kind.equals("interactive_card") && interactiveCard != null && !isAwaitingUserResponse()) {
                                 JSONObject cardObj = action.optJSONObject("card");
                                 if (cardObj != null) showInteractiveCardOverlay(cardObj);
                             }
-                            if (!playing && kind.equals("meme_card") && memeOverlay != null) {
+                            if (!playing && kind.equals("meme_card") && memeOverlay != null && !isAwaitingUserResponse()) {
                                 JSONObject specObj = action.optJSONObject("meme");
                                 if (specObj != null) {
                                     memeOverlay.show(specObj, pos.x + pos.width / 2, pos.y, new PetMemeOverlay.Listener() {
@@ -592,7 +592,7 @@ public class PetService extends Service {
                                     });
                                 }
                             }
-                            if (!playing && kind.equals("speak_voice") && voiceEngine != null) {
+                            if (!playing && kind.equals("speak_voice") && voiceEngine != null && !isAwaitingUserResponse()) {
                                 String spokenTxt = action.optString("text", "");
                                 String dlv = action.optString("delivery", "normal");
                                 voiceEngine.speak(spokenTxt, emotion, dlv);
@@ -604,9 +604,9 @@ public class PetService extends Service {
                                 handleBackpackVisual(item, take);
                                 SoundEngine.play(PetService.this, take ? "pickup" : "stow");
                                 pet.emitParticles(take ? "stars" : "smoke", 6);
-                                world.message(action.optString("text"), false, pos.x, pos.y, () -> {});
+                                if (!isAwaitingUserResponse()) world.message(action.optString("text"), false, pos.x, pos.y, () -> {});
                             }
-                            if (!playing && !fixed && kind.equals("roam")) {
+                            if (!playing && !fixed && !isAwaitingUserResponse() && kind.equals("roam")) {
                                 Rect sc = ScreenBoundsHelper.usableBounds(PetService.this, wm);
                                 float minX = sc.left;
                                 float maxX = Math.max(minX + 1f, sc.right - pos.width);
@@ -645,6 +645,12 @@ public class PetService extends Service {
         }
     };
 
+    private boolean isAwaitingUserResponse() {
+        return (interactiveCard != null && interactiveCard.isShowing())
+                || (memeOverlay != null && memeOverlay.isShowing())
+                || (quickMenu != null && quickMenu.isShowing());
+    }
+
     private void save(boolean force) {
         PyObject cur = brain;
         if (cur != null) {
@@ -671,13 +677,26 @@ public class PetService extends Service {
             }
             float density = getResources().getDisplayMetrics().density;
             float[] force = useTilt ? motion.force(displayRotation()) : new float[]{0, 0};
+            boolean awaitingUser = isAwaitingUserResponse();
+            pet.waitingUser = awaitingUser;
+            pet.held = dragging;
+            Rect scNow = ScreenBoundsHelper.usableBounds(PetService.this, wm);
+            float maxYNow = Math.max(scNow.top + 1f, scNow.bottom - pos.height);
+            pet.grounded = !dragging && !roam.jetpackFlying && !roam.jetpackLanding && yFloat >= maxYNow - 14f * density;
+            if (awaitingUser) {
+                if (roam.jetpackFlying || roam.jetpackLanding) {
+                    roam.cancelFlight();
+                    pet.jetpackThrust = 0f;
+                }
+                roam.clearTarget();
+                vx = 0f;
+            }
             if (!fixed && !dragging && !pressed && running && !inCorner && !notebook
-                    && !quickMenu.isShowing() && (useTilt || !emotion.equals("dormindo"))) {
-                Rect sc = ScreenBoundsHelper.usableBounds(PetService.this, wm);
-                float minX = sc.left;
-                float maxX = Math.max(minX + 1f, sc.right - pos.width);
-                float minY = sc.top;
-                float maxY = Math.max(minY + 1f, sc.bottom - pos.height);
+                    && !awaitingUser && (useTilt || !emotion.equals("dormindo"))) {
+                float minX = scNow.left;
+                float maxX = Math.max(minX + 1f, scNow.right - pos.width);
+                float minY = scNow.top;
+                float maxY = maxYNow;
                 if (useTilt && !roam.jetpackFlying && !roam.jetpackLanding) {
                     pet.jetpackThrust = 0f;
                     vx = TiltPhysics.velocity(vx, force[0] * 90 * density * tiltSensitivity, dt, 650 * density);
@@ -686,7 +705,7 @@ public class PetService extends Service {
                     RoamController.StepOutput out = roam.step(
                             dt, xFloat, yFloat, vx, vy, minX, maxX, minY, maxY,
                             density, speed, drive, userSpeed, mobilityMode, emotion,
-                            caressingState, pet.hasJetpack(), pet.jetpackThrust, now
+                            caressingState, pet.hasJetpack(), pet.jetpackThrust, now, false
                     );
                     vx = out.vx;
                     vy = out.vy;
@@ -720,7 +739,8 @@ public class PetService extends Service {
                 roam.cancelFlight();
                 pet.jetpackThrust = 0f;
             }
-            pet.walkSpeed = (!fixed && !roam.jetpackFlying && !dragging) ? vx : 0f;
+            pet.walkSpeed = (!fixed && !roam.jetpackFlying && !dragging && !awaitingUser) ? vx : 0f;
+            pet.sitting = awaitingUser || notebook || (!dragging && pet.grounded && Math.abs(vx) < 8f && roam.isResting());
             float angle = roam.jetpackFlying ? Math.max(-16f, Math.min(16f, vx / Math.max(1f, 18f * density)))
                     : (!fixed && useTilt && !dragging && !pressed && !quickMenu.isShowing() ? motion.angle(displayRotation()) : 0f);
             pet.bodyAngle += (angle - pet.bodyAngle) * Math.min(1, dt * 8);
@@ -848,8 +868,8 @@ public class PetService extends Service {
         fixed = nextFixed;
         float scale = prefs.getInt("size", 100) / 100f;
         float density = getResources().getDisplayMetrics().density;
-        pos.width = Math.round(150 * density * scale);
-        pos.height = Math.round(122 * density * scale);
+        pos.width = Math.round(152 * density * scale);
+        pos.height = Math.round(166 * density * scale);
         userSpeed = prefs.getInt("speed", 100) / 100f;
         mobilityMode = prefs.getString("mobility_mode", "ativo");
         tiltEnabled = prefs.getBoolean("tilt", false);
@@ -1311,7 +1331,7 @@ public class PetService extends Service {
         float density = getResources().getDisplayMetrics().density;
         buddyPet = new PetView(this);
         buddyPet.jorge = partnerId.equals("jorge");
-        buddyPos = new WindowManager.LayoutParams((int) (130 * density), (int) (106 * density),
+        buddyPos = new WindowManager.LayoutParams((int) (132 * density), (int) (144 * density),
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         buddyPos.gravity = Gravity.TOP | Gravity.LEFT;

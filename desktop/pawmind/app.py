@@ -273,6 +273,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self._last_vram_eval_t = boot_now
         self._last_forge_tick_t = boot_now
         self._last_free_trigger_t = boot_now
+        self._last_ambient_speech_t = boot_now - 90.0
+        self._last_any_speech_t = boot_now - 30.0
         self.bughunt_game = None
         self.standby_window = None
         self.routine = read_json(self.paths.routine, default={"water_today": 0, "tasks": [], "arcade_records": {}})
@@ -346,6 +348,12 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self.hide_ctl = HideBehindController()
         self.jetpack = JetpackFlight()
         self.autonomy = AutonomyEngine()
+        self.autonomy.last_wardrobe_at = boot_now
+        self.autonomy.last_anim_at = boot_now
+        self.autonomy.last_card_at = boot_now - 480.0
+        self.autonomy.last_petos_at = boot_now
+        self.autonomy.last_free_expr_at = boot_now - 90.0
+        self.autonomy.last_suggest_at = boot_now
         self.speech_bubble = PetSpeechBubble()
         self.interactive_card = PetInteractiveCard()
         self.interactive_card.option_selected.connect(self._on_card_choice)
@@ -466,6 +474,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self.behavior.mobility_mode = normalize_mobility_mode(
             self.plus_prefs.get("mobility_mode", DEFAULT_MOBILITY_MODE)
         )
+        self.behavior.next_roam = boot_now + 6.0
 
         self.sleep = SleepController(self.emotion, self.drives, self.memory, self.debugging)
         self.protest_ctl = ProtestController(self.protest, self.pet.body, self.behavior,
@@ -604,7 +613,57 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
 
 
     def _on_async_bubble(self, text: str, icon: str, duration: float):
-        self.say(text, icon=icon, duration=duration)
+        self.say(text, icon=icon, duration=duration, ambient=True)
+
+    def is_awaiting_user_response(self, now: float | None = None) -> bool:
+        if hasattr(self, "interactive_card") and self.interactive_card.isVisible():
+            return True
+        if hasattr(self, "meme_card") and self.meme_card.isVisible():
+            return True
+        if hasattr(self, "speech_bubble") and self.speech_bubble.isVisible():
+            btxt = str(getattr(self.speech_bubble, "_text", "") or "")
+            if "?" in btxt:
+                return True
+        if hasattr(self, "mic_listener") and self.mic_listener.enabled:
+            try:
+                if bool(self.mic_listener.snapshot().get("voice_active", False)):
+                    return True
+            except Exception:
+                pass
+        if self.plus_hub is not None and self.plus_hub.isVisible():
+            tabs = getattr(self.plus_hub, "tabs", None)
+            if tabs is not None and tabs.currentIndex() in (4, 11):
+                return True
+        return False
+
+    def _ambient_speech_cooldown_s(self) -> float:
+        mode = normalize_initiative_mode(
+            self.plus_prefs.get("initiative_mode")
+            or self.plus_prefs.get("creative_initiative")
+            or "equilibrado"
+        )
+        table = {"calmo": 320.0, "equilibrado": 180.0, "tagarela": 80.0, "caotico": 40.0}
+        return float(table.get(mode, 180.0))
+
+    def _can_speak_ambient(self, now: float | None = None) -> bool:
+        t = time.monotonic() if now is None else float(now)
+        if (
+            self.asleep
+            or self.fullscreen
+            or self.castigo.dentro
+            or self.hide_ctl.hidden
+            or self.focus_timer.running
+            or self.keyboard_active
+            or self.is_awaiting_user_response(t)
+        ):
+            return False
+        if self.cognitive.attention_receptivity() < 0.35:
+            return False
+        if (t - self._last_any_speech_t) < 35.0:
+            return False
+        if (t - self._last_ambient_speech_t) < self._ambient_speech_cooldown_s():
+            return False
+        return True
 
     def _on_vision_note(self, text: str, kind: str):
         self.cognitive.shift_habit("observador", 1.2)
@@ -762,7 +821,9 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             "reminder_id": rem.id,
             "icon": "⏰",
             "title": "Lembrete do Assistente",
+            "question": f"{rem.title} ({format_due_ptbr(rem.due_ts)})",
             "prompt": f"{rem.title} ({format_due_ptbr(rem.due_ts)})",
+            "duration": 60.0,
             "options": [
                 {"id": "done", "label": "Concluído ✅"},
                 {"id": "snooze_10", "label": "Adiar 10 min ⏰"},
@@ -853,7 +914,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                     self._last_cog_insight_count = cur_ins
                     self.record_plus_event("metacog_insight", detail="Insight de metacognição")
         lvl = normalize_autonomy_level(self.plus_prefs.get("autonomy_level", "full"))
-        if lvl == "manual" or self.asleep or self.castigo.dentro or self.fullscreen:
+        awaiting = self.is_awaiting_user_response(now)
+        if lvl == "manual" or self.asleep or self.castigo.dentro or self.fullscreen or awaiting:
             return
         ap = aparencia_para_dict(self.pet.aparencia)
         equipped_acc = list((ap.get("acessorios") or {}).keys())
@@ -889,7 +951,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 self.shop.equip_notebook_theme(w_act["item"])
                 self.mesa.caderno.set_theme(self.shop.notebook_theme)
             if w_act.get("comment") and self.cognitive.attention_receptivity() >= 0.4:
-                self.say(w_act["comment"], icon="✨", duration=4.5)
+                self.say(w_act["comment"], icon="✨", duration=4.5, ambient=True)
             return
 
         sp = self.autonomy.decide_spontaneous_action(
@@ -913,18 +975,31 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         )
         if not sp:
             pools_now = self.brain.pool_rates()
-            init_mode = normalize_initiative_mode(self.plus_prefs.get("creative_initiative", "equilibrado"))
+            init_mode = normalize_initiative_mode(
+                self.plus_prefs.get("initiative_mode")
+                or self.plus_prefs.get("creative_initiative")
+                or "equilibrado"
+            )
             if self.autonomy.should_trigger_free_expression(
                 now,
                 level=lvl,
                 initiative_mode=init_mode,
                 asleep=self.asleep,
-                blocked=(self.castigo.dentro or self.fullscreen or self.hide_ctl.hidden),
-                focus_active=bool(getattr(self, "_focus_mode", False)),
+                blocked=(self.castigo.dentro or self.fullscreen or self.hide_ctl.hidden or self.protest.stage >= 2),
+                focus_active=bool(self.focus_timer.running or getattr(self, "_focus_mode", False)),
+                waiting_user=awaiting,
+                user_busy=bool(self.keyboard_active or self.focus_timer.running),
+                receptivity=self.cognitive.attention_receptivity(),
                 agency_hz=float(pools_now.get("MOTOR_AGENCY", 0.0)),
             ):
-                self.trigger_free_expression_now()
-            elif hasattr(self, "module_forge") and self.module_forge.active_count() > 0:
+                self.trigger_free_expression_now(user_initiated=False)
+            elif (
+                hasattr(self, "module_forge")
+                and self.module_forge.active_count() > 0
+                and (now - self._last_forge_tick_t) >= 45.0
+                and not self.keyboard_active
+            ):
+                self._last_forge_tick_t = now
                 props = self.module_forge.tick_active_modules(
                     lambda st: PetSandboxAPI(
                         state_store=st,
@@ -949,7 +1024,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             if dream.get("story"):
                 self._sensory_pulses["DREAM_ECHO"] = 0.9
                 self.record_plus_event("dream_recalled", detail=dream.get("title", "Sonho"))
-                self.say(f"🌙 Acordei lembrando de um sonho ({dream.get('title', 'Sonho')}): {dream['story']}", icon="🌙", duration=7.5)
+                self.say(f"🌙 Acordei lembrando de um sonho ({dream.get('title', 'Sonho')}): {dream['story']}", icon="🌙", duration=7.5, ambient=True)
         elif sp["kind"] == "living_anim":
             if hasattr(self.pet, "trigger_anim"):
                 self.pet.trigger_anim(sp["anim"], sp.get("duration", 1.8))
@@ -959,7 +1034,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.pet_computer_svc.run_app_on_notebook(sp["app"])
         elif sp["kind"] == "shop_suggestion":
             nt = f", {self.owner_name()}" if self.owner_name() else ""
-            self.say(f"Ei{nt}, temos 14 brinquedos livres na mochila! Bora testar as bolhas ou o globo de festa?", icon="🎒", duration=5.5)
+            self.say(f"Ei{nt}, temos 14 brinquedos livres na mochila! Bora testar as bolhas ou o globo de festa?", icon="🎒", duration=5.5, ambient=True)
 
     def _on_pet_audio_out_changed(self, active: bool):
         if hasattr(self, "pet"):
@@ -1040,9 +1115,16 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.record_plus_event("meme_sent", detail=spec.get("title", "Meme"))
         self.cognitive.skill_tree.gain("criador_de_memes", 8)
 
-    def trigger_free_expression_now(self, user_request: str = "", allow_llm: bool = True) -> bool:
+    def trigger_free_expression_now(self, user_request: str = "", allow_llm: bool = True, user_initiated: bool = True) -> bool:
+        direct = bool(user_request) or bool(user_initiated)
+
+        def _emit(intent):
+            if isinstance(intent, dict) and direct:
+                intent = dict(intent, _user_initiated=True)
+            self.free_intent_ready.emit(intent)
+
         return self.hybrid_cortex.generate_free_expression_async(
-            lambda intent: self.free_intent_ready.emit(intent),
+            _emit,
             pet_name=self.nome,
             owner_name=self.owner_name(),
             emotion=self.pet_state.emotion,
@@ -1077,7 +1159,12 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         em = str(intent.get("emotion") or self.pet_state.emotion)
         delivery = str(intent.get("delivery") or "normal")
         text = str(intent.get("text") or "").strip()
+        is_direct = bool(intent.get("_user_initiated", False))
         now = time.monotonic()
+        if not is_direct and self.is_awaiting_user_response(now):
+            return
+        if not is_direct and act == "speak_free" and not self._can_speak_ambient(now):
+            return
 
         if em in (
             "feliz", "contente", "observando", "curioso", "bravo", "triste", "assustado", "dramatico",
@@ -1095,11 +1182,13 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
 
         if act == "compose_combo":
             for sub in list(intent.get("steps") or [])[:3]:
+                if isinstance(sub, dict) and is_direct:
+                    sub = dict(sub, _user_initiated=True)
                 self.execute_free_intent(sub)
             return
         if act == "speak_free":
             if text:
-                self.say(text, icon="💬", duration=6.0, speak_voice=True, delivery=delivery, emotion_override=em)
+                self.say(text, icon="💬", duration=6.0, speak_voice=True, delivery=delivery, emotion_override=em, ambient=(not is_direct))
         elif act == "send_meme":
             spec = intent.get("meme_spec")
             if not isinstance(spec, dict):
@@ -1115,7 +1204,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 )
             self.present_meme(spec)
             if text:
-                self.say(text, icon="🎨", duration=5.0, speak_voice=True, delivery=delivery, emotion_override=em)
+                self.say(text, icon="🎨", duration=5.0, speak_voice=True, delivery=delivery, emotion_override=em, ambient=(not is_direct))
         elif act == "draw_image":
             spec = self.meme_engine.build_spec(
                 template="pixel_art_canvas" if intent.get("pixel_grid") else "vector_doodle",
@@ -1132,18 +1221,18 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 pet_name=self.nome,
             )
             self.present_meme(spec)
-            self.say(spec["bottom"], icon="🖌️", duration=5.0, speak_voice=True, delivery=delivery, emotion_override="inspirado")
+            self.say(spec["bottom"], icon="🖌️", duration=5.0, speak_voice=True, delivery=delivery, emotion_override="inspirado", ambient=(not is_direct))
         elif act == "raise_sign":
             stxt = str(intent.get("sign_text") or text or "Olha meu cartaz!")
             from .world.cartazes import criar_cartaz
             sign = criar_cartaz({"texto": stxt, "estilo": "free", "bandeira": bool(intent.get("banner", False)), "escala": 1.0})
             self.mischief.spawn_custom(sign, self.pet.body.x, self.pet.body.y - 60) if hasattr(self.mischief, "spawn_custom") else None
-            self.say(f"🪧 {stxt}", icon="🪧", duration=5.5, speak_voice=True, delivery=delivery, emotion_override=em)
+            self.say(f"🪧 {stxt}", icon="🪧", duration=5.5, speak_voice=True, delivery=delivery, emotion_override=em, ambient=(not is_direct))
         elif act == "create_interaction":
             card = intent.get("card")
             if isinstance(card, dict) and not self.interactive_card.isVisible():
                 self.show_interactive_card(custom_card=card)
-                if text:
+                if text and (is_direct or self._can_speak_ambient(now)):
                     self.voice_engine.speak(text, emotion=em, delivery=delivery)
         elif act == "play_or_compose":
             style = str(intent.get("style") or "lofi")
@@ -1152,11 +1241,11 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.cognitive.skill_tree.gain("critico_musical", 10)
             self.record_plus_event("music_played", detail=res.get("title", style))
             self.pet.start_dance(min(5.0, float(res.get("duration_s", 4.0))))
-            self.say(text or f"Soltei minha música '{res.get('title')}'!", icon="🎵", duration=4.8, speak_voice=False)
+            self.say(text or f"Soltei minha música '{res.get('title')}'!", icon="🎵", duration=4.8, speak_voice=False, ambient=(not is_direct))
         elif act == "use_toy":
             toy = str(intent.get("toy") or "bubble_wand")
-            self.inventory_ctl.request_take(toy, auto=True, announce=True)
-            if text:
+            self.inventory_ctl.request_take(toy, auto=True, announce=is_direct)
+            if text and (is_direct or self._can_speak_ambient(now)):
                 self.voice_engine.speak(text, emotion=em, delivery=delivery)
         elif act == "forge_module":
             threading.Thread(target=self.forge_module_now, kwargs={"goal_hint": text}, daemon=True).start()
@@ -1171,11 +1260,18 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         speak_voice: bool = True,
         delivery: str = "normal",
         emotion_override: str = "",
+        ambient: bool = False,
     ):
         if not text or not self.perms.get("balao_fala", True):
             return
         if not self.pet.isVisible() or self.hide_ctl.hidden:
             return
+        now = time.monotonic()
+        if ambient:
+            if not self._can_speak_ambient(now):
+                return
+            self._last_ambient_speech_t = now
+        self._last_any_speech_t = now
         self.speech_bubble.say(
             text,
             self.pet.aparencia.moldura,
@@ -1188,7 +1284,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.pet.body.x,
             self.pet.body.y,
             self.screens(),
-            time.monotonic(),
+            now,
             pet_visible=self.pet.isVisible(),
             hidden_behind=self.hide_ctl.hidden,
         )
@@ -1717,38 +1813,6 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 self._sensory_pulses["MIC_ENERGY"] = max(self._sensory_pulses["MIC_ENERGY"], float(ms.get("energy", 0.0)))
         if hasattr(self, "music_player") and self.music_player.playing:
             self._sensory_pulses["MUSIC_PLAYING"] = max(self._sensory_pulses["MUSIC_PLAYING"], 0.75)
-        if (now - self._last_forge_tick_t) >= 22.0 and not self.asleep and not self.fullscreen:
-            self._last_forge_tick_t = now
-            props = self.module_forge.tick_active_modules(
-                lambda st_store: PetSandboxAPI(
-                    state_store=st_store,
-                    emotion=emotion,
-                    neuromodulators=nm_rates,
-                    owner_name=self.owner_name(),
-                    activity=self.activity,
-                    energy=self.drives.energy,
-                    favorites=self.self_identity.favorites(top_n=4),
-                    dislikes=self.self_identity.dislikes(top_n=4),
-                    search_fn=self.vector_memory.search,
-                    remember_fn=lambda txt, tags="self_module": self.vector_memory.remember(txt, kind="self_module", tags=tags),
-                    reinforce_pref_fn=lambda dom, it, val: self.self_identity.reinforce_experience(dom, it, valence=val),
-                )
-            )
-            if props and not self.castigo.dentro:
-                self.execute_free_intent(props[0])
-        if (now - self._last_free_trigger_t) >= 12.0:
-            self._last_free_trigger_t = now
-            ag_hz = float(motor.get("MEME_IMPULSE", 0.0) + motor.get("FLOW_CREATE", 0.0))
-            if self.autonomy.should_trigger_free_expression(
-                now,
-                level=str(self.plus_prefs.get("autonomy_level", "full")),
-                initiative_mode=str(self.plus_prefs.get("initiative_mode", "equilibrado")),
-                asleep=self.asleep,
-                blocked=(self.fullscreen or self.castigo.dentro or self.protest.stage >= 2),
-                focus_active=bool(self.focus_timer.running),
-                agency_hz=ag_hz,
-            ):
-                self.trigger_free_expression_now()
         self.timeline.note_emotion(emotion, dt)
         self.festa.tick(now, motor, emotion, self.pet.body, self._pode_soltar_fogo(), dt)
         self._atualizar_mesa(now)
@@ -1836,6 +1900,11 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             bounds = screen_for_point(self.pet.body.x, self.pet.body.y, screens)
         cursor = cursor_pos()
         body = self.pet.body
+        awaiting_user = self.is_awaiting_user_response(now)
+        self.pet_state.waiting_user = awaiting_user
+        self.pet_state.user_busy = bool(self.keyboard_active or self.focus_timer.running)
+        if awaiting_user and (self.jetpack.flying or self.jetpack.landing):
+            self.jetpack.stop(now, body, cooldown=3.0)
         motores = self._last_motor_activity or self.brain.motor_activity()
         jp_ev = self.jetpack.tick(
             dt,
@@ -1852,7 +1921,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             wander_hz=motores.get("WANDER", 0.0),
             cheer_hz=motores.get("CHEER", 0.0),
             asleep=self.asleep,
-            blocked=(self.castigo.dentro or self.mesa.sentado or self.hide_ctl.hidden or self.fullscreen),
+            blocked=(self.castigo.dentro or self.mesa.sentado or self.hide_ctl.hidden or self.fullscreen or awaiting_user),
         )
         self.pet.jetpack_thrust = self.jetpack.thrust
         if self.jetpack.thrust > 0.12:
@@ -1861,7 +1930,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.sound.play("jetpack")
             self.record_plus_event("jetpack_flight", detail=f"Voo autônomo ({jp_ev['mode']})")
             self.cognitive.observe_interaction("jetpack_flight", reward=0.5)
-            self.say(jp_ev["comment"], icon="🚀", duration=4.2)
+            self.say(jp_ev["comment"], icon="🚀", duration=4.2, ambient=True)
         cur_sidx = screen_index_for_point(body.x, body.y, screens)
         want_step_jump = False
         if len(screens) > 1:
@@ -1883,7 +1952,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             if self.debugging():
                 log(f"[telas] {self.nome} foi para a tela {new_sidx + 1}")
         bounds = screens[new_sidx]
-        if self.pet.is_cursor_chasing(now) and not body.held and not self.asleep:
+        if self.pet.is_cursor_chasing(now) and not body.held and not self.asleep and not awaiting_user:
             if body.grounded and not body.upright():
                 body.jump(0.0, -480.0, -wrap_angle(body.angle) * 2.0)
             else:
@@ -1937,7 +2006,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.speech_bubble.hide()
         elif hide_ev and hide_ev["action"] == "exited":
             self.ensure_overlays_on_top(force=True)
-            self.say("Achou! Voltei pra frente!", icon="👀", duration=3.5)
+            self.say("Achou! Voltei pra frente!", icon="👀", duration=3.5, ambient=True)
         if not self.hide_ctl.hidden:
             cp_ev = self.cursor_play.tick(
                 now,
@@ -1953,14 +2022,14 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 fullscreen=self.fullscreen,
                 gaming=(self.activity == "GAMING"),
                 asleep=self.asleep,
-                blocked=(self.castigo.dentro or self.mesa.sentado),
+                blocked=(self.castigo.dentro or self.mesa.sentado or awaiting_user),
             )
             if cp_ev:
                 self._sensory_pulses["CURSOR_PLAY"] = max(self._sensory_pulses["CURSOR_PLAY"], cp_ev["sensory"])
                 self.cognitive.observe_cursor_play()
                 self.pet.emit_particles("stars", 4)
                 if cp_ev.get("comment"):
-                    self.say(cp_ev["comment"], icon="🖱", duration=4.0)
+                    self.say(cp_ev["comment"], icon="🖱", duration=4.0, ambient=True)
         castigo_bounds = bounds
         if self.castigo.plaquinha is not None:
             px = self.castigo.plaquinha.x() + self.castigo.plaquinha.width() / 2.0

@@ -1,5 +1,6 @@
 import time
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -266,4 +267,4 @@ def test_app_v2_ui_and_chat_tricks(tmp_path):
         bh.close()
     finally:
         pet_app.quit()
-        assert config.APP_VERSAO == "1.0.0"
+        assert config.APP_VERSAO == (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()

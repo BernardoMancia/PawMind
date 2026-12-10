@@ -79,7 +79,9 @@ final class InteractiveCardOverlay {
         box.addView(hdr);
 
         TextView q = new TextView(ctx);
-        q.setText(card.optString("question", ""));
+        String qText = card.optString("question", "");
+        if (qText.isEmpty()) qText = card.optString("prompt", "");
+        q.setText(qText);
         q.setTextColor(Design.textColor(ctx));
         q.setTextSize(14f);
         q.setPadding(0, 6 * d, 0, 10 * d);
@@ -137,7 +139,7 @@ final class InteractiveCardOverlay {
         try {
             wm.addView(box, lp);
             root = box;
-            long durMs = Math.max(8000L, Math.round(card.optDouble("duration", 18.0) * 1000.0));
+            long durMs = Math.max(8000L, Math.round(card.optDouble("duration", 35.0) * 1000.0));
             ui.removeCallbacks(autoHide);
             ui.postDelayed(autoHide, durMs);
         } catch (Exception ignored) {

@@ -47,7 +47,7 @@ def _qapp():
 
 
 def test_v5_zero_shop_14_free_toys_25_accessories_7_themes(tmp_path: Path):
-    assert config.APP_VERSAO == "1.0.0"
+    assert config.APP_VERSAO == (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
     assert SHOP_REMOVED is True
     assert len(ITEM_CATALOG) == 14
     assert len(EXTRA_TOY_IDS) == 8

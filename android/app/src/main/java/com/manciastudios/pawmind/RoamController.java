@@ -36,6 +36,10 @@ final class RoamController {
         return roamTargetX;
     }
 
+    boolean isResting() {
+        return roamTargetX < 0f && !jetpackFlying && !jetpackLanding;
+    }
+
     void cancelFlight() {
         jetpackFlying = false;
         jetpackLanding = false;
@@ -86,10 +90,45 @@ final class RoamController {
             float currentThrust,
             long nowMs
     ) {
+        return step(dt, x, y, vx, vy, minX, maxX, minY, maxY, density, brainSpeed, brainDrive, userSpeed, mobilityMode, emotion, caressing, hasJetpack, currentThrust, nowMs, false);
+    }
+
+    StepOutput step(
+            float dt,
+            float x,
+            float y,
+            float vx,
+            float vy,
+            float minX,
+            float maxX,
+            float minY,
+            float maxY,
+            float density,
+            double brainSpeed,
+            double brainDrive,
+            float userSpeed,
+            String mobilityMode,
+            String emotion,
+            boolean caressing,
+            boolean hasJetpack,
+            float currentThrust,
+            long nowMs,
+            boolean waitingUser
+    ) {
         StepOutput out = new StepOutput();
         out.vx = vx;
         out.vy = vy;
         out.jetpackThrust = currentThrust;
+
+        if (waitingUser) {
+            cancelFlight();
+            clearTarget();
+            out.vx = 0f;
+            out.vy = vy + dt * 420f * density;
+            out.jetpackThrust = 0f;
+            nextRoamAtMs = Math.max(nextRoamAtMs, nowMs + 2500L);
+            return out;
+        }
 
         if (!hasJetpack && (jetpackFlying || jetpackLanding)) {
             cancelFlight();
@@ -147,7 +186,7 @@ final class RoamController {
 
         if (hasJetpack) {
             jetpackFuel = Math.min(1f, jetpackFuel + dt * 0.30f);
-            float jpRate = "hiperativo".equals(mobilityMode) ? 0.14f : "calmo".equals(mobilityMode) ? 0.028f : 0.085f;
+            float jpRate = "hiperativo".equals(mobilityMode) ? 0.08f : "calmo".equals(mobilityMode) ? 0.004f : 0.010f;
             boolean playfulMood = "feliz".equals(emotion) || "curioso".equals(emotion) || "contente".equals(emotion)
                     || "empolgado".equals(emotion) || "inspirado".equals(emotion) || "travesso".equals(emotion)
                     || "orgulhoso".equals(emotion) || "apaixonado".equals(emotion);
@@ -171,8 +210,8 @@ final class RoamController {
             if (Math.abs(dx) < 12f * density || (roamDeadlineMs > 0 && nowMs >= roamDeadlineMs)) {
                 clearTarget();
                 out.vx = 0f;
-                double minPause = hyper ? 0.6 : calm ? 3.5 : 1.2;
-                double maxPause = hyper ? 1.8 : calm ? 8.0 : 3.2;
+                double minPause = hyper ? 0.8 : calm ? 24.0 : 12.0;
+                double maxPause = hyper ? 2.0 : calm ? 52.0 : 28.0;
                 nextRoamAtMs = nowMs + (long) ((minPause + rng.nextDouble() * (maxPause - minPause)) * 1000.0);
             } else {
                 float speedPx = walkSpeed(density, brainSpeed, userSpeed, mobilityMode);

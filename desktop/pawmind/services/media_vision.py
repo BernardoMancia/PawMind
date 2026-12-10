@@ -99,7 +99,7 @@ class MediaVisionService:
         else:
             icon = "🔊"
         txt = comment_for_media(event, app.pet_id, app.nome, plays=obs.get("plays", 1), cognitive=app.cognitive)
-        app.say(txt, icon=icon, duration=6.0)
+        app.say(txt, icon=icon, duration=6.0, ambient=(not force))
         if kind in ("music", "youtube_video"):
             ai_cfg = unprotect_ai_config(read_json(app.paths.ai_config, default={}))
             if (
@@ -194,5 +194,5 @@ class MediaVisionService:
                 threading.Thread(target=_vision_worker, daemon=True).start()
                 return dict(res, ai_requested=True)
         if (not silent_if_unchanged or stats["delta"] >= 0.25) and res["comment"]:
-            app.say(res["comment"], icon="👀", duration=5.5)
+            app.say(res["comment"], icon="👀", duration=5.5, ambient=bool(silent_if_unchanged))
         return res

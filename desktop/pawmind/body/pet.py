@@ -22,7 +22,7 @@ from ..ajustes import (
 
 from .desenho_rosto import BODY_H, BODY_W, PADRAO, draw_face, draw_zzz, lerp_shape
 
-CX, CY = WIN / 2, WIN / 2 - 6
+CX, CY = WIN / 2, WIN / 2 + 2
 
 
 def set_no_activate(widget):
@@ -90,6 +90,7 @@ class PetWindow(QWidget):
         self._squash_y = 1.0
         self._was_grounded = False
         self._last_anim_t = time.monotonic()
+        self._walk_phase = 0.0
         self._last_dance_note_t = 0.0
         self._last_pos = None
         self._font_sym_11 = QFont("Segoe UI Symbol", 11, QFont.Bold)
@@ -202,7 +203,7 @@ class PetWindow(QWidget):
         ang = math.radians(self.body.angle)
         cos_a, sin_a = math.cos(ang), math.sin(ang)
         for side in (-1, 1):
-            lx, ly = side * 70.0, 40.0
+            lx, ly = side * 53.0, 42.0
             rx = CX + lx * cos_a - ly * sin_a
             ry = CY + lx * sin_a + ly * cos_a
             kind = "flame" if random.random() < 0.68 else "smoke"
@@ -286,6 +287,9 @@ class PetWindow(QWidget):
         self._squash_x += (1.0 - self._squash_x) * relax
         self._squash_y += (1.0 - self._squash_y) * relax
 
+        if self.body.grounded and abs(self.body.vx) > 6.0 and not st.at_desk and not st.castigo:
+            self._walk_phase += abs(self.body.vx) * dt * 0.085
+
         if self.body.held:
             vx = self._velocity()[0]
             sway = max(-35.0, min(35.0, -vx * 0.03))
@@ -330,19 +334,14 @@ class PetWindow(QWidget):
         scale_y = self._squash_y
         if st.emotion == "dormindo":
             breath = math.sin(now_t * 1.5)
-            jitter_y += 1.5 * breath
-            scale_x *= 1.0 - 0.030 * breath
-            scale_y *= 1.0 + 0.035 * breath
+            scale_x *= 1.0 - 0.018 * breath
+            scale_y *= 1.0 + 0.020 * breath
         else:
             breath = math.sin(now_t * 2.4)
-            scale_x *= 1.0 - 0.020 * breath
-            scale_y *= 1.0 + 0.022 * breath
-            if self.body.grounded:
-                sway = st.tone.sway() * math.sin(now_t * 2.2)
-                if abs(self.body.vx) > 25.0 and not st.at_desk and not st.castigo:
-                    speed_f = min(1.0, abs(self.body.vx) / 220.0)
-                    jitter_y -= abs(math.sin(now_t * 12.0)) * 4.5 * speed_f
-                    sway += max(-4.5, min(4.5, self.body.vx * 0.015))
+            scale_x *= 1.0 - 0.010 * breath
+            scale_y *= 1.0 + 0.012 * breath
+            if self.body.grounded and not st.waiting_user:
+                sway = st.tone.sway() * math.sin(now_t * 2.2) * 0.45
 
         dancing = now_t < self._dance_until
         ninja = now_t < self._ninja_until
@@ -360,10 +359,7 @@ class PetWindow(QWidget):
         yawn = 0.0
         badge_glyph = ""
 
-        if dancing:
-            jitter_y += -abs(math.sin(now_t * 11.0)) * 12.0
-            sway += math.sin(now_t * 11.0) * 14.0
-        elif dramatic:
+        if dramatic:
             sway = 180.0 - self.body.angle
         elif ninja:
             phase = self._ninja_until - now_t
@@ -373,58 +369,37 @@ class PetWindow(QWidget):
                 jitter_x += math.sin(now_t * 9.0) * 8.0
         elif anim == "stretch_yawn":
             bell = math.sin(anim_prog * math.pi)
-            scale_x *= 1.0 - 0.10 * bell
-            scale_y *= 1.0 + 0.14 * bell
-            jitter_y -= 4.0 * bell
+            scale_x *= 1.0 - 0.05 * bell
+            scale_y *= 1.0 + 0.07 * bell
             yawn = bell
         elif anim == "wave_hello":
             bell = math.sin(anim_prog * math.pi)
-            sway += math.sin(anim_prog * math.tau * 3.0) * 10.0 * bell
-            jitter_y -= abs(math.sin(anim_prog * math.tau * 2.0)) * 5.0 * bell
             if 0.25 < anim_prog < 0.72:
                 wink_side = 1
             blush = max(blush, 0.55 * bell)
         elif anim == "wiggle_excite":
             bell = math.sin(anim_prog * math.pi)
             w = math.sin(anim_prog * math.tau * 5.0)
-            scale_x *= 1.0 + 0.08 * w * bell
-            scale_y *= 1.0 - 0.08 * w * bell
-            sway += w * 7.0 * bell
+            scale_x *= 1.0 + 0.05 * w * bell
+            scale_y *= 1.0 - 0.05 * w * bell
             star_eyes = True
         elif anim == "celebrate":
             sway += anim_prog * 360.0 * self._anim_dir
-            jitter_y -= math.sin(anim_prog * math.pi) * 24.0
+            jitter_y -= math.sin(anim_prog * math.pi) * 18.0
             star_eyes = True
             blush = 0.75
         elif anim == "curious_tilt":
-            bell = math.sin(anim_prog * math.pi)
-            sway += 12.0 * self._anim_dir * bell
             badge_glyph = "?"
         elif anim == "joy_bounce":
             hop = abs(math.sin(anim_prog * math.tau * 1.5))
-            jitter_y -= hop * 16.0
-            scale_x *= 1.0 - 0.07 * hop
-            scale_y *= 1.0 + 0.09 * hop
+            scale_x *= 1.0 - 0.05 * hop
+            scale_y *= 1.0 + 0.06 * hop
             star_eyes = True
             blush = 0.75
-        elif anim == "nod_off":
-            nod = math.sin(anim_prog * math.tau * 2.0)
-            sway += nod * 6.0
-            jitter_y += max(0.0, nod) * 5.0
         elif anim == "purr_glow":
             bell = math.sin(anim_prog * math.pi)
             purr_glow = 0.5 + 0.5 * math.sin(now_t * 7.0) * bell
             blush = max(blush, 0.95 * bell)
-        elif (
-            self.audio_dance_enabled
-            and self.body.grounded
-            and st.emotion != "dormindo"
-            and not st.castigo
-            and (self._audio_groove > 0.12 or self._audio_beat > 0.15)
-        ):
-            bob = self._audio_beat * 7.5 + self._audio_groove * abs(math.sin(now_t * 8.0)) * 3.5
-            jitter_y -= bob
-            sway += math.sin(now_t * 6.5) * (self._audio_groove * 5.5 + self._audio_beat * 4.0)
 
         if st.emotion == "assustado" and not badge_glyph:
             badge_glyph = "!"
@@ -481,6 +456,28 @@ class PetWindow(QWidget):
             speaking=self.speaking,
             speech_phase=now_t,
             sprites_dir=self.sprites_dir,
+            walk_vx=self.body.vx,
+            walk_phase=self._walk_phase,
+            grounded=bool(self.body.grounded),
+            flying=bool(self.jetpack_thrust > 0.05),
+            held=bool(self.body.held),
+            dancing=dancing,
+            waiting_user=bool(st.waiting_user),
+            sitting=bool(st.sitting),
+            anim=anim,
+            anim_prog=anim_prog,
+            anim_dir=self._anim_dir,
+            audio_groove=(
+                self._audio_groove
+                if (self.audio_dance_enabled and self.body.grounded and not st.castigo)
+                else 0.0
+            ),
+            audio_beat=(
+                self._audio_beat
+                if (self.audio_dance_enabled and self.body.grounded and not st.castigo)
+                else 0.0
+            ),
+            now_t=now_t,
         )
         if self.day_night_enabled:
             hour = time.localtime().tm_hour
@@ -493,10 +490,10 @@ class PetWindow(QWidget):
 
         if badge_glyph:
             p.save()
-            by = CY - 54.0 + math.sin(now_t * 6.0) * 3.0
+            by = CY - 82.0 + math.sin(now_t * 6.0) * 3.0
             p.setPen(QColor("#ffd54f" if badge_glyph == "?" else "#ff5252"))
             p.setFont(self._font_badge)
-            p.drawText(QRectF(CX + 26.0, by - 14.0, 28.0, 28.0), Qt.AlignCenter, badge_glyph)
+            p.drawText(QRectF(CX + 30.0, by - 14.0, 28.0, 28.0), Qt.AlignCenter, badge_glyph)
             p.restore()
 
         if self._particles:
@@ -549,10 +546,10 @@ class PetWindow(QWidget):
                 p.drawLine(QPointF(rx, ry), QPointF(rx - 4.5, ry + 11.0))
             if self.has_umbrella:
                 p.setPen(QPen(QColor("#eceff1"), 2.0))
-                p.drawLine(QPointF(CX, CY - 58.0), QPointF(CX, CY - 28.0))
+                p.drawLine(QPointF(CX, CY - 84.0), QPointF(CX, CY - 52.0))
                 p.setBrush(QColor("#29b6f6" if kind == "rain" else "#7e57c2"))
                 p.setPen(QPen(QColor("#e1f5fe"), 1.6))
-                p.drawPie(QRectF(CX - 46.0, CY - 78.0, 92.0, 48.0), 0, 180 * 16)
+                p.drawPie(QRectF(CX - 48.0, CY - 104.0, 96.0, 46.0), 0, 180 * 16)
         elif kind == "hot":
             sun_c = QPointF(WIN - 28.0, 26.0)
             p.setBrush(QColor(255, 213, 79, 220))
@@ -574,8 +571,8 @@ class PetWindow(QWidget):
             if self.has_scarf:
                 p.setBrush(QColor("#ef5350"))
                 p.setPen(QPen(QColor("#ffcdd2"), 1.4))
-                p.drawRoundedRect(QRectF(CX - 34.0, CY + 24.0, 68.0, 12.0), 5.0, 5.0)
-                p.drawRoundedRect(QRectF(CX + 14.0, CY + 31.0, 12.0, 18.0), 4.0, 4.0)
+                p.drawRoundedRect(QRectF(CX - 28.0, CY - 12.0, 56.0, 11.0), 5.0, 5.0)
+                p.drawRoundedRect(QRectF(CX + 12.0, CY - 5.0, 11.0, 18.0), 4.0, 4.0)
         elif kind == "night":
             p.setPen(QPen(QColor(255, 241, 118, 210), 1.6))
             p.setFont(QFont("Segoe UI Symbol", 11, QFont.Bold))
@@ -587,7 +584,7 @@ class PetWindow(QWidget):
         if event.button() != Qt.LeftButton:
             return
         pos = event.globalPosition()
-        self.state.pressing = math.hypot(pos.x() - self.body.x, pos.y() - self.body.y) < 90
+        self.state.pressing = math.hypot(pos.x() - self.body.x, pos.y() - self.body.y) < 100
         self._press = (pos, time.monotonic())
         self._grab = (pos.x() - self.body.x, pos.y() - self.body.y)
         self._samples = [(time.monotonic(), pos.x(), pos.y())]

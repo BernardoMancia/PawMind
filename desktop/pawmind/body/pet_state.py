@@ -24,6 +24,9 @@ class PetState:
         self.at_desk = False
         self.desk_top = None
         self.castigo = False
+        self.waiting_user = False
+        self.sitting = False
+        self.user_busy = False
 
     def mark_caress(self, now=None):
         now = time.monotonic() if now is None else now

@@ -93,7 +93,7 @@ class PetSpeechBubble(QWidget):
         sc = screen_for_point(pet_x, pet_y, screens) if screens else (0.0, 0.0, 1920.0, 1080.0)
         l, t, r, _b = sc
         bx = int(min(r - self.width() - 8, max(l + 8, pet_x - self.width() / 2.0)))
-        by = int(max(t + 8, pet_y - self.height() - 62))
+        by = int(max(t + 8, pet_y - self.height() - 88))
         moved = self._last_pos != (bx, by)
         if moved:
             self._last_pos = (bx, by)

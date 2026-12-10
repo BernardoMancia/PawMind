@@ -34,7 +34,7 @@ from pawmind.ui.rotulos import nome_canal
 
 
 def test_v4_version_and_scale_pc_and_android():
-    assert config.APP_VERSAO == "1.0.0"
+    assert config.APP_VERSAO == (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
     assert len(NEUROMODULATORS) == 14
     assert len(SENSORY_SPEC) == 68
     assert len(INTER_SPEC) == 48

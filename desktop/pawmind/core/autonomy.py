@@ -50,25 +50,30 @@ class AutonomyEngine:
         asleep: bool = False,
         blocked: bool = False,
         focus_active: bool = False,
+        waiting_user: bool = False,
+        user_busy: bool = False,
+        receptivity: float = 0.65,
         agency_hz: float = 0.0,
         rng=None,
     ) -> bool:
         lvl = normalize_autonomy_level(level)
-        if lvl == "manual" or asleep or blocked or focus_active:
+        if lvl == "manual" or asleep or blocked or focus_active or waiting_user or receptivity < 0.35:
             return False
         from .expression_planner import INITIATIVE_INTERVAL_S, normalize_initiative_mode
         mode = normalize_initiative_mode(initiative_mode)
-        gap = float(INITIATIVE_INTERVAL_S.get(mode, 78.0))
+        gap = float(INITIATIVE_INTERVAL_S.get(mode, 210.0))
         if lvl == "balanced":
             gap *= 1.65
+        if user_busy and mode in ("calmo", "equilibrado"):
+            gap *= 1.75
         if (now_mono - self.last_free_expr_at) < gap:
             return False
         r = rng or random
-        chance = 0.45 + min(0.45, max(0.0, float(agency_hz)) / 22.0)
+        chance = 0.35 + min(0.40, max(0.0, float(agency_hz)) / 24.0)
         if mode == "caotico":
-            chance = min(0.95, chance + 0.28)
+            chance = min(0.92, chance + 0.25)
         elif mode == "tagarela":
-            chance = min(0.88, chance + 0.16)
+            chance = min(0.82, chance + 0.14)
         if r.random() < chance:
             self.last_free_expr_at = now_mono
             return True
@@ -99,7 +104,7 @@ class AutonomyEngine:
         audio_groove: float = 0.0,
         hour: int | None = None,
         cognitive=None,
-        min_gap_s: float = 150.0,
+        min_gap_s: float = 360.0,
         rng=None,
     ) -> dict | None:
         lvl = normalize_autonomy_level(level)
@@ -207,9 +212,9 @@ class AutonomyEngine:
         cards_enabled: bool = True,
         card_active: bool = False,
         cognitive=None,
-        anim_gap_s: float = 42.0,
-        card_gap_s: float = 720.0,
-        petos_gap_s: float = 420.0,
+        anim_gap_s: float = 95.0,
+        card_gap_s: float = 1080.0,
+        petos_gap_s: float = 720.0,
         rng=None,
     ) -> dict | None:
         lvl = normalize_autonomy_level(level)

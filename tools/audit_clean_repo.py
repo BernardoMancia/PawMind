@@ -4,7 +4,6 @@ import ast
 import io
 import re
 import subprocess
-import sys
 import tokenize
 from pathlib import Path
 

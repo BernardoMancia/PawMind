@@ -30,7 +30,8 @@ class PetInteractiveCard(QWidget):
         self._card: dict | None = None
         self._started: float = 0.0
         self._until: float = 0.0
-        self._duration: float = 18.0
+        self._duration: float = 35.0
+        self._last_follow_t: float = 0.0
         self._theme: str = "dark"
         self._last_pos: tuple[int, int] | None = None
         self._buttons: list[QPushButton] = []
@@ -110,7 +111,7 @@ class PetInteractiveCard(QWidget):
         acc = accent_color.name() if isinstance(accent_color, QColor) else "#63e56f"
         self.set_theme(theme, acc)
         self._lbl_title.setText(str(card.get("title") or "Interação do Pet"))
-        self._lbl_question.setText(str(card.get("question") or ""))
+        self._lbl_question.setText(str(card.get("question") or card.get("prompt") or ""))
 
         while self._opts_grid.count():
             item = self._opts_grid.takeAt(0)
@@ -131,7 +132,8 @@ class PetInteractiveCard(QWidget):
 
         now = time.monotonic()
         self._started = now
-        self._duration = max(6.0, float(card.get("duration", 18.0)))
+        self._last_follow_t = now
+        self._duration = max(8.0, float(card.get("duration", 35.0)))
         self._until = now + self._duration
         self._bar.setValue(100)
         self.adjustSize()
@@ -165,6 +167,10 @@ class PetInteractiveCard(QWidget):
     ):
         if not self.isVisible():
             return
+        dt = max(0.0, min(0.25, now - self._last_follow_t)) if self._last_follow_t > 0.0 else 0.0
+        self._last_follow_t = now
+        if self.underMouse() and self._until > 0.0:
+            self._until += dt
         if not pet_visible or hidden_behind or now >= self._until:
             card = self._card
             self._card = None
@@ -179,7 +185,7 @@ class PetInteractiveCard(QWidget):
         sc = screen_for_point(pet_x, pet_y, screens) if screens else (0.0, 0.0, 1920.0, 1080.0)
         l, t, r, b = sc
         bx = int(min(r - self.width() - 10, max(l + 10, pet_x - self.width() / 2.0)))
-        by = int(max(t + 10, min(b - self.height() - 10, pet_y - self.height() - 68)))
+        by = int(max(t + 10, min(b - self.height() - 10, pet_y - self.height() - 90)))
         if self._last_pos != (bx, by):
             self._last_pos = (bx, by)
             self.move(bx, by)

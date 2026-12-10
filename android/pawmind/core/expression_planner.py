@@ -30,10 +30,10 @@ INITIATIVE_LABELS = {
     "caotico": "Caótico (100% Solto!)",
 }
 INITIATIVE_INTERVAL_S = {
-    "calmo": 150.0,
-    "equilibrado": 78.0,
-    "tagarela": 42.0,
-    "caotico": 24.0,
+    "calmo": 360.0,
+    "equilibrado": 210.0,
+    "tagarela": 95.0,
+    "caotico": 48.0,
 }
 
 
