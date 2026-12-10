@@ -180,7 +180,11 @@ class ConteudoPaths:
 
     @property
     def memes_trabalho(self):
-        return self.resolver("memes/trabalhando")
+        p = self.resolver("memes/trabalhando")
+        if p.exists():
+            return p
+        alt = self.resolver("memes/trabalho")
+        return alt if alt.exists() else p
 
     @property
     def fotos(self):
@@ -348,3 +352,7 @@ class Paths:
         if not pet_id_valido(pet_id):
             raise ValueError(f"id de pet inválido: {pet_id!r}")
         return PetPaths(self.memory, nome_rede=f"{pet_id}_nervous.json")
+
+
+def pet_meme_asset_rel(pet_id: str, folder: str, filename: str) -> str:
+    return f"pets/{pet_id}/memes/{folder}/{filename}"

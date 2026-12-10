@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versão-1.1.1-38bdf8?style=for-the-badge" alt="Versão 1.1.1" />
+  <img src="https://img.shields.io/badge/Versão-1.2.0-38bdf8?style=for-the-badge" alt="Versão 1.2.0" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Android-22c55e?style=for-the-badge" alt="Windows e Android" />
   <img src="https://img.shields.io/badge/Visual-Corpo%20Inteiro%20Furry%20Animado-f472b6?style=for-the-badge" alt="Corpo Inteiro Furry Animado" />
   <img src="https://img.shields.io/badge/Privacidade-Zero%20Memória%20no%20Git-a855f7?style=for-the-badge" alt="Zero Memória no Git" />
@@ -34,7 +34,7 @@
 
 ---
 
-## 📸 Screenshots Reais (PawMind v1.1.1 em Execução)
+## 📸 Screenshots Reais (PawMind v1.2.0 em Execução)
 
 ### 1. Mascote Furry de Corpo Inteiro na Área de Trabalho (Assistente + Jetpack)
 <p align="center">
@@ -66,6 +66,11 @@
   <img src="docs/screenshots/06-monitor-super-cerebro.png" alt="Monitor Neural do Super Cérebro LIF v7 no PawMind" width="90%" />
 </p>
 
+### 7. Acervo Personalizado por Personagem (200+ Memes, 100 Imagens & 100+ Brincadeiras)
+<p align="center">
+  <img src="docs/screenshots/07-memes-e-imagens-personalizadas.png" alt="Amostra das 500 imagens personalizadas dos 5 mascotes do PawMind" width="92%" />
+</p>
+
 ---
 
 ## 🧠 Principais Recursos
@@ -83,6 +88,9 @@
   - No **PC**, escala automaticamente para GPU NVIDIA via **CUDA NVRTC nativo** (compatível com Windows 11 Smart App Control) e libera VRAM automaticamente ao detectar jogos em tela cheia; no **Android**, respeita teto rigoroso de memória (até 8 GB RAM).
 - **Voz Expressiva PT-BR, Microfone & Música:**
   - Fala na saída de áudio ativa via `winmm.dll` nativo, com DSP emocional, sussurro/grito com restauração garantida do volume do Windows (`VolumeGuard`), escuta por microfone (`faster-whisper`) e compositor musical polifônico.
+- **200+ Memes, 100 Imagens & 100+ Brincadeiras Exclusivas por Personagem + Criação Ilimitada:**
+  - Cada um dos 5 mascotes (**Palacio**, **Lupy**, **Dokkie**, **Delphy** e **Luke**) já nasce com **206 memes autorais exclusivos** (`1.030` no total), **100 imagens `.webp` temáticas** (`500` no total no PC e Android) e **105 brincadeiras interativas** (`525` no total: charadas, *Você Prefere*, desafios na tela, mini-RPGs, verdade ou desafio, quizzes, debates, caça ao tesouro e **Brincadeira com Imagens**).
+  - Tanto o mascote (autonomamente ou via IA local) quanto você podem **inventar e criar novos memes e novas brincadeiras ilimitadamente**, salvos apenas no seu dispositivo local!
 - **14 Brinquedos Sempre Liberados & Zero Paywall:**
   - Bolinha, laser, caixinha de música, petisco, novelo, bolhas de sabão, aviãozinho, patinho dev, globo de festa, bloco de desenho, trampolim, dado mágico, notebook PawOS e Jetpack — todos disponíveis desde o início!
 

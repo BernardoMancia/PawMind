@@ -7,6 +7,20 @@ import re
 import time
 
 from ..store import read_json, write_json
+from .character_memes import (
+    CHARACTER_THEMES,
+    character_image_plan,
+    character_meme_count,
+    get_character_meme_catalog,
+    invent_character_meme,
+    normalize_character_id,
+)
+from .character_play import (
+    build_custom_play,
+    character_play_count,
+    invent_character_play,
+    pick_character_play,
+)
 
 SUPPORTED_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 
@@ -187,8 +201,26 @@ def normalize_pixel_grid(raw_grid) -> list[list[str]]:
     return grid or decode_pixel_art("estrela")
 
 
-def scan_user_memes(memes_dir: Path | str | None, extra_folder: str = "") -> list[dict]:
+def _format_owner_fields(text: str, owner_name: str) -> str:
+    owner_tag = f", {owner_name}" if owner_name else ""
+    owner_sp = f" {owner_name}" if owner_name else " você"
+    owner_upper = owner_name.upper() if owner_name else "HUMANO INCRÍVEL"
+    return (
+        str(text or "")
+        .replace("{owner}", owner_tag)
+        .replace("{owner_sp}", owner_sp)
+        .replace("{owner_upper}", owner_upper)
+    )
+
+
+def scan_user_memes(
+    memes_dir: Path | str | None,
+    extra_folder: str = "",
+    bundled_dir: Path | str | None = None,
+) -> list[dict]:
     folders: list[Path] = []
+    if bundled_dir:
+        folders.append(Path(bundled_dir))
     if memes_dir:
         folders.append(Path(memes_dir))
     if extra_folder:
@@ -205,112 +237,44 @@ def scan_user_memes(memes_dir: Path | str | None, extra_folder: str = "") -> lis
             if key in seen:
                 continue
             seen.add(key)
+            parent_tag = p.parent.name.lower() if p.parent != folder else ""
             tokens = [t for t in re.split(r"[^a-z0-9]+", p.stem.lower()) if len(t) >= 2]
+            if parent_tag and parent_tag not in tokens:
+                tokens.insert(0, parent_tag)
             results.append({
                 "path": str(p),
                 "name": p.stem,
+                "folder": parent_tag or "feliz",
                 "is_gif": p.suffix.lower() == ".gif",
                 "tags": tokens[:12],
             })
-            if len(results) >= 300:
+            if len(results) >= 1200:
                 return results
     return results
 
 
-_PROCEDURAL_MEMES: list[dict] = [
-    {
-        "template": "classic_meme",
-        "top": "EU: VOU SÓ ABRIR UMA ABA",
-        "bottom": "47 ABAS DEPOIS: O COMPUTADOR PEDINDO SOCORRO",
-        "sticker": "fire",
-        "topic": "navegacao",
-    },
-    {
-        "template": "breaking_news",
-        "title": "PLANTÃO URGENTE DO PET",
-        "top": "NÍVEL DE CARINHO ABAIXO DO RECOMENDADO!",
-        "bottom": "Especialistas neurais recomendam cafuné imediato{owner}.",
-        "sticker": "heart",
-        "topic": "carinho",
-    },
-    {
-        "template": "two_panel_comic",
-        "top": "EXPECTATIVA: Código compilando de primeira",
-        "bottom": "REALIDADE: Faltava um parêntese na linha 42",
-        "sticker": "bug",
-        "topic": "codigo",
-    },
-    {
-        "template": "fake_chart",
-        "title": "GRÁFICO CIENTÍFICO DO SEU DIA",
-        "bars": [
-            {"label": "Foco Ninja", "value": 64, "color": "#69f0ae"},
-            {"label": "Café / Água", "value": 82, "color": "#00e5ff"},
-            {"label": "Zueira Comigo", "value": 95, "color": "#ff80ab"},
-        ],
-        "sticker": "stonks",
-        "topic": "rotina",
-    },
-    {
-        "template": "certificate",
-        "title": "CERTIFICADO OFICIAL",
-        "top": "CONCEDIDO A {owner_upper}",
-        "bottom": "Por sobreviver com estilo, bom humor e um pet superinteligente!",
-        "sticker": "crown",
-        "topic": "elogio",
-    },
-    {
-        "template": "rpg_card",
-        "title": "CARTA LENDÁRIA • DUPLA DA TELA",
-        "top": "ATAQUE: +999 Carinho  |  DEFESA: +850 Foco",
-        "bottom": "Efeito Especial: Transforma tédio em criatividade instantânea!",
-        "sticker": "sparkle",
-        "topic": "rpg",
-    },
-    {
-        "template": "bsod_humor",
-        "title": ":(  ERRO_404_PAUSA_NAO_ENCONTRADA",
-        "top": "Seu cérebro humano merece esticar os ombros por 15 segundos.",
-        "bottom": "Beba água para continuar com +50 de mana{owner}!",
-        "sticker": "coffee",
-        "topic": "saude",
-    },
-    {
-        "template": "motivational_chaos",
-        "title": "SABEDORIA CÓSMICA DO DIA",
-        "top": "Se nada der certo hoje...",
-        "bottom": "pelo menos eu tô aqui fazendo show de graça na sua tela!",
-        "sticker": "rocket",
-        "topic": "caos",
-    },
-    {
-        "template": "classic_meme",
-        "top": "QUANDO O BUG SOME SOZINHO",
-        "bottom": "NÃO MEXE EM NADA, SÓ COMMITE E SORRIA",
-        "sticker": "eyes",
-        "topic": "codigo",
-    },
-    {
-        "template": "breaking_news",
-        "title": "PLANTÃO DE FOFURA",
-        "top": "PET ASSUME O CONTROLE DA PLAYLIST!",
-        "bottom": "Fontes confirmam que a batida está aprovada por 14 neuromoduladores.",
-        "sticker": "music",
-        "topic": "musica",
-    },
-]
-
-
 class MemeEngine:
-    def __init__(self, path: Path | None = None, memes_dir: Path | None = None):
+    def __init__(
+        self,
+        path: Path | None = None,
+        memes_dir: Path | None = None,
+        pet_id: str = "palacio",
+        bundled_memes_dir: Path | None = None,
+    ):
         self.path = Path(path) if path is not None else None
         self.memes_dir = Path(memes_dir) if memes_dir is not None else None
+        self.bundled_memes_dir = Path(bundled_memes_dir) if bundled_memes_dir is not None else None
+        self.pet_id: str = normalize_character_id(pet_id)
         self.extra_folder: str = ""
         self.template_scores: dict[str, float] = {t: 0.0 for t in MEME_TEMPLATES}
         self.total_sent: int = 0
         self.likes: int = 0
         self.dislikes: int = 0
-        self.recent_signatures: deque[str] = deque(maxlen=40)
+        self.custom_memes: list[dict] = []
+        self.custom_plays: list[dict] = []
+        self.recent_signatures: deque[str] = deque(maxlen=120)
+        self.recent_images: deque[str] = deque(maxlen=60)
+        self.recent_play_ids: deque[str] = deque(maxlen=80)
         self.dirty: bool = False
         if self.path is not None:
             self.load()
@@ -330,6 +294,12 @@ class MemeEngine:
             for k in MEME_TEMPLATES:
                 if k in sc:
                     self.template_scores[k] = max(-2.0, min(2.0, float(sc[k])))
+        cm = data.get("custom_memes")
+        if isinstance(cm, list):
+            self.custom_memes = [dict(x) for x in cm if isinstance(x, dict) and (x.get("top") or x.get("title") or x.get("image_path"))][:5000]
+        cp = data.get("custom_plays")
+        if isinstance(cp, list):
+            self.custom_plays = [dict(x) for x in cp if isinstance(x, dict) and x.get("question") and x.get("options")][:2000]
         self.dirty = False
 
     def save(self):
@@ -340,12 +310,70 @@ class MemeEngine:
 
     def to_dict(self) -> dict:
         return {
-            "version": 1,
+            "version": 2,
+            "pet_id": self.pet_id,
             "extra_folder": self.extra_folder,
             "total_sent": self.total_sent,
             "likes": self.likes,
             "dislikes": self.dislikes,
             "template_scores": {k: round(float(v), 3) for k, v in self.template_scores.items()},
+            "custom_memes": self.custom_memes[-5000:],
+            "custom_plays": self.custom_plays[-2000:],
+        }
+
+    def base_catalog_count(self) -> int:
+        return character_meme_count(self.pet_id)
+
+    def custom_meme_count(self) -> int:
+        return len(self.custom_memes)
+
+    def catalog_count(self) -> int:
+        return self.base_catalog_count() + self.custom_meme_count()
+
+    def base_play_count(self) -> int:
+        return character_play_count(self.pet_id)
+
+    def custom_play_count(self) -> int:
+        return len(self.custom_plays)
+
+    def play_catalog_count(self) -> int:
+        return self.base_play_count() + self.custom_play_count()
+
+    def image_pack_entries(self) -> list[dict]:
+        on_disk = scan_user_memes(self.memes_dir, self.extra_folder, bundled_dir=self.bundled_memes_dir)
+        if on_disk:
+            return on_disk
+        plan = character_image_plan(self.pet_id, per_folder=10)
+        out: list[dict] = []
+        for entry in plan:
+            meme = entry["meme"]
+            out.append({
+                "path": "",
+                "rel_asset": entry["rel_asset"],
+                "name": entry["filename"].rsplit(".", 1)[0],
+                "caption": str(meme.get("top") or meme.get("title") or ""),
+                "folder": entry["folder"],
+                "is_gif": False,
+                "tags": [self.pet_id, entry["folder"], str(meme.get("topic", ""))],
+            })
+        return out
+
+    def image_pack_count(self) -> int:
+        return len(self.image_pack_entries())
+
+    def summary_stats(self) -> dict:
+        return {
+            "pet_id": self.pet_id,
+            "base_memes": self.base_catalog_count(),
+            "custom_memes": self.custom_meme_count(),
+            "total_memes": self.catalog_count(),
+            "images": self.image_pack_count(),
+            "base_plays": self.base_play_count(),
+            "custom_plays": self.custom_play_count(),
+            "total_plays": self.play_catalog_count(),
+            "total_sent": self.total_sent,
+            "likes": self.likes,
+            "dislikes": self.dislikes,
         }
 
     def record_feedback(self, template: str, liked: bool):
@@ -371,9 +399,11 @@ class MemeEngine:
         pixel_grid: list | None = None,
         primitives: list[dict] | None = None,
         image_path: str = "",
+        asset_image: str = "",
         emotion: str = "travesso",
         pet_name: str = "Pet",
         duration: float = 14.0,
+        created_by: str = "",
     ) -> dict:
         tpl = str(template or "classic_meme").strip().lower()
         if tpl not in MEME_TEMPLATES and tpl != "local_image":
@@ -381,26 +411,242 @@ class MemeEngine:
         st_key = str(sticker or "sparkle").strip().lower()
         if st_key not in STICKER_CATALOG:
             st_key = "sparkle"
+        theme = CHARACTER_THEMES[self.pet_id]
         spec = {
             "id": f"meme_{int(time.time() * 1000)}_{random.randint(10, 99)}",
+            "pet_id": self.pet_id,
             "template": tpl,
             "title": str(title or f"Criação de {pet_name}").strip()[:64],
             "top": str(top or "").strip()[:140],
             "bottom": str(bottom or "").strip()[:160],
             "sticker": st_key,
             "sticker_emoji": STICKER_CATALOG[st_key]["emoji"],
-            "accent": STICKER_CATALOG[st_key]["color"],
+            "accent": theme["accent"] if tpl in ("local_image", "classic_meme", "rpg_card") else STICKER_CATALOG[st_key]["color"],
             "bars": list(bars or [])[:5],
             "pixel_grid": normalize_pixel_grid(pixel_grid) if tpl == "pixel_art_canvas" else [],
             "primitives": list(primitives or [])[:24] if tpl == "vector_doodle" else [],
             "image_path": str(image_path or ""),
+            "asset_image": str(asset_image or ""),
             "emotion": str(emotion or "travesso"),
-            "pet_name": str(pet_name or "Pet"),
+            "pet_name": str(pet_name or theme["name"]),
             "duration": max(6.0, min(30.0, float(duration))),
         }
+        if created_by:
+            spec["created_by"] = str(created_by)
         self.total_sent += 1
         self.dirty = True
         return spec
+
+    def create_meme(
+        self,
+        *,
+        top: str,
+        bottom: str = "",
+        title: str = "",
+        template: str = "classic_meme",
+        sticker: str = "sparkle",
+        bars: list[dict] | None = None,
+        pixel_grid: list | None = None,
+        primitives: list[dict] | None = None,
+        image_path: str = "",
+        emotion: str = "travesso",
+        pet_name: str = "",
+        owner_name: str = "",
+        created_by: str = "user",
+    ) -> dict:
+        tpl = str(template or "classic_meme").strip().lower()
+        if tpl not in MEME_TEMPLATES and tpl != "local_image":
+            tpl = "classic_meme"
+        st_key = str(sticker or "sparkle").strip().lower()
+        if st_key not in STICKER_CATALOG:
+            st_key = "sparkle"
+        pname = str(pet_name or CHARACTER_THEMES[self.pet_id]["name"]).strip()
+        entry = {
+            "id": f"{self.pet_id}_u_{int(time.time() * 1000)}_{random.randint(10, 99)}",
+            "pet_id": self.pet_id,
+            "template": tpl,
+            "title": str(title or f"Meme Novo de {pname}").strip()[:64],
+            "top": str(top or "").strip()[:140],
+            "bottom": str(bottom or "").strip()[:160],
+            "sticker": st_key,
+            "bars": list(bars or [])[:5],
+            "pixel_grid": list(pixel_grid or []) if tpl == "pixel_art_canvas" else [],
+            "primitives": list(primitives or [])[:24] if tpl == "vector_doodle" else [],
+            "image_path": str(image_path or ""),
+            "emotion_folder": str(emotion or "travesso"),
+            "created_by": str(created_by or "user"),
+            "created_at": round(time.time(), 2),
+        }
+        self.custom_memes.append(entry)
+        if len(self.custom_memes) > 5000:
+            self.custom_memes = self.custom_memes[-5000:]
+        self.dirty = True
+        if self.path is not None:
+            self.save()
+        return self.build_spec(
+            template=entry["template"],
+            title=_format_owner_fields(entry["title"], owner_name),
+            top=_format_owner_fields(entry["top"], owner_name),
+            bottom=_format_owner_fields(entry["bottom"], owner_name),
+            sticker=entry["sticker"],
+            bars=entry["bars"],
+            pixel_grid=entry["pixel_grid"] or None,
+            primitives=entry["primitives"] or None,
+            image_path=entry["image_path"],
+            emotion=emotion,
+            pet_name=pname,
+            created_by=entry["created_by"],
+        )
+
+    def invent_new_meme(
+        self,
+        *,
+        pet_name: str = "",
+        owner_name: str = "",
+        emotion: str = "travesso",
+        activity: str = "IDLE",
+        topic_hint: str = "",
+        save_to_catalog: bool = True,
+        rng=None,
+    ) -> dict:
+        existing_sigs = {
+            f"{m.get('template', '')}:{m.get('top', '')}"
+            for m in (get_character_meme_catalog(self.pet_id) + self.custom_memes)
+        }
+        fresh = invent_character_meme(
+            self.pet_id,
+            pet_name=pet_name,
+            owner_name=owner_name,
+            emotion=emotion,
+            activity=activity,
+            topic_hint=topic_hint,
+            existing_sigs=existing_sigs,
+            rng=rng,
+        )
+        if save_to_catalog:
+            self.custom_memes.append(dict(fresh))
+            if len(self.custom_memes) > 5000:
+                self.custom_memes = self.custom_memes[-5000:]
+            self.dirty = True
+            if self.path is not None:
+                self.save()
+        pname = str(pet_name or CHARACTER_THEMES[self.pet_id]["name"])
+        return self.build_spec(
+            template=fresh["template"],
+            title=fresh["title"],
+            top=fresh["top"],
+            bottom=fresh["bottom"],
+            sticker=fresh["sticker"],
+            bars=fresh.get("bars"),
+            emotion=emotion,
+            pet_name=pname,
+            created_by="pet",
+        )
+
+    def pick_play_image(
+        self,
+        *,
+        emotion: str = "feliz",
+        topic_hint: str = "",
+        pet_name: str = "",
+        owner_name: str = "",
+        rng=None,
+    ) -> tuple[dict, dict] | None:
+        r = rng or random
+        gallery = self.image_pack_entries()
+        if not gallery:
+            return None
+        em_low = str(emotion or "").strip().lower()
+        hint_low = str(topic_hint or "").strip().lower()
+        fresh = [g for g in gallery if (g.get("path") or g.get("rel_asset")) not in self.recent_images]
+        pool = fresh or gallery
+        matches = [g for g in pool if (hint_low and any(hint_low in t or t in hint_low for t in g.get("tags", ()))) or (em_low and g.get("folder") == em_low)]
+        pick = r.choice(matches) if matches else r.choice(pool)
+        self.recent_images.append(pick.get("path") or pick.get("rel_asset") or pick.get("name", ""))
+        pname = str(pet_name or CHARACTER_THEMES[self.pet_id]["name"])
+        owner_tag = f", {owner_name}" if owner_name else ""
+        spec = self.build_spec(
+            template="local_image",
+            title=f"Álbum de {pname} ({len(gallery)} imagens)",
+            top=f"Olha essa cena que separei pra gente{owner_tag}!",
+            bottom=str(pick.get("caption") or pick["name"].replace("_", " ").replace("-", " "))[:90],
+            sticker="sparkle",
+            image_path=str(pick.get("path") or ""),
+            asset_image=str(pick.get("rel_asset") or ""),
+            emotion=emotion,
+            pet_name=pname,
+            duration=20.0,
+        )
+        return spec, pick
+
+    def create_custom_play(
+        self,
+        title: str,
+        question: str,
+        options: list[str | dict],
+        *,
+        category: str = "play_challenge",
+        correct: str = "",
+    ) -> dict | None:
+        play = build_custom_play(
+            title,
+            question,
+            options,
+            category=category,
+            correct=correct,
+            pet_id=self.pet_id,
+        )
+        if play is None:
+            return None
+        self.custom_plays.append(play)
+        if len(self.custom_plays) > 2000:
+            self.custom_plays = self.custom_plays[-2000:]
+        self.dirty = True
+        if self.path is not None:
+            self.save()
+        return play
+
+    def invent_new_play(self, *, owner_name: str = "", save_to_catalog: bool = True, rng=None) -> dict:
+        play = invent_character_play(self.pet_id, owner_name=owner_name, rng=rng)
+        if save_to_catalog:
+            self.custom_plays.append(dict(play))
+            if len(self.custom_plays) > 2000:
+                self.custom_plays = self.custom_plays[-2000:]
+            self.dirty = True
+            if self.path is not None:
+                self.save()
+        return play
+
+    def pick_play(self, *, category: str | None = None, owner_name: str = "", rng=None) -> dict:
+        play = pick_character_play(
+            self.pet_id,
+            category=category,
+            owner_name=owner_name,
+            recent_ids=tuple(self.recent_play_ids),
+            custom_plays=self.custom_plays,
+            rng=rng,
+        )
+        self.recent_play_ids.append(str(play.get("id", "")).rsplit("_", 1)[0])
+        return play
+
+    def _full_meme_pool(self) -> list[dict]:
+        return list(get_character_meme_catalog(self.pet_id)) + list(self.custom_memes)
+
+    def _entry_to_spec(self, chosen: dict, *, pet_name: str, owner_name: str, emotion: str) -> dict:
+        return self.build_spec(
+            template=str(chosen.get("template", "classic_meme")),
+            title=_format_owner_fields(str(chosen.get("title", f"Meme de {pet_name}")), owner_name),
+            top=_format_owner_fields(str(chosen.get("top", "")), owner_name),
+            bottom=_format_owner_fields(str(chosen.get("bottom", "")), owner_name),
+            sticker=str(chosen.get("sticker", "sparkle")),
+            bars=chosen.get("bars"),
+            pixel_grid=chosen.get("pixel_grid"),
+            primitives=chosen.get("primitives"),
+            image_path=str(chosen.get("image_path", "")),
+            emotion=emotion,
+            pet_name=pet_name,
+            created_by=str(chosen.get("created_by", "")),
+        )
 
     def generate_procedural(
         self,
@@ -414,7 +660,12 @@ class MemeEngine:
         rng=None,
     ) -> dict:
         r = rng or random
+        pool = self._full_meme_pool()
         if prefer_drawing:
+            draw_pool = [m for m in pool if m.get("template") in ("pixel_art_canvas", "vector_doodle")]
+            if draw_pool:
+                chosen = r.choice(draw_pool)
+                return self._entry_to_spec(chosen, pet_name=pet_name, owner_name=owner_name, emotion="inspirado")
             art_name = r.choice(list(_RAW_PIXEL_ART.keys()))
             return self.build_spec(
                 template="pixel_art_canvas",
@@ -426,47 +677,36 @@ class MemeEngine:
                 pet_name=pet_name,
             )
 
-        gallery = scan_user_memes(self.memes_dir, self.extra_folder)
-        if gallery and r.random() < 0.30:
-            pick = None
-            hint_low = str(topic_hint or activity or "").lower()
-            if hint_low:
-                matches = [g for g in gallery if any(t in hint_low or hint_low in t for t in g["tags"])]
-                if matches:
-                    pick = r.choice(matches)
-            if pick is None:
-                pick = r.choice(gallery)
-            return self.build_spec(
-                template="local_image",
-                title=f"Meme da Galeria • {pet_name}",
-                top=f"Achei isso e lembrei de agora{', ' + owner_name if owner_name else ''}!",
-                bottom=pick["name"].replace("_", " ").replace("-", " ")[:90],
-                sticker="eyes",
-                image_path=pick["path"],
+        disk_gallery = scan_user_memes(self.memes_dir, self.extra_folder, bundled_dir=self.bundled_memes_dir)
+        if disk_gallery and r.random() < 0.28:
+            res = self.pick_play_image(
                 emotion=emotion,
+                topic_hint=topic_hint or activity,
                 pet_name=pet_name,
+                owner_name=owner_name,
+                rng=r,
             )
+            if res is not None:
+                return res[0]
 
-        pool = list(_PROCEDURAL_MEMES)
         fresh = [m for m in pool if f"{m['template']}:{m.get('top', m.get('title', ''))}" not in self.recent_signatures]
         cand = fresh or pool
-        weights = [max(0.2, 1.0 + float(self.template_scores.get(m["template"], 0.0))) for m in cand]
+        em_low = str(emotion or "").strip().lower()
+        hint_low = str(topic_hint or "").strip().lower()
+        weights = []
+        for m in cand:
+            w = max(0.2, 1.0 + float(self.template_scores.get(m.get("template", "classic_meme"), 0.0)))
+            if em_low and m.get("emotion_folder") == em_low:
+                w *= 1.65
+            if hint_low and hint_low in f"{m.get('top', '')} {m.get('bottom', '')} {m.get('topic', '')}".lower():
+                w *= 2.0
+            if m.get("created_by") == "user":
+                w *= 1.35
+            weights.append(w)
         chosen = r.choices(cand, weights=weights, k=1)[0]
         sig = f"{chosen['template']}:{chosen.get('top', chosen.get('title', ''))}"
         self.recent_signatures.append(sig)
-
-        owner_tag = f", {owner_name}" if owner_name else ""
-        owner_upper = owner_name.upper() if owner_name else "HUMANO INCRÍVEL"
-        return self.build_spec(
-            template=chosen["template"],
-            title=str(chosen.get("title", f"Meme de {pet_name}")).format(owner=owner_tag, owner_upper=owner_upper),
-            top=str(chosen.get("top", "")).format(owner=owner_tag, owner_upper=owner_upper),
-            bottom=str(chosen.get("bottom", "")).format(owner=owner_tag, owner_upper=owner_upper),
-            sticker=str(chosen.get("sticker", "sparkle")),
-            bars=chosen.get("bars"),
-            emotion=emotion,
-            pet_name=pet_name,
-        )
+        return self._entry_to_spec(chosen, pet_name=pet_name, owner_name=owner_name, emotion=emotion)
 
     def set_gallery_folder(self, folder: str):
         self.extra_folder = str(folder or "")
@@ -494,6 +734,23 @@ class MemeEngine:
                 topic_hint=topic_hint,
                 rng=r,
             )
+        if tpl == "local_image":
+            res = self.pick_play_image(
+                emotion=emotion,
+                topic_hint=topic_hint or activity,
+                pet_name=pet_name,
+                owner_name=owner_name,
+                rng=r,
+            )
+            if res is not None:
+                return res[0]
+        pool = self._full_meme_pool()
+        matches = [m for m in pool if m.get("template") == tpl]
+        if matches:
+            fresh = [m for m in matches if f"{m['template']}:{m.get('top', m.get('title', ''))}" not in self.recent_signatures]
+            chosen = r.choice(fresh or matches)
+            self.recent_signatures.append(f"{chosen['template']}:{chosen.get('top', chosen.get('title', ''))}")
+            return self._entry_to_spec(chosen, pet_name=pet_name, owner_name=owner_name, emotion=emotion)
         if tpl == "pixel_art_canvas":
             return self.generate_procedural(
                 pet_name=pet_name,
@@ -518,17 +775,12 @@ class MemeEngine:
                 emotion=emotion,
                 pet_name=pet_name,
             )
-        matches = [m for m in _PROCEDURAL_MEMES if m["template"] == tpl]
-        chosen = r.choice(matches) if matches else {"template": tpl, "title": f"Criação de {pet_name}", "top": f"Modo {emotion}", "bottom": f"Atividade: {activity}", "sticker": "sparkle"}
-        owner_tag = f", {owner_name}" if owner_name else ""
-        owner_upper = owner_name.upper() if owner_name else "HUMANO INCRÍVEL"
         return self.build_spec(
             template=tpl,
-            title=str(chosen.get("title", f"Meme de {pet_name}")).format(owner=owner_tag, owner_upper=owner_upper),
-            top=str(chosen.get("top", "")).format(owner=owner_tag, owner_upper=owner_upper),
-            bottom=str(chosen.get("bottom", "")).format(owner=owner_tag, owner_upper=owner_upper),
-            sticker=str(chosen.get("sticker", "sparkle")),
-            bars=chosen.get("bars"),
+            title=f"Criação de {pet_name}",
+            top=f"Modo {emotion}",
+            bottom=f"Atividade: {activity}",
+            sticker="sparkle",
             emotion=emotion,
             pet_name=pet_name,
         )

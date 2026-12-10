@@ -3,7 +3,27 @@ from __future__ import annotations
 import random
 import time
 
-CARD_KINDS = ("poll", "quiz", "rps", "mystery_box", "checkin", "quick_reply", "free_story", "truth_or_dare", "debate")
+from .character_play import PLAY_CATEGORIES, pick_character_play
+
+CARD_KINDS = (
+    "poll",
+    "quiz",
+    "rps",
+    "mystery_box",
+    "checkin",
+    "quick_reply",
+    "free_story",
+    "truth_or_dare",
+    "debate",
+    "riddle",
+    "would_you_rather",
+    "play_challenge",
+    "mini_rpg",
+    "character_quiz",
+    "character_debate",
+    "treasure_hunt",
+    "image_play",
+)
 
 _PREF_POLLS = [
     {
@@ -185,9 +205,12 @@ def generate_interactive_card(
     *,
     kind: str | None = None,
     owner_name: str = "",
+    pet_id: str = "",
     unlocked_accessories: list[str] | tuple[str, ...] = (),
     owned_themes: list[str] | tuple[str, ...] = (),
     recent_news_topic: str = "",
+    custom_plays: list[dict] | None = None,
+    recent_play_ids: tuple[str, ...] | list[str] = (),
     cognitive=None,
     rng=None,
 ) -> dict:
@@ -195,10 +218,22 @@ def generate_interactive_card(
     name_tag = f", {owner_name}" if owner_name else ""
     chosen_kind = kind if kind in CARD_KINDS else None
     if chosen_kind is None:
-        if cognitive is not None and hasattr(cognitive, "choose_contextual"):
+        if pet_id and r.random() < 0.65:
+            chosen_kind = r.choice(PLAY_CATEGORIES)
+        elif cognitive is not None and hasattr(cognitive, "choose_contextual"):
             chosen_kind = cognitive.choose_contextual("card_kind", CARD_KINDS)
         else:
             chosen_kind = r.choice(CARD_KINDS)
+
+    if chosen_kind in PLAY_CATEGORIES:
+        return pick_character_play(
+            pet_id or "palacio",
+            category=chosen_kind,
+            owner_name=owner_name,
+            recent_ids=recent_play_ids,
+            custom_plays=custom_plays,
+            rng=r,
+        )
 
     cid = f"{chosen_kind}_{int(time.time() * 1000)}"
 
@@ -428,7 +463,7 @@ def resolve_card_choice(card: dict, option_id: str, *, cognitive=None, owner_nam
         else:
             res["reply"] = f"Voto registrado: {opt_label}!"
 
-    elif kind == "quiz":
+    elif kind in ("quiz", "riddle", "character_quiz"):
         if opt_id == card.get("correct"):
             res["reply"] = f"Acertou em cheio{name_tag}! Mandou muito bem!"
             res["action"] = "anim:celebrate"
@@ -474,14 +509,24 @@ def resolve_card_choice(card: dict, option_id: str, *, cognitive=None, owner_nam
             res["action"] = "anim:joy_bounce"
             res["coins"] = 0
 
-    elif kind in ("free_story", "truth_or_dare", "debate"):
+    elif kind in (
+        "free_story",
+        "truth_or_dare",
+        "debate",
+        "would_you_rather",
+        "play_challenge",
+        "mini_rpg",
+        "character_debate",
+        "treasure_hunt",
+        "image_play",
+    ):
         opt_obj = next((o for o in opts if o.get("id") == opt_id), {})
         custom_react = opt_obj.get("reply") or (card.get("reactions") or {}).get(opt_id)
         if custom_react:
             res["reply"] = str(custom_react)
         else:
             res["reply"] = f"Amei sua escolha ('{opt_label}'){name_tag}! Anotei na minha memória!"
-        res["action"] = "anim:wiggle_excite"
+        res["action"] = str(opt_obj.get("action") or "anim:wiggle_excite")
         res["coins"] = 0
         res["reward"] = 0.85
 

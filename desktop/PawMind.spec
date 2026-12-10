@@ -41,6 +41,8 @@ a = Analysis(
         "pawmind.body.furry_face",
         "pawmind.core.assistant_mode",
         "pawmind.core.autonomy",
+        "pawmind.core.character_memes",
+        "pawmind.core.character_play",
         "pawmind.core.cognitive_v6_layers",
         "pawmind.core.cognitive_v7_layers",
         "pawmind.core.cuda_brain_backend",

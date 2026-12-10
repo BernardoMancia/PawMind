@@ -34,6 +34,8 @@ pawmind/core/pet_computer.py
 pawmind/core/autonomy.py
 pawmind/core/interactive_cards.py
 pawmind/core/music_composer.py
+pawmind/core/character_memes.py
+pawmind/core/character_play.py
 pawmind/core/meme_engine.py
 pawmind/core/self_identity.py
 pawmind/core/vector_memory.py

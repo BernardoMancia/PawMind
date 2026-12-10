@@ -2,16 +2,24 @@ from __future__ import annotations
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
+
+from ...core.character_play import PLAY_CATEGORIES, PLAY_CATEGORY_LABELS
+from ...core.meme_engine import MEME_TEMPLATES, STICKER_CATALOG
 
 
 class FunComedyTabMixin:
@@ -55,26 +63,55 @@ class FunComedyTabMixin:
         cl.addLayout(r2)
         lay.addWidget(g_com)
 
-        g_free = QGroupBox("Expressão 100% Livre, Memes, GIFs & Desenhos ao Vivo")
+        g_free = QGroupBox("Memes Personalizados (200+), Imagens (100+) & Brincadeiras (100+)")
         frl = QVBoxLayout(g_free)
-        self.lbl_free_expr = QLabel("O pet pode criar memes, desenhos pixel-art, cartazes, histórias ou combos livres na hora!")
+        self.lbl_fun_stats = QLabel("Carregando acervo personalizado...")
+        self.lbl_fun_stats.setWordWrap(True)
+        frl.addWidget(self.lbl_fun_stats)
+        self.lbl_free_expr = QLabel("Cada personagem tem 200+ memes, 100 imagens exclusivas, 100+ brincadeiras e cria novos na hora!")
         self.lbl_free_expr.setWordWrap(True)
         frl.addWidget(self.lbl_free_expr)
-        r_fr = QHBoxLayout()
-        b_surp = QPushButton("Surpreenda-me (Ação Livre!) ✨")
-        b_surp.setProperty("primary", True)
-        b_surp.clicked.connect(self._on_surprise_free_action)
-        b_meme = QPushButton("Mandar Meme Agora 🎨")
+
+        r_fr1 = QHBoxLayout()
+        b_meme = QPushButton("Mandar Meme 🎨")
+        b_meme.setProperty("primary", True)
         b_meme.clicked.connect(self._on_send_meme_now)
-        b_art = QPushButton("Desenhar Arte Agora 🖌️")
+        b_inv_meme = QPushButton("Inventar Novo Meme ✨")
+        b_inv_meme.clicked.connect(self._on_invent_meme_now)
+        b_mk_meme = QPushButton("Criar Meu Meme 🛠️")
+        b_mk_meme.clicked.connect(self._on_create_custom_meme_dialog)
+        b_art = QPushButton("Desenhar Arte 🖌️")
         b_art.clicked.connect(self._on_draw_art_now)
-        b_gal = QPushButton("Pasta de Memes/GIFs 📁")
+        r_fr1.addWidget(b_meme)
+        r_fr1.addWidget(b_inv_meme)
+        r_fr1.addWidget(b_mk_meme)
+        r_fr1.addWidget(b_art)
+        frl.addLayout(r_fr1)
+
+        r_fr2 = QHBoxLayout()
+        b_img = QPushButton("Brincar com Imagem 🖼️")
+        b_img.setProperty("primary", True)
+        b_img.clicked.connect(self._on_play_image_now)
+        b_play = QPushButton("Nova Brincadeira 🎲")
+        b_play.clicked.connect(self._on_start_character_play)
+        b_inv_play = QPushButton("Inventar Brincadeira ✨")
+        b_inv_play.clicked.connect(self._on_invent_play_now)
+        b_mk_play = QPushButton("Criar Brincadeira ➕")
+        b_mk_play.clicked.connect(self._on_create_custom_play_dialog)
+        r_fr2.addWidget(b_img)
+        r_fr2.addWidget(b_play)
+        r_fr2.addWidget(b_inv_play)
+        r_fr2.addWidget(b_mk_play)
+        frl.addLayout(r_fr2)
+
+        r_fr3 = QHBoxLayout()
+        b_surp = QPushButton("Surpreenda-me (Ação Livre!) ✨")
+        b_surp.clicked.connect(self._on_surprise_free_action)
+        b_gal = QPushButton("Pasta Extra de Memes/GIFs 📁")
         b_gal.clicked.connect(self._on_pick_meme_gallery)
-        r_fr.addWidget(b_surp)
-        r_fr.addWidget(b_meme)
-        r_fr.addWidget(b_art)
-        r_fr.addWidget(b_gal)
-        frl.addLayout(r_fr)
+        r_fr3.addWidget(b_surp)
+        r_fr3.addWidget(b_gal)
+        frl.addLayout(r_fr3)
         lay.addWidget(g_free)
 
         g_games = QGroupBox("Mini-Games Rápidos & Transparentes")
@@ -136,6 +173,14 @@ class FunComedyTabMixin:
         return scroll
 
     def _refresh_fun_tab(self):
+        if hasattr(self, "lbl_fun_stats") and hasattr(self.app, "meme_engine"):
+            st = self.app.meme_engine.summary_stats()
+            self.lbl_fun_stats.setText(
+                f"Acervo de {self.app.nome}: {st['total_memes']} memes "
+                f"({st['base_memes']} nativos + {st['custom_memes']} criados) · "
+                f"{st['images']} imagens · {st['total_plays']} brincadeiras "
+                f"({st['base_plays']} nativas + {st['custom_plays']} criadas)"
+            )
         prog = self.app.progression
         if hasattr(self, "list_missions"):
             self.list_missions.clear()
@@ -241,24 +286,132 @@ class FunComedyTabMixin:
         self.lbl_free_expr.setText("Córtex Híbrido criando uma ação 100% livre na hora...")
 
     def _on_send_meme_now(self):
-        spec = self.app.meme_engine.generate_contextual_meme(
-            emotion=self.app.pet_state.emotion,
-            activity=self.app.activity,
-            pet_name=self.app.nome,
-            owner_name=self.app.owner_name(),
-        )
-        self.app.present_meme(spec)
+        spec = self.app.send_character_meme()
         self.lbl_free_expr.setText(f"Meme enviado: {spec.get('title', 'Meme')} ({spec.get('template', '')})")
+        self._refresh_fun_tab()
+
+    def _on_invent_meme_now(self):
+        spec = self.app.invent_new_meme_now()
+        self.lbl_free_expr.setText(f"Novo meme inventado e salvo: {spec.get('title', 'Meme')}!")
+        self._refresh_fun_tab()
+
+    def _on_create_custom_meme_dialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Criar Novo Meme para {self.app.nome}")
+        form = QFormLayout(dlg)
+        ed_title = QLineEdit()
+        ed_title.setPlaceholderText(f"Ex.: Plantão de {self.app.nome}")
+        ed_top = QLineEdit()
+        ed_top.setPlaceholderText("Texto de cima do meme (obrigatório)")
+        ed_bottom = QLineEdit()
+        ed_bottom.setPlaceholderText("Texto de baixo / punchline")
+        cb_tpl = QComboBox()
+        for t in MEME_TEMPLATES[:8]:
+            cb_tpl.addItem(t, t)
+        cb_st = QComboBox()
+        for k, v in STICKER_CATALOG.items():
+            cb_st.addItem(f"{v['emoji']} {v['label']}", k)
+        ed_img = QLineEdit()
+        ed_img.setPlaceholderText("Opcional: caminho de imagem PNG/JPG/WEBP/GIF")
+        b_pick = QPushButton("Escolher Imagem...")
+
+        def _pick_img():
+            f, _ = QFileDialog.getOpenFileName(dlg, "Escolher Imagem", "", "Imagens (*.png *.jpg *.jpeg *.webp *.gif)")
+            if f:
+                ed_img.setText(f)
+
+        b_pick.clicked.connect(_pick_img)
+        img_row = QHBoxLayout()
+        img_row.addWidget(ed_img, 1)
+        img_row.addWidget(b_pick)
+        form.addRow("Título:", ed_title)
+        form.addRow("Texto Superior:", ed_top)
+        form.addRow("Texto Inferior:", ed_bottom)
+        form.addRow("Modelo:", cb_tpl)
+        form.addRow("Figurinha:", cb_st)
+        form.addRow("Imagem (opcional):", img_row)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        form.addRow(bb)
+        if dlg.exec() == QDialog.Accepted:
+            top = ed_top.text().strip()
+            img_p = ed_img.text().strip()
+            if not top and not img_p:
+                return
+            tpl = "local_image" if img_p else str(cb_tpl.currentData() or "classic_meme")
+            spec = self.app.create_custom_meme_now(
+                title=ed_title.text().strip(),
+                top=top or "Olha esse meme novo!",
+                bottom=ed_bottom.text().strip(),
+                template=tpl,
+                sticker=str(cb_st.currentData() or "sparkle"),
+                image_path=img_p,
+            )
+            self.lbl_free_expr.setText(f"Meme criado e salvo: {spec.get('title', 'Meme')}!")
+            self._refresh_fun_tab()
+
+    def _on_play_image_now(self):
+        res = self.app.play_with_character_image()
+        if res is not None:
+            self.lbl_free_expr.setText(f"Brincadeira visual aberta com uma das imagens de {self.app.nome}!")
+        else:
+            self.lbl_free_expr.setText("Nenhuma imagem encontrada na galeria ainda.")
+
+    def _on_start_character_play(self):
+        card = self.app.start_character_play()
+        if card is not None:
+            self.lbl_free_expr.setText(f"Brincadeira ativa: {card.get('title', 'Brincadeira')}")
+
+    def _on_invent_play_now(self):
+        card = self.app.invent_new_play_now()
+        if card is not None:
+            self.lbl_free_expr.setText(f"Nova brincadeira inventada e salva: {card.get('title', 'Brincadeira')}!")
+        self._refresh_fun_tab()
+
+    def _on_create_custom_play_dialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Criar Nova Brincadeira para {self.app.nome}")
+        form = QFormLayout(dlg)
+        ed_title = QLineEdit()
+        ed_title.setPlaceholderText("Ex.: Desafio Relâmpago")
+        cb_cat = QComboBox()
+        for c in PLAY_CATEGORIES:
+            cb_cat.addItem(PLAY_CATEGORY_LABELS.get(c, c), c)
+        ed_q = QLineEdit()
+        ed_q.setPlaceholderText("Pergunta ou desafio da brincadeira")
+        ed_o1 = QLineEdit()
+        ed_o1.setPlaceholderText("Opção 1 (obrigatória)")
+        ed_o2 = QLineEdit()
+        ed_o2.setPlaceholderText("Opção 2 (obrigatória)")
+        ed_o3 = QLineEdit()
+        ed_o3.setPlaceholderText("Opção 3 (opcional)")
+        form.addRow("Título:", ed_title)
+        form.addRow("Categoria:", cb_cat)
+        form.addRow("Pergunta:", ed_q)
+        form.addRow("Opção 1:", ed_o1)
+        form.addRow("Opção 2:", ed_o2)
+        form.addRow("Opção 3:", ed_o3)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        form.addRow(bb)
+        if dlg.exec() == QDialog.Accepted:
+            opts = [x.text().strip() for x in (ed_o1, ed_o2, ed_o3) if x.text().strip()]
+            q = ed_q.text().strip()
+            if q and len(opts) >= 2:
+                card = self.app.create_custom_play_now(
+                    ed_title.text().strip() or "Brincadeira Nova",
+                    q,
+                    opts,
+                    category=str(cb_cat.currentData() or "play_challenge"),
+                )
+                if card is not None:
+                    self.lbl_free_expr.setText(f"Brincadeira criada e salva: {card.get('title', '')}!")
+                    self._refresh_fun_tab()
 
     def _on_draw_art_now(self):
-        spec = self.app.meme_engine.generate_contextual_meme(
-            emotion="inspirado",
-            activity=self.app.activity,
-            pet_name=self.app.nome,
-            owner_name=self.app.owner_name(),
-            template="pixel_art_canvas",
-        )
-        self.app.present_meme(spec)
+        spec = self.app.send_character_meme(template="pixel_art_canvas")
         self.lbl_free_expr.setText(f"Desenho ao vivo exibido: {spec.get('title', 'Arte')}")
 
     def _on_pick_meme_gallery(self):
@@ -268,3 +421,4 @@ class FunComedyTabMixin:
             self.app.plus_prefs["meme_gallery_folder"] = folder
             self.app.save_plus_state()
             self.lbl_free_expr.setText(f"Galeria de memes configurada: {folder}")
+            self._refresh_fun_tab()

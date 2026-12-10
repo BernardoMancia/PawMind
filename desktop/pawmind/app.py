@@ -38,6 +38,7 @@ from .core.assistant_mode import AssistantDirector
 from .core.audio_sense import AudioAnalyzer
 from .core.autonomy import AutonomyEngine, normalize_autonomy_level
 from .core.care_state import CareState
+from .core.character_play import build_image_play_card
 from .core.cognitive_brain import CognitiveBrain
 from .core.comedy_engine import absurd_advice, horoscope, smart_commentary, spin_chaos_wheel, tell_joke
 from .core.conditioning import Conditioning
@@ -365,7 +366,12 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             seed=pet_def["seed"],
         )
         self.vector_memory = SemanticVectorMemory(self.pet_paths.base / "vector_rag.db", max_entries=50000)
-        self.meme_engine = MemeEngine(self.pet_paths.base / "meme_state.json", memes_dir=self.pet_paths.base / "memes")
+        self.meme_engine = MemeEngine(
+            self.pet_paths.base / "meme_state.json",
+            memes_dir=self.pet_paths.base / "memes",
+            pet_id=pet_id,
+            bundled_memes_dir=self.conteudo.memes,
+        )
         if self.plus_prefs.get("meme_folder"):
             self.meme_engine.extra_folder = str(self.plus_prefs["meme_folder"])
         self.module_forge = SelfModuleForge(
@@ -374,8 +380,14 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         )
         self.cognitive.forged_modules_count = len(self.module_forge.modules)
         self.cognitive.vector_memories_count = int(self.vector_memory.stats().get("count", 0))
-        self.meme_card = PetMemeCard(save_dir=self.pet_paths.base / "memes")
+        self.meme_card = PetMemeCard(
+            save_dir=self.pet_paths.base / "memes",
+            art_dir=self.paths.art,
+            pet_id=pet_id,
+        )
         self.meme_card.feedback_given.connect(self._on_meme_feedback)
+        self.meme_card.create_new_requested.connect(self.invent_new_meme_now)
+        self.meme_card.next_meme_requested.connect(self.send_character_meme)
         self.meme_card.saved_png.connect(lambda p: self.say("Salvei o meme na nossa galeria! 💾", icon="🎨", duration=3.5, speak_voice=False))
         self.mic_listener = PetMicListener(
             mode=str(self.plus_prefs.get("mic_mode", "wake_word")),
@@ -747,9 +759,12 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             card = generate_interactive_card(
                 kind=kind,
                 owner_name=self.owner_name(),
+                pet_id=self.pet_id,
                 unlocked_accessories=unlocked,
                 owned_themes=owned_themes,
                 recent_news_topic=recent_topic,
+                custom_plays=self.meme_engine.custom_plays,
+                recent_play_ids=tuple(self.meme_engine.recent_play_ids),
                 cognitive=self.cognitive,
             )
         if not card:
@@ -876,8 +891,35 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.mesa.caderno.set_theme(th)
         elif act == "jetpack_fly":
             self.trigger_jetpack_flight(auto_equip=True)
-        elif act == "take:ball":
-            self.inventory_ctl.request_take("ball", auto=False, announce=False)
+        elif act.startswith("take:"):
+            toy_id = act.split(":", 1)[1]
+            self.inventory_ctl.request_take(toy_id, auto=False, announce=False)
+        elif act == "dance":
+            self.trigger_dance()
+        elif act == "fireworks":
+            self.festa.fogos.launch(self.pet.body.x, self.pet.body.y - 40)
+        elif act == "ninja":
+            self.trigger_ninja()
+        elif act == "drama":
+            self.trigger_drama()
+        elif act == "cursor_chase":
+            self.trigger_cursor_chase()
+        elif act == "joke":
+            self.trigger_joke()
+        elif act == "roulette":
+            self.trigger_roulette()
+        elif act == "send_meme":
+            self.send_character_meme()
+        elif act == "invent_meme":
+            self.invent_new_meme_now()
+        elif act == "play_image":
+            self.play_with_character_image()
+        elif act == "draw_art":
+            self.send_character_meme(template="pixel_art_canvas")
+        elif act == "play_music":
+            res_m = self.music_player.play_composed(style="lofi", mood=self.pet_state.emotion)
+            self._sensory_pulses["MUSIC_PLAYING"] = 1.0
+            self.pet.start_dance(min(5.0, float(res_m.get("duration_s", 4.0))))
         elif act == "water_done":
             self.routine["water_today"] = int(self.routine.get("water_today", 0) or 0) + 1
             self.record_plus_event("water", detail="Check-in de água")
@@ -1121,6 +1163,113 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.record_plus_event("meme_sent", detail=spec.get("title", "Meme"))
         self.cognitive.skill_tree.gain("criador_de_memes", 8)
 
+    def send_character_meme(self, template: str = "") -> dict:
+        spec = self.meme_engine.generate_contextual_meme(
+            emotion=self.pet_state.emotion,
+            activity=self.activity,
+            pet_name=self.nome,
+            owner_name=self.owner_name(),
+            template=template,
+        )
+        self.present_meme(spec)
+        if self.plus_hub is not None and hasattr(self.plus_hub, "_refresh_fun_tab"):
+            self.plus_hub._refresh_fun_tab()
+        return spec
+
+    def invent_new_meme_now(self, topic_hint: str = "") -> dict:
+        spec = self.meme_engine.invent_new_meme(
+            pet_name=self.nome,
+            owner_name=self.owner_name(),
+            emotion=self.pet_state.emotion,
+            activity=self.activity,
+            topic_hint=topic_hint,
+            save_to_catalog=True,
+        )
+        self.present_meme(spec)
+        self.say(f"Acabei de inventar e salvar um meme novo! Agora tenho {self.meme_engine.catalog_count()} memes!", icon="✨", duration=4.5, speak_voice=False)
+        if self.plus_hub is not None and hasattr(self.plus_hub, "_refresh_fun_tab"):
+            self.plus_hub._refresh_fun_tab()
+        self.save_plus_state()
+        return spec
+
+    def create_custom_meme_now(
+        self,
+        *,
+        top: str,
+        bottom: str = "",
+        title: str = "",
+        template: str = "classic_meme",
+        sticker: str = "sparkle",
+        image_path: str = "",
+    ) -> dict:
+        spec = self.meme_engine.create_meme(
+            top=top,
+            bottom=bottom,
+            title=title,
+            template=template,
+            sticker=sticker,
+            image_path=image_path,
+            emotion=self.pet_state.emotion,
+            pet_name=self.nome,
+            owner_name=self.owner_name(),
+            created_by="user",
+        )
+        self.present_meme(spec)
+        self.say(f"Adorei! Guardei esse meme novo na minha coleção ({self.meme_engine.catalog_count()} no total)!", icon="🎨", duration=4.5, speak_voice=False)
+        if self.plus_hub is not None and hasattr(self.plus_hub, "_refresh_fun_tab"):
+            self.plus_hub._refresh_fun_tab()
+        self.save_plus_state()
+        return spec
+
+    def play_with_character_image(self) -> dict | None:
+        res = self.meme_engine.pick_play_image(
+            emotion=self.pet_state.emotion,
+            topic_hint=self.activity,
+            pet_name=self.nome,
+            owner_name=self.owner_name(),
+        )
+        if res is None:
+            return None
+        spec, info = res
+        self.present_meme(spec)
+        card = build_image_play_card(self.pet_id, info, owner_name=self.owner_name())
+        self.show_interactive_card(custom_card=card)
+        return {"meme": spec, "card": card}
+
+    def start_character_play(self, category: str | None = None) -> dict | None:
+        play = self.meme_engine.pick_play(category=category, owner_name=self.owner_name())
+        return self.show_interactive_card(custom_card=play)
+
+    def invent_new_play_now(self) -> dict | None:
+        play = self.meme_engine.invent_new_play(owner_name=self.owner_name(), save_to_catalog=True)
+        if self.plus_hub is not None and hasattr(self.plus_hub, "_refresh_fun_tab"):
+            self.plus_hub._refresh_fun_tab()
+        self.save_plus_state()
+        return self.show_interactive_card(custom_card=play)
+
+    def create_custom_play_now(
+        self,
+        title: str,
+        question: str,
+        options: list[str],
+        *,
+        category: str = "play_challenge",
+        correct: str = "",
+    ) -> dict | None:
+        play = self.meme_engine.create_custom_play(
+            title,
+            question,
+            options,
+            category=category,
+            correct=correct,
+        )
+        if play is None:
+            return None
+        if self.plus_hub is not None and hasattr(self.plus_hub, "_refresh_fun_tab"):
+            self.plus_hub._refresh_fun_tab()
+        self.save_plus_state()
+        return self.show_interactive_card(custom_card=play)
+
     def trigger_free_expression_now(self, user_request: str = "", allow_llm: bool = True, user_initiated: bool = True) -> bool:
         direct = bool(user_request) or bool(user_initiated)
 
@@ -1132,6 +1281,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         return self.hybrid_cortex.generate_free_expression_async(
             _emit,
             pet_name=self.nome,
+            pet_id=self.pet_id,
             owner_name=self.owner_name(),
             emotion=self.pet_state.emotion,
             activity=self.activity,

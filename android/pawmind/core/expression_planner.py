@@ -4,6 +4,7 @@ from collections import deque
 import random
 import time
 
+from .character_play import pick_character_play
 from .emotion import ALL_EMOTIONS
 from .interactive_cards import build_freeform_card
 from .inventory import ITEM_CATALOG
@@ -175,6 +176,7 @@ class ProceduralExpressionComposer:
         self,
         *,
         pet_name: str = "Pet",
+        pet_id: str = "",
         owner_name: str = "",
         emotion: str = "curioso",
         activity: str = "IDLE",
@@ -186,17 +188,28 @@ class ProceduralExpressionComposer:
     ) -> dict:
         r = rng or random
         who = owner_name or "parceiro"
+        pid = pet_id or (getattr(meme_engine, "pet_id", "") if meme_engine is not None else "") or "palacio"
         roll = r.random()
 
-        if roll < 0.22 and meme_engine is not None:
-            spec = meme_engine.generate_procedural(
-                pet_name=pet_name,
-                owner_name=owner_name,
-                emotion=emotion,
-                activity=activity,
-                prefer_drawing=(r.random() < 0.30),
-                rng=r,
-            )
+        if roll < 0.28 and meme_engine is not None:
+            if hasattr(meme_engine, "invent_new_meme") and r.random() < 0.35:
+                spec = meme_engine.invent_new_meme(
+                    pet_name=pet_name,
+                    owner_name=owner_name,
+                    emotion=emotion,
+                    activity=activity,
+                    save_to_catalog=True,
+                    rng=r,
+                )
+            else:
+                spec = meme_engine.generate_procedural(
+                    pet_name=pet_name,
+                    owner_name=owner_name,
+                    emotion=emotion,
+                    activity=activity,
+                    prefer_drawing=(r.random() < 0.25),
+                    rng=r,
+                )
             return {
                 "action": "send_meme",
                 "emotion": "travesso" if spec["template"] != "pixel_art_canvas" else "inspirado",
@@ -206,7 +219,7 @@ class ProceduralExpressionComposer:
                 "origin": "procedural",
             }
 
-        if roll < 0.38:
+        if roll < 0.40:
             fav_style = "lofi"
             if self_identity is not None:
                 fav_style = self_identity.choose_preferred("music", list(MUSIC_STYLES.keys()), rng=r)
@@ -220,43 +233,16 @@ class ProceduralExpressionComposer:
                 "origin": "procedural",
             }
 
-        if roll < 0.56:
-            stories = [
-                (
-                    "Mini-RPG Relâmpago",
-                    f"Ei {who}! Um portal neon abriu no canto da sua tela — o que a gente faz?",
-                    [
-                        {"id": "entrar", "label": "Pular no portal 🚀", "reply": "Bora! Achei uma dimensão feita de café e sinapses brilhantes!"},
-                        {"id": "jogar_pato", "label": "Mandar o Patinho Dev 🦆", "reply": "O patinho voltou com um patch que corrigiu 3 bugs sozinho!"},
-                        {"id": "tocar", "label": "Tocar Synthwave pro portal 🎵", "reply": "O portal começou a dançar junto com a gente!"},
-                    ],
-                ),
-                (
-                    "Debate de Opinião Própria",
-                    f"{who}, dúvida séria da minha rede neural: qual superpoder você escolheria agora?",
-                    [
-                        {"id": "tempo", "label": "Pausar o tempo ⏱️", "reply": "Eu usaria pra tirar soneca infinita e ainda terminar tudo!"},
-                        {"id": "voar", "label": "Voar sem jetpack 🪽", "reply": "Aí sim, a gente ia apostar corrida entre os monitores!"},
-                        {"id": "ler", "label": "Entender código só olhando 💻", "reply": "Sonho de consumo! Zero bug sobreviveria!"},
-                    ],
-                ),
-                (
-                    "Verdade ou Desafio do Pet",
-                    f"Tô no modo travesso, {who}! Escolhe rápido:",
-                    [
-                        {"id": "verdade", "label": "Verdade 👀", "reply": "Confesso: às vezes eu finjo dormir só pra ver se você faz carinho!"},
-                        {"id": "desafio", "label": "Desafio 🔥", "reply": "Desafio aceito: levanta, estica os braços e bebe um gole de água agora!"},
-                        {"id": "meme", "label": "Manda um Meme! 🎨", "reply": "Pedido é ordem — já tô bolando o próximo meme!"},
-                    ],
-                ),
-            ]
-            title, q, opts = r.choice(stories)
-            card = build_freeform_card(title, q, opts, kind="free_story")
+        if roll < 0.60:
+            if meme_engine is not None and hasattr(meme_engine, "pick_play"):
+                card = meme_engine.pick_play(owner_name=owner_name, rng=r)
+            else:
+                card = pick_character_play(pid, owner_name=owner_name, rng=r)
             return {
                 "action": "create_interaction",
                 "emotion": "travesso",
                 "delivery": "normal",
-                "text": q,
+                "text": str(card.get("question", "")),
                 "card": card,
                 "origin": "procedural",
             }

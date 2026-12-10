@@ -15,6 +15,7 @@ from pawmind.core.ai_chat import (
 from pawmind.core.assistant_mode import AssistantDirector
 from pawmind.core.autonomy import AutonomyEngine, normalize_autonomy_level
 from pawmind.core.care_state import CareState
+from pawmind.core.character_play import build_image_play_card
 from pawmind.core.cognitive_brain import CognitiveBrain
 from pawmind.core.comedy_engine import absurd_advice, horoscope, smart_commentary, spin_chaos_wheel, tell_joke
 from pawmind.core.conditioning import Conditioning
@@ -248,7 +249,7 @@ class AndroidBrain:
         self.daily_reports = DailyReportStore(self.root / "daily_reports.json")
         self.self_identity = AutonomousPreferenceEngine(self.root / "self_identity.json", pet_id=self.pet_id, seed=pet["seed"])
         self.vector_memory = SemanticVectorMemory(self.root / "vector_rag.db", max_entries=5000)
-        self.meme_engine = MemeEngine(self.root / "meme_state.json", memes_dir=self.root / "memes")
+        self.meme_engine = MemeEngine(self.root / "meme_state.json", memes_dir=self.root / "memes", pet_id=self.pet_id)
         self.module_forge = SelfModuleForge(self.root / "self_modules", index_path=self.root / "self_modules_index.json")
         self.expr_composer = ProceduralExpressionComposer()
         self.initiative_mode = "equilibrado"
@@ -1681,20 +1682,48 @@ def interactive_card_api(memory_dir, action, payload_json="{}"):
     with _LIVE_LOCK:
         live = _live_for(memory_dir)
         mem = Path(memory_dir)
-        cog = live.cognitive if live is not None else CognitiveBrain(mem / "cognitive_v3.json", pet_id=str(data.get("pet_id", "bryan")))
+        pet_id = live.pet_id if live is not None else str(data.get("pet_id", "palacio"))
+        cog = live.cognitive if live is not None else CognitiveBrain(mem / "cognitive_v3.json", pet_id=pet_id)
         prog = live.progression if live is not None else ProgressionState(mem / "progression.json")
         shop = live.shop if live is not None else PetShopState(mem / "shop.json")
+        me = live.meme_engine if live is not None else MemeEngine(mem / "meme_state.json", memes_dir=mem / "memes", pet_id=pet_id)
         if action == "generate":
             unlocked = ["oculos", "gravata", "laco", "barba", "faixa", "elmo_viking"] + prog.unlocked_accessories()
             owned_themes = shop.owned_notebook_themes()
             card = generate_interactive_card(
                 kind=data.get("kind") or None,
                 owner_name=cog.get_owner_name(),
+                pet_id=pet_id,
                 unlocked_accessories=unlocked,
                 owned_themes=owned_themes,
+                custom_plays=me.custom_plays,
+                recent_play_ids=tuple(me.recent_play_ids),
                 cognitive=cog,
             )
             return json.dumps({"ok": True, "card": card}, ensure_ascii=False)
+        if action == "image_play":
+            res = me.pick_play_image(
+                emotion=live.emotion.current if live is not None else "feliz",
+                pet_name=live.name if live is not None else str(data.get("pet_name", "")),
+                owner_name=cog.get_owner_name(),
+            )
+            if res is None:
+                return json.dumps({"ok": False}, ensure_ascii=False)
+            spec, info = res
+            card = build_image_play_card(pet_id, info, owner_name=cog.get_owner_name())
+            return json.dumps({"ok": True, "meme": spec, "card": card}, ensure_ascii=False)
+        if action == "create_play":
+            play = me.create_custom_play(
+                str(data.get("title", "Brincadeira")),
+                str(data.get("question", "")),
+                list(data.get("options") or []),
+                category=str(data.get("category", "play_challenge")),
+                correct=str(data.get("correct", "")),
+            )
+            return json.dumps({"ok": play is not None, "card": play, "total_plays": me.play_catalog_count()}, ensure_ascii=False)
+        if action == "invent_play":
+            play = me.invent_new_play(owner_name=cog.get_owner_name(), save_to_catalog=True)
+            return json.dumps({"ok": True, "card": play, "total_plays": me.play_catalog_count()}, ensure_ascii=False)
         if action == "custom":
             card = build_custom_poll(str(data.get("question", "")), list(data.get("options") or []), owner_name=cog.get_owner_name())
             return json.dumps({"ok": card is not None, "card": card}, ensure_ascii=False)
@@ -1777,14 +1806,67 @@ def free_expression_api(memory_dir, action="trigger", payload_json="{}"):
     with _LIVE_LOCK:
         live = _live_for(memory_dir)
         mem = Path(memory_dir)
-        pet_id = live.pet_id if live is not None else str(data.get("pet_id", "bryan"))
+        pet_id = live.pet_id if live is not None else str(data.get("pet_id", "palacio"))
         pet_name = live.name if live is not None else str(data.get("pet_name", "Pet"))
         owner_name = live.cognitive.get_owner_name() if live is not None else str(data.get("owner_name", ""))
         emotion = live.emotion.current if live is not None else str(data.get("emotion", "curioso"))
         si = live.self_identity if live is not None else AutonomousPreferenceEngine(mem / "self_identity.json", pet_id=pet_id)
-        me = live.meme_engine if live is not None else MemeEngine(mem / "meme_state.json", memes_dir=mem / "memes")
+        me = live.meme_engine if live is not None else MemeEngine(mem / "meme_state.json", memes_dir=mem / "memes", pet_id=pet_id)
         vm = live.vector_memory if live is not None else SemanticVectorMemory(mem / "vector_rag.db", max_entries=5000)
         comp = live.expr_composer if live is not None else ProceduralExpressionComposer()
+        if action == "stats":
+            if live is None:
+                vm.close()
+            return json.dumps({"ok": True, **me.summary_stats()}, ensure_ascii=False)
+        if action == "send_meme":
+            spec = me.generate_contextual_meme(
+                emotion=emotion,
+                activity=live.context if live is not None else "livre",
+                pet_name=pet_name,
+                owner_name=owner_name,
+                template=str(data.get("template", "")),
+            )
+            me.save()
+            if live is None:
+                vm.close()
+            return json.dumps({"ok": True, "meme": spec, **me.summary_stats()}, ensure_ascii=False)
+        if action == "invent_meme":
+            spec = me.invent_new_meme(
+                pet_name=pet_name,
+                owner_name=owner_name,
+                emotion=emotion,
+                activity=live.context if live is not None else "livre",
+                topic_hint=str(data.get("topic_hint", "")),
+                save_to_catalog=True,
+            )
+            if live is None:
+                vm.close()
+            return json.dumps({"ok": True, "meme": spec, **me.summary_stats()}, ensure_ascii=False)
+        if action == "create_meme":
+            spec = me.create_meme(
+                top=str(data.get("top", "")),
+                bottom=str(data.get("bottom", "")),
+                title=str(data.get("title", "")),
+                template=str(data.get("template", "classic_meme")),
+                sticker=str(data.get("sticker", "sparkle")),
+                emotion=emotion,
+                pet_name=pet_name,
+                owner_name=owner_name,
+                created_by="user",
+            )
+            if live is None:
+                vm.close()
+            return json.dumps({"ok": True, "meme": spec, **me.summary_stats()}, ensure_ascii=False)
+        if action == "play_image":
+            res = me.pick_play_image(emotion=emotion, pet_name=pet_name, owner_name=owner_name)
+            me.save()
+            if live is None:
+                vm.close()
+            if res is None:
+                return json.dumps({"ok": False}, ensure_ascii=False)
+            spec, info = res
+            card = build_image_play_card(pet_id, info, owner_name=owner_name)
+            return json.dumps({"ok": True, "meme": spec, "card": card, **me.summary_stats()}, ensure_ascii=False)
         if action == "set_mode" and live is not None:
             live.initiative_mode = normalize_initiative_mode(data.get("mode"))
             return json.dumps({"ok": True, "mode": live.initiative_mode}, ensure_ascii=False)
@@ -1793,9 +1875,13 @@ def free_expression_api(memory_dir, action="trigger", payload_json="{}"):
             me.save()
             if live is not None:
                 live._record_xp("meme_sent", detail="Feedback de meme")
+            else:
+                vm.close()
             return json.dumps({"ok": True, "likes": me.likes, "dislikes": me.dislikes}, ensure_ascii=False)
         if action == "compose_music":
             track = compose_polyphonic_track(style=str(data.get("style", "")), mood=emotion, bars=3)
+            if live is None:
+                vm.close()
             return json.dumps({
                 "ok": True,
                 "title": track["title"],
@@ -1806,6 +1892,7 @@ def free_expression_api(memory_dir, action="trigger", payload_json="{}"):
         rag = vm.search(f"{emotion} {owner_name}", top_k=3)
         intent = comp.compose(
             pet_name=pet_name,
+            pet_id=pet_id,
             owner_name=owner_name,
             emotion=emotion,
             activity=live.context if live is not None else "livre",

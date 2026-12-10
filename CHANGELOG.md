@@ -2,6 +2,20 @@
 
 Todas as mudanças notáveis do **PawMind** são documentadas neste arquivo.
 
+## [1.2.0] — 2026-12-10
+
+### Adicionado (200+ Memes, 100 Imagens & 100+ Brincadeiras Personalizadas por Personagem + Criação Ilimitada)
+- **206 Memes Personalizados Únicos por Personagem (`1.030` no total, zero repetição entre mascotes):**
+  - Novo módulo compartilhado `core/character_memes.py` com bancos 100% escritos sob medida para a personalidade, gostos e bordões de **Palacio Corleone**, **Lupy**, **Dokkie**, **Delphy** e **Luke** em todos os 10 templates (`classic_meme`, `breaking_news`, `two_panel_comic`, `fake_chart`, `certificate`, `rpg_card`, `bsod_humor`, `motivational_chaos`, `pixel_art_canvas` com 10 pixel-arts exclusivos por mascote e `vector_doodle` com 10 desenhos vetoriais exclusivos por mascote).
+- **100 Imagens Visuais Exclusivas Iniciais por Personagem (`500` imagens `.webp` no PC e Android):**
+  - Gerador dedicado (`tools/generate_character_image_packs.py`) cria 100 cards visuais `320×240` `.webp` por personagem (`10` pastas de emoção × `10` imagens: `feliz`, `travesso`, `curioso`, `empolgado`, `inspirado`, `bravo`, `triste`, `sarcastico`, `dormindo` e `trabalho`) com a arte furry de corpo inteiro, poses/expressões dinâmicas e legendas próprias, empacotados em `desktop/pets/<id>/memes/` e `android/pets/<id>/memes/` (verificados no APK e no executável).
+- **105 Brincadeiras Interativas Personalizadas por Personagem (`525` no total) + Brincadeira com Imagens:**
+  - Novo módulo compartilhado `core/character_play.py` com 8 categorias exclusivas (`riddle`, `would_you_rather`, `play_challenge`, `mini_rpg`, `truth_or_dare`, `character_quiz`, `character_debate`, `treasure_hunt`) + novo modo visual `image_play` que usa as 100 imagens personalizadas para brincar com o usuário, acionando dança, fogos, jetpack, bolinha, bolhas, desenhos, música e memes ao vivo.
+- **Criação Ilimitada de Novos Memes e Brincadeiras (Autônoma + Manual):**
+  - `MemeEngine.invent_new_meme()`, `MemeEngine.create_meme()`, `MemeEngine.invent_new_play()` e `MemeEngine.create_custom_play()` permitem que tanto o próprio mascote (autonomamente e via Córtex Híbrido/LLM) quanto o usuário criem e salvem memes e brincadeiras extras sem limite no armazenamento local (`meme_state.json` v2 — jamais enviado ao Git).
+- **Interface Renovada no PC e Paridade no Android:**
+  - `PetMemeCard` atualizado com avatar furry do personagem e botões rápidos **`🎲 Outro`** e **`✨ Inventar Novo`**; aba **Diversão & Comédia** (`tab_fun.py`) com contadores ao vivo e diálogos **`Criar Meu Meme 🛠️`** e **`Criar Brincadeira ➕`**; atalhos rápidos no menu de contexto do mascote (`interacao.py`); `PetMemeOverlay.java` no Android atualizado para renderizar imagens `.webp` direto dos assets do APK e novas ações em `free_expression_api` / `interactive_card_api`.
+
 ## [1.1.1] — 2026-12-10
 
 ### Corrigido (Fim dos Travamentos & Otimização de Performance PC + Android)

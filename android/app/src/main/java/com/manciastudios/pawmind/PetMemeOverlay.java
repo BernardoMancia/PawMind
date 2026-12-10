@@ -1,6 +1,8 @@
 package com.manciastudios.pawmind;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
@@ -10,8 +12,11 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.io.File;
+import java.io.InputStream;
 import org.json.JSONObject;
 
 public final class PetMemeOverlay {
@@ -56,6 +61,21 @@ public final class PetMemeOverlay {
         title.setTextColor(Color.parseColor("#b9f6ca"));
         title.setTextSize(13f);
         box.addView(title);
+
+        Bitmap bmp = loadMemeBitmap(spec);
+        if (bmp != null) {
+            ImageView iv = new ImageView(ctx);
+            iv.setImageBitmap(bmp);
+            iv.setAdjustViewBounds(true);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    Design.dp(ctx, 178)
+            );
+            ivLp.topMargin = Design.dp(ctx, 6);
+            ivLp.bottomMargin = Design.dp(ctx, 6);
+            box.addView(iv, ivLp);
+        }
 
         String topTxt = spec.optString("top", "");
         if (!topTxt.isEmpty()) {
@@ -125,6 +145,26 @@ public final class PetMemeOverlay {
         } catch (Throwable ignored) {
             rootView = null;
         }
+    }
+
+    private Bitmap loadMemeBitmap(JSONObject spec) {
+        String assetPath = spec.optString("asset_image", "");
+        if (!assetPath.isEmpty()) {
+            try (InputStream is = ctx.getAssets().open(assetPath)) {
+                Bitmap b = BitmapFactory.decodeStream(is);
+                if (b != null) return b;
+            } catch (Throwable ignored) {}
+        }
+        String filePath = spec.optString("image_path", "");
+        if (!filePath.isEmpty()) {
+            File f = new File(filePath);
+            if (f.isFile()) {
+                try {
+                    return BitmapFactory.decodeFile(f.getAbsolutePath());
+                } catch (Throwable ignored) {}
+            }
+        }
+        return null;
     }
 
     public void dismiss(boolean notify) {

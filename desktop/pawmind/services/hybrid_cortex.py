@@ -104,6 +104,7 @@ class HybridCortexService:
         self,
         *,
         pet_name: str,
+        pet_id: str = "",
         owner_name: str = "",
         emotion: str = "curioso",
         activity: str = "IDLE",
@@ -149,12 +150,26 @@ class HybridCortexService:
                 )
             parsed = parse_unscripted_intent(raw, pet_name=pet_name, fallback_emotion=emotion)
             if parsed is not None:
+                if parsed.get("action") == "send_meme" and self.meme_engine is not None and hasattr(self.meme_engine, "create_meme"):
+                    parsed["meme_spec"] = self.meme_engine.create_meme(
+                        template=str(parsed.get("template", "classic_meme")),
+                        title=str(parsed.get("title", f"Meme de {pet_name}")),
+                        top=str(parsed.get("top", parsed.get("text", ""))),
+                        bottom=str(parsed.get("bottom", "")),
+                        sticker=str(parsed.get("sticker", "sparkle")),
+                        bars=parsed.get("bars"),
+                        emotion=str(parsed.get("emotion", emotion)),
+                        pet_name=pet_name,
+                        owner_name=owner_name,
+                        created_by="llm",
+                    )
                 self.composer.recent_signatures.append(f"{parsed['action']}:{parsed.get('text', '')[:32]}")
                 self.last_intent = parsed
                 return parsed
 
         fallback = self.composer.compose(
             pet_name=pet_name,
+            pet_id=pet_id or (getattr(self.meme_engine, "pet_id", "") if self.meme_engine is not None else ""),
             owner_name=owner_name,
             emotion=emotion,
             activity=activity,

@@ -9,19 +9,30 @@ from PySide6.QtGui import QColor, QFont, QLinearGradient, QMovie, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..body.pet import overlay_flags, set_no_activate
+from ..body.pet_art import load_pet_art
 from ..core.screens import screen_for_point
 
 
 class _MemeVisualCanvas(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, art_dir: Path | None = None, pet_id: str = "palacio"):
         super().__init__(parent)
         self._spec: dict = {}
         self._pixmap: QPixmap | None = None
         self._movie: QMovie | None = None
-        self.setFixedSize(292, 196)
+        self._art_dir = Path(art_dir) if art_dir is not None else None
+        self._pet_id = str(pet_id or "palacio").strip().lower()
+        self._avatar: QPixmap | None = None
+        self.setFixedSize(304, 212)
+
+    def _refresh_avatar(self, pid: str):
+        clean = str(pid or self._pet_id or "palacio").strip().lower()
+        if clean != self._pet_id or self._avatar is None:
+            self._pet_id = clean
+            self._avatar = load_pet_art(clean, art_dir=self._art_dir, size=56)
 
     def set_spec(self, spec: dict):
         self._spec = dict(spec or {})
+        self._refresh_avatar(str(self._spec.get("pet_id") or self._pet_id))
         self._pixmap = None
         if self._movie is not None:
             try:
@@ -34,7 +45,7 @@ class _MemeVisualCanvas(QWidget):
             if img_path.lower().endswith(".gif"):
                 mv = QMovie(img_path)
                 if mv.isValid():
-                    mv.setScaledSize(QSize(276, 150))
+                    mv.setScaledSize(QSize(288, 178))
                     mv.frameChanged.connect(self.update)
                     mv.start()
                     self._movie = mv
@@ -79,16 +90,10 @@ class _MemeVisualCanvas(QWidget):
         if tpl == "local_image" and (self._movie is not None or self._pixmap is not None):
             pm = self._movie.currentPixmap() if self._movie is not None else self._pixmap
             if pm is not None and not pm.isNull():
-                scaled = pm.scaled(int(w - 16), int(h - 52), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                scaled = pm.scaled(int(w - 10), int(h - 10), Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 ix = (w - scaled.width()) / 2.0
-                iy = 24.0 + (h - 52.0 - scaled.height()) / 2.0
+                iy = (h - scaled.height()) / 2.0
                 p.drawPixmap(int(ix), int(iy), scaled)
-            p.setPen(QColor("#ffffff"))
-            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            if top:
-                p.drawText(QRectF(8, 3, w - 16, 20), Qt.AlignCenter, top[:60])
-            if bottom:
-                p.drawText(QRectF(8, h - 24, w - 16, 20), Qt.AlignCenter, bottom[:64])
             p.end()
             return
 
@@ -211,7 +216,10 @@ class _MemeVisualCanvas(QWidget):
             p.drawText(QRectF(0, 62, w, 58), Qt.AlignCenter, emoji)
             p.setPen(QColor("#e8f5e9"))
             p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-            p.drawText(QRectF(12, 126, w - 24, 62), Qt.AlignCenter | Qt.TextWordWrap, bottom)
+            p.drawText(QRectF(12, 126, w - 24, 74), Qt.AlignCenter | Qt.TextWordWrap, bottom)
+        if self._avatar is not None and not self._avatar.isNull() and tpl not in ("local_image", "two_panel_comic", "fake_chart"):
+            av = self._avatar.scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            p.drawPixmap(int(w - av.width() - 8), int(h - av.height() - 6), av)
         p.end()
 
 
@@ -219,8 +227,10 @@ class PetMemeCard(QWidget):
     feedback_given = Signal(dict, bool)
     saved_png = Signal(str)
     closed = Signal(dict)
+    create_new_requested = Signal()
+    next_meme_requested = Signal()
 
-    def __init__(self, save_dir: Path | None = None):
+    def __init__(self, save_dir: Path | None = None, art_dir: Path | None = None, pet_id: str = "palacio"):
         super().__init__(None, overlay_flags())
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -249,7 +259,7 @@ class PetMemeCard(QWidget):
         hdr.addWidget(b_close)
         fl.addLayout(hdr)
 
-        self._canvas = _MemeVisualCanvas(self._frame)
+        self._canvas = _MemeVisualCanvas(self._frame, art_dir=art_dir, pet_id=pet_id)
         fl.addWidget(self._canvas)
 
         btns = QHBoxLayout()
@@ -257,12 +267,21 @@ class PetMemeCard(QWidget):
         b_like.clicked.connect(lambda: self._on_feedback(True))
         b_nope = QPushButton("👎 Meh")
         b_nope.clicked.connect(lambda: self._on_feedback(False))
-        b_save = QPushButton("💾 Salvar PNG")
+        b_save = QPushButton("💾 Salvar")
         b_save.clicked.connect(self._on_save_png)
         btns.addWidget(b_like)
         btns.addWidget(b_nope)
         btns.addWidget(b_save)
         fl.addLayout(btns)
+
+        btns2 = QHBoxLayout()
+        b_next = QPushButton("🎲 Outro")
+        b_next.clicked.connect(self.next_meme_requested.emit)
+        b_new = QPushButton("✨ Inventar Novo")
+        b_new.clicked.connect(self.create_new_requested.emit)
+        btns2.addWidget(b_next)
+        btns2.addWidget(b_new)
+        fl.addLayout(btns2)
 
         outer.addWidget(self._frame)
         self.setStyleSheet(
@@ -271,7 +290,7 @@ class PetMemeCard(QWidget):
             "QPushButton { background: #1d3126; color: #effaf2; border: 1px solid #356348; border-radius: 7px; padding: 4px 8px; font-size: 11px; font-weight: 600; }"
             "QPushButton:hover { background: #69f0ae; color: #0c1710; }"
         )
-        self.setFixedWidth(322)
+        self.setFixedWidth(334)
         self.hide()
 
     def showEvent(self, event):

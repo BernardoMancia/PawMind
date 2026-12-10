@@ -114,7 +114,7 @@ def syncBrain = tasks.register('syncBrain', Sync) {
         include 'core/cognitive_brain.py', 'core/cognitive_v6_layers.py', 'core/cognitive_v7_layers.py', 'core/comedy_engine.py', 'core/minigames.py'
         include 'core/inventory.py', 'core/shop.py', 'core/news_radar.py', 'core/pet_computer.py'
         include 'core/autonomy.py', 'core/interactive_cards.py'
-        include 'core/music_composer.py', 'core/meme_engine.py', 'core/self_identity.py'
+        include 'core/music_composer.py', 'core/character_memes.py', 'core/character_play.py', 'core/meme_engine.py', 'core/self_identity.py'
         include 'core/vector_memory.py', 'core/self_module_forge.py', 'core/expression_planner.py'
         include 'core/reminders.py', 'core/assistant_mode.py'
         include 'ajustes.py'
@@ -133,6 +133,7 @@ def syncPetAssets = tasks.register('syncPetAssets', Sync) {
     from(rootProject.file('pets')) {
         into 'pets'
         include '*.json'
+        include '*/memes/**/*.webp'
     }
     into generatedAssetsDir
 }
@@ -192,6 +193,12 @@ def verifyApkPayload = { File apk, List<String> expectedAbis ->
             def definition = new groovy.json.JsonSlurper().parse(zip.getInputStream(zip.getEntry("assets/pets/${id}.json")))
             if (!definition.nome || !(definition.seed instanceof Number) || !seeds.add(definition.seed)) {
                 throw new GradleException("Invalid or duplicated character definition: $id")
+            }
+            def memeCount = zip.entries().toList().count { e ->
+                e.name.startsWith("assets/pets/${id}/memes/") && e.name.endsWith('.webp')
+            }
+            if (memeCount < 100) {
+                throw new GradleException("Expected >=100 meme images for ${id} in ${apk.name}, found ${memeCount}")
             }
         }
         logger.lifecycle("PawMind v${appVersion} APK payload verified (${apk.name}): abis=${expectedAbis.join(',')}")

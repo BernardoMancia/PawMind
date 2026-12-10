@@ -129,6 +129,10 @@ class InteracaoMixin:
         menu.addSeparator()
 
         sub_play = menu.addMenu(ic("fun"), "Brincar, Enquetes & Animações")
+        add(sub_play, f"Mandar Meme de {self.nome} (200+)", lambda: self.send_character_meme(), True, "fun")
+        add(sub_play, "Inventar Novo Meme Agora ✨", lambda: self.invent_new_meme_now(), True, "studio")
+        add(sub_play, "Brincar com Imagem (100+) 🖼️", lambda: self.play_with_character_image(), True, "vision")
+        add(sub_play, f"Nova Brincadeira de {self.nome} (100+)", lambda: self.start_character_play(), True, "chat")
         add(sub_play, "Criar Enquete / Desafio na Tela!", lambda: self.show_interactive_card(), True, "chat")
         sub_play.addSeparator()
         add(sub_play, "Jogar bolinha perto dele", self.menu_place_ball, perms["bolinha"], "ball")
