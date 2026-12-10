@@ -105,7 +105,7 @@ def capture_all():
 
         p1.setPen(QColor("#94a3b8"))
         p1.setFont(QFont("Segoe UI", 10, QFont.Medium))
-        p1.drawText(QRectF(24, 496, 912, 28), Qt.AlignLeft | Qt.AlignVCenter, "PawMind v1.0.0 · Palacio Corleone (Mascote Furry Orgânico + Balão de Assistente + Jetpack)")
+        p1.drawText(QRectF(24, 496, 912, 28), Qt.AlignLeft | Qt.AlignVCenter, f"PawMind v{config.APP_VERSAO} · Palacio Corleone (Mascote Furry Orgânico + Balão de Assistente + Jetpack)")
         p1.end()
         shot1.save(str(OUT_DIR / "01-mascote-furry-palacio.png"))
 

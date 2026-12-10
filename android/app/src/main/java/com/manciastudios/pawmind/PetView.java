@@ -1366,6 +1366,368 @@ public class PetView extends View {
         return Color.parseColor("#1f242c");
     }
 
+    private float[] furryMouthRig(String id) {
+        if ("palacio".equals(id)) return new float[]{7.67f, 10.24f, 5.67f, 3.28f, 13.70f, 15.09f, 9.14f, 3.46f, -999f, 0f};
+        if ("lupy".equals(id)) return new float[]{9.86f, 9.69f, 6.22f, 5.20f, 17.91f, 14.81f, 7.68f, 5.84f, -999f, 1f};
+        if ("dokkie".equals(id)) return new float[]{13.15f, 11.70f, 8.59f, 6.21f, 26.32f, 18.74f, 10.42f, 7.85f, -999f, 1f};
+        if ("delphy".equals(id)) return new float[]{21.20f, 8.96f, 4.94f, 17.73f, 26.69f, 13.53f, 7.86f, 18.27f, -999f, 0f};
+        if ("luke".equals(id)) return new float[]{10.41f, 8.96f, 4.57f, 9.31f, 17.36f, 9.69f, 7.13f, -999f, 9.31f, 1f};
+        return new float[]{13.50f, 10.20f, 6.40f, 10.50f, 22.50f, 13.00f, 9.50f, -999f, -999f, 0f};
+    }
+
+    private int furryMuzzleColor(String id) {
+        if ("palacio".equals(id)) return Color.parseColor("#ece8dd");
+        if ("lupy".equals(id)) return Color.parseColor("#ece9da");
+        if ("dokkie".equals(id)) return Color.parseColor("#f8f7f2");
+        if ("delphy".equals(id)) return Color.parseColor("#f5ebd4");
+        if ("luke".equals(id)) return Color.parseColor("#e9f6fc");
+        return Color.parseColor("#f5efe6");
+    }
+
+    private void maskFurryMouth(Canvas c, float[] mr, int muzzleColor, boolean hideCorners) {
+        float y0 = mr[3], y1 = mr[4], rxt = mr[5], rxb = mr[6], snoutTop = mr[8];
+        float ym = y0 + (y1 - y0) * .45f;
+        lidPath.reset();
+        lidPath.moveTo(-rxt, y0 + 1.1f);
+        lidPath.quadTo(0f, y0 - .75f, rxt, y0 + 1.1f);
+        lidPath.cubicTo(rxt * .96f, ym + 1.4f, rxb * 1.06f, y1 - 1.4f, rxb * .72f, y1);
+        lidPath.quadTo(0f, y1 + .95f, -rxb * .72f, y1);
+        lidPath.cubicTo(-rxb * 1.06f, y1 - 1.4f, -rxt * .96f, ym + 1.4f, -rxt, y0 + 1.1f);
+        lidPath.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(muzzleColor);
+        c.drawPath(lidPath, p);
+        if (snoutTop > -900f) {
+            lidPath.reset();
+            lidPath.moveTo(-rxt * 1.10f, snoutTop - 1.45f);
+            lidPath.quadTo(0f, snoutTop + 1.65f, rxt * 1.10f, snoutTop - 1.45f);
+            lidPath.lineTo(rxt * .96f, snoutTop - 2.95f);
+            lidPath.quadTo(0f, snoutTop - .55f, -rxt * .96f, snoutTop - 2.95f);
+            lidPath.close();
+            p.setColor(Color.parseColor("#39b8f2"));
+            c.drawPath(lidPath, p);
+            if (hideCorners) {
+                p.setColor(muzzleColor);
+                c.drawOval(-12.8f - 2.1f, snoutTop - 2.4f - 1.65f, -12.8f + 2.1f, snoutTop - 2.4f + 1.65f, p);
+                c.drawOval(12.8f - 2.1f, snoutTop - 2.4f - 1.65f, 12.8f + 2.1f, snoutTop - 2.4f + 1.65f, p);
+            }
+        }
+    }
+
+    private void drawFurryPhiltrum(Canvas c, float[] mr, int ink, float lipCenterY) {
+        float py0 = mr[7];
+        if (py0 < -900f || lipCenterY <= py0 + .55f) return;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.6f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(ink);
+        c.drawLine(0f, py0, 0f, lipCenterY, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawFurryUpperLip(Canvas c, float my, float mw, int ink, float lift, float widthScale) {
+        float w = mw * widthScale;
+        cutPath.reset();
+        cutPath.moveTo(-w, my - 1.1f - lift);
+        cutPath.quadTo(-w * .45f, my + 2.0f - lift * .3f, 0f, my - .35f);
+        cutPath.quadTo(w * .45f, my + 2.0f - lift * .3f, w, my - 1.1f - lift);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.9f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setColor(ink);
+        c.drawPath(cutPath, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawOpenFurrySmile(Canvas c, float my, float mw, float depth, int ink, boolean showFangs, boolean useSnoutLip) {
+        float jawW = mw * .84f;
+        float topY = my - .2f;
+        float botY = my + depth;
+        eyePath.reset();
+        if (useSnoutLip) {
+            eyePath.moveTo(-jawW, topY - .75f);
+            eyePath.quadTo(0f, topY + .85f, jawW, topY - .75f);
+        } else {
+            eyePath.moveTo(-jawW, topY - .55f);
+            eyePath.quadTo(-jawW * .44f, topY + 1.65f, 0f, topY - .45f);
+            eyePath.quadTo(jawW * .44f, topY + 1.65f, jawW, topY - .55f);
+        }
+        eyePath.cubicTo(jawW * .86f, botY - depth * .14f, jawW * .42f, botY + .75f, 0f, botY + .75f);
+        eyePath.cubicTo(-jawW * .42f, botY + .75f, -jawW * .86f, botY - depth * .14f, -jawW, useSnoutLip ? topY - .75f : topY - .55f);
+        eyePath.close();
+
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.parseColor("#57232e"));
+        c.drawPath(eyePath, p);
+
+        c.save();
+        c.clipPath(eyePath);
+        if (depth >= 2.5f) {
+            float txr = jawW * .68f;
+            float tyr = Math.max(1.6f, depth * .52f);
+            float tyc = botY - tyr * .32f;
+            p.setColor(Color.parseColor("#ef8c90"));
+            c.drawOval(-txr, tyc - tyr, txr, tyc + tyr, p);
+            p.setColor(Color.parseColor("#f9b7b9"));
+            c.drawOval(-txr * .58f, tyc - tyr * .25f - tyr * .36f, txr * .58f, tyc - tyr * .25f + tyr * .36f, p);
+        }
+        if (showFangs && depth >= 3.8f) {
+            p.setColor(Color.parseColor("#fffdf8"));
+            for (int side : eyeSides) {
+                float fx = side * jawW * .56f;
+                cutPath.reset();
+                cutPath.moveTo(fx - 1.4f, topY + .2f);
+                cutPath.lineTo(fx + 1.4f, topY + .2f);
+                cutPath.lineTo(fx, topY + 2.3f);
+                cutPath.close();
+                c.drawPath(cutPath, p);
+            }
+        }
+        c.restore();
+
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.8f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setColor(ink);
+        c.drawPath(eyePath, p);
+        p.setStyle(Paint.Style.FILL);
+        if (!useSnoutLip) drawFurryUpperLip(c, my, mw, ink, .45f, .96f);
+    }
+
+    private void drawFurryLiveMouth(Canvas c, String id, String emo, boolean happyClosed, float yawnVal, boolean isSpeaking, float speechPhase, int ink) {
+        float[] mr = furryMouthRig(id);
+        float my = mr[0], mw = mr[1], maxOpen = mr[2];
+        boolean useSnoutLip = mr[8] > -900f;
+        boolean hasOpenBase = mr[9] > .5f;
+        int muzzleColor = furryMuzzleColor(id);
+
+        if (yawnVal > .08f) {
+            maskFurryMouth(c, mr, muzzleColor, true);
+            float rxm = Math.min(mw * .52f, 3.1f + 2.0f * yawnVal);
+            float rym = Math.min(maxOpen * .72f, 2.2f + 3.1f * yawnVal);
+            float cy = my + rym * .65f + .55f;
+            eyePath.reset();
+            eyePath.addOval(-rxm, cy - rym, rxm, cy + rym, Path.Direction.CW);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.parseColor("#57232e"));
+            c.drawPath(eyePath, p);
+            c.save();
+            c.clipPath(eyePath);
+            p.setColor(Color.parseColor("#ef8c90"));
+            c.drawOval(-rxm * .72f, cy + rym * .45f - rym * .50f, rxm * .72f, cy + rym * .45f + rym * .50f, p);
+            c.restore();
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.8f);
+            p.setColor(ink);
+            c.drawPath(eyePath, p);
+            p.setStyle(Paint.Style.FILL);
+            return;
+        }
+
+        if (isSpeaking) {
+            float wave = Math.abs((float) Math.sin(speechPhase * 14.0f));
+            maskFurryMouth(c, mr, muzzleColor, true);
+            if (wave < .20f) {
+                drawFurryPhiltrum(c, mr, ink, my + .2f);
+                drawFurryUpperLip(c, my + .55f, mw, ink, .18f, .88f);
+            } else {
+                float norm = (wave - .20f) / .80f;
+                float depth = 2.4f + norm * maxOpen;
+                drawOpenFurrySmile(c, my, mw * (.86f + .14f * norm), depth, ink, norm > .52f, useSnoutLip);
+                drawFurryPhiltrum(c, mr, ink, my - .35f);
+            }
+            return;
+        }
+
+        if (happyClosed) return;
+        if ("observando".equals(emo) || "curioso".equals(emo) || "feliz".equals(emo) || "contente".equals(emo)
+                || "apaixonado".equals(emo) || "orgulhoso".equals(emo) || "inspirado".equals(emo)) {
+            return;
+        }
+
+        if ("empolgado".equals(emo)) {
+            if (hasOpenBase) return;
+            maskFurryMouth(c, mr, muzzleColor, true);
+            drawOpenFurrySmile(c, my, mw * .96f, maxOpen * .88f, ink, true, useSnoutLip);
+            drawFurryPhiltrum(c, mr, ink, my - .35f);
+            return;
+        }
+
+        if ("dormindo".equals(emo)) {
+            if (!hasOpenBase) return;
+            maskFurryMouth(c, mr, muzzleColor, true);
+            drawFurryPhiltrum(c, mr, ink, my + .55f);
+            drawFurryUpperLip(c, my + .90f, mw, ink, 0f, .68f);
+            return;
+        }
+
+        if ("bravo".equals(emo)) {
+            maskFurryMouth(c, mr, muzzleColor, true);
+            float fw = mw * .66f;
+            float fy = my + 2.2f;
+            float fx = fw * .42f;
+            cutPath.reset();
+            cutPath.moveTo(fx - 1.4f, fy + .2f);
+            cutPath.lineTo(fx + 1.4f, fy + .85f);
+            cutPath.lineTo(fx - .1f, fy + 3.1f);
+            cutPath.close();
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.parseColor("#fffdf8"));
+            c.drawPath(cutPath, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.25f);
+            p.setColor(ink);
+            c.drawPath(cutPath, p);
+            cutPath.reset();
+            cutPath.moveTo(-fw, fy + 2.2f);
+            cutPath.quadTo(0f, fy - 2.4f, fw, fy + 2.2f);
+            p.setStrokeWidth(2.0f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            c.drawPath(cutPath, p);
+            p.setStyle(Paint.Style.FILL);
+            return;
+        }
+
+        if ("triste".equals(emo)) {
+            maskFurryMouth(c, mr, muzzleColor, true);
+            float sw = mw * .62f;
+            float sy = my + 2.0f;
+            cutPath.reset();
+            cutPath.moveTo(-sw, sy + 2.4f);
+            cutPath.quadTo(0f, sy - 2.0f, sw, sy + 2.4f);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.9f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(ink);
+            c.drawPath(cutPath, p);
+            p.setStyle(Paint.Style.FILL);
+            return;
+        }
+
+        if ("assustado".equals(emo)) {
+            maskFurryMouth(c, mr, muzzleColor, true);
+            float rxm = Math.min(mw * .38f, 3.5f);
+            float rym = Math.min(maxOpen * .62f, 3.8f);
+            float cy = my + rym * .72f + .55f;
+            eyePath.reset();
+            eyePath.addOval(-rxm, cy - rym, rxm, cy + rym, Path.Direction.CW);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.parseColor("#57232e"));
+            c.drawPath(eyePath, p);
+            c.save();
+            c.clipPath(eyePath);
+            p.setColor(Color.parseColor("#ef8c90"));
+            c.drawOval(-rxm * .72f, cy + rym * .48f - rym * .44f, rxm * .72f, cy + rym * .48f + rym * .44f, p);
+            c.restore();
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.8f);
+            p.setColor(ink);
+            c.drawPath(eyePath, p);
+            p.setStyle(Paint.Style.FILL);
+            return;
+        }
+
+        if ("dramatico".equals(emo) || "drama_morto".equals(emo)) {
+            maskFurryMouth(c, mr, muzzleColor, true);
+            float ww = mw * .68f;
+            float wy = my + 2.0f;
+            if ("drama_morto".equals(emo)) {
+                cutPath.reset();
+                cutPath.moveTo(1.1f, wy + .35f);
+                cutPath.quadTo(1.1f, wy + 5.1f, 4.0f, wy + 4.7f);
+                cutPath.quadTo(6.2f, wy + 4.3f, 5.7f, wy + .35f);
+                cutPath.close();
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(Color.parseColor("#ef8c90"));
+                c.drawPath(cutPath, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(1.4f);
+                p.setColor(ink);
+                c.drawPath(cutPath, p);
+            }
+            cutPath.reset();
+            cutPath.moveTo(-ww, wy + .9f);
+            cutPath.quadTo(-ww * .5f, wy - 1.8f, 0f, wy + .75f);
+            cutPath.quadTo(ww * .5f, wy + 2.9f, ww, wy + .2f);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.9f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(ink);
+            c.drawPath(cutPath, p);
+            p.setStyle(Paint.Style.FILL);
+            return;
+        }
+
+        if ("travesso".equals(emo)) {
+            maskFurryMouth(c, mr, muzzleColor, true);
+            float bw = Math.min(3.5f, mw * .36f);
+            float bh = Math.min(4.2f, maxOpen * .72f);
+            float by0 = my + .75f;
+            cutPath.reset();
+            cutPath.moveTo(-bw, by0);
+            cutPath.quadTo(-bw, by0 + bh, 0f, by0 + bh);
+            cutPath.quadTo(bw, by0 + bh, bw, by0);
+            cutPath.close();
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.parseColor("#ef8c90"));
+            c.drawPath(cutPath, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.5f);
+            p.setColor(ink);
+            c.drawPath(cutPath, p);
+            drawFurryPhiltrum(c, mr, ink, my - .2f);
+            drawFurryUpperLip(c, my + .18f, mw, ink, .72f, .92f);
+            return;
+        }
+
+        if ("sarcastico".equals(emo)) {
+            maskFurryMouth(c, mr, muzzleColor, true);
+            float sw = mw * .68f;
+            float sy = my + 1.65f;
+            cutPath.reset();
+            cutPath.moveTo(-sw * .78f, sy + 1.1f);
+            cutPath.quadTo(sw * .2f, sy + 1.45f, sw, sy - 1.45f);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.9f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(ink);
+            c.drawPath(cutPath, p);
+            p.setStyle(Paint.Style.FILL);
+            return;
+        }
+
+        if ("entediado".equals(emo)) {
+            maskFurryMouth(c, mr, muzzleColor, true);
+            float bw = mw * .58f;
+            float by = my + 1.85f;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.9f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(ink);
+            c.drawLine(-bw, by, bw, by + .35f, p);
+            p.setStyle(Paint.Style.FILL);
+            return;
+        }
+
+        if ("confuso".equals(emo) || "envergonhado".equals(emo)) {
+            maskFurryMouth(c, mr, muzzleColor, true);
+            float cw = mw * .56f;
+            float cy = my + 1.85f;
+            cutPath.reset();
+            cutPath.moveTo(-cw, cy + .55f);
+            cutPath.quadTo(-cw * .42f, cy - 1.45f, 0f, cy + .55f);
+            cutPath.quadTo(cw * .42f, cy + 2.2f, cw, cy - .18f);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.8f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(ink);
+            c.drawPath(cutPath, p);
+            p.setStyle(Paint.Style.FILL);
+        }
+    }
+
     private void drawOrganicFurryVector(Canvas c) {
         int fur = frame;
         int furLight = mix(fur, Color.WHITE, .28f);
@@ -1644,27 +2006,6 @@ public class PetView extends View {
             p.setStyle(Paint.Style.FILL);
         }
 
-        if (yawnVal > .08f) {
-            float rxm = 5f + 3.5f * yawnVal;
-            float rym = 4f + 5.5f * yawnVal;
-            p.setColor(Color.parseColor("#5b1e2c"));
-            c.drawOval(-rxm, my + 2f - rym, rxm, my + 2f + rym, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(2f);
-            p.setColor(lidInk);
-            c.drawOval(-rxm, my + 2f - rym, rxm, my + 2f + rym, p);
-            p.setStyle(Paint.Style.FILL);
-        } else if (isSpeaking) {
-            float openAmt = .28f + .72f * Math.abs((float) Math.sin(speechPhase * 15.5f));
-            float rxm = 6.2f + 2.2f * openAmt;
-            float rym = 2.4f + 5.2f * openAmt;
-            p.setColor(Color.parseColor("#5c1f2e"));
-            c.drawOval(-rxm, my + 1.5f - rym, rxm, my + 1.5f + rym, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(1.9f);
-            p.setColor(lidInk);
-            c.drawOval(-rxm, my + 1.5f - rym, rxm, my + 1.5f + rym, p);
-            p.setStyle(Paint.Style.FILL);
-        }
+        drawFurryLiveMouth(c, id, emo, happyClosed, yawnVal, isSpeaking, speechPhase, lidInk);
     }
 }

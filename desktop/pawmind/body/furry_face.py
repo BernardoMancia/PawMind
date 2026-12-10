@@ -14,7 +14,17 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 19.5,
         "brow_y": -28.0,
         "mouth_x": 0.0,
-        "mouth_y": 8.5,
+        "mouth_y": 6.2,
+        "mouth_w": 11.2,
+        "mouth_max_open": 6.2,
+        "mask_y0": 1.4,
+        "mask_y1": 12.8,
+        "mask_rx_top": 16.5,
+        "mask_rx_bot": 10.0,
+        "philtrum_y0": 1.6,
+        "muzzle_color": "#ece8dd",
+        "has_open_base": False,
+        "snout_top_y": None,
         "cheek_x": 28.0,
         "cheek_y": -3.0,
         "lid_color": "#58534e",
@@ -31,7 +41,17 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 17.5,
         "brow_y": -24.5,
         "mouth_x": 0.0,
-        "mouth_y": 13.0,
+        "mouth_y": 8.6,
+        "mouth_w": 10.6,
+        "mouth_max_open": 6.8,
+        "mask_y0": 3.5,
+        "mask_y1": 17.4,
+        "mask_rx_top": 16.2,
+        "mask_rx_bot": 8.4,
+        "philtrum_y0": 4.2,
+        "muzzle_color": "#ece9da",
+        "has_open_base": True,
+        "snout_top_y": None,
         "cheek_x": 26.5,
         "cheek_y": 2.0,
         "lid_color": "#b9bec1",
@@ -48,7 +68,17 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 18.0,
         "brow_y": -25.5,
         "mouth_x": 0.0,
-        "mouth_y": 16.0,
+        "mouth_y": 12.2,
+        "mouth_w": 12.8,
+        "mouth_max_open": 9.4,
+        "mask_y0": 4.6,
+        "mask_y1": 26.6,
+        "mask_rx_top": 20.5,
+        "mask_rx_bot": 11.4,
+        "philtrum_y0": 6.4,
+        "muzzle_color": "#f8f7f2",
+        "has_open_base": True,
+        "snout_top_y": None,
         "cheek_x": 28.0,
         "cheek_y": 1.0,
         "lid_color": "#f7f6f0",
@@ -65,7 +95,17 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 16.0,
         "brow_y": -10.5,
         "mouth_x": 0.0,
-        "mouth_y": 21.5,
+        "mouth_y": 21.0,
+        "mouth_w": 9.8,
+        "mouth_max_open": 5.4,
+        "mask_y0": 17.2,
+        "mask_y1": 27.0,
+        "mask_rx_top": 14.8,
+        "mask_rx_bot": 8.6,
+        "philtrum_y0": 17.8,
+        "muzzle_color": "#f5ebd4",
+        "has_open_base": False,
+        "snout_top_y": None,
         "cheek_x": 27.5,
         "cheek_y": 11.5,
         "lid_color": "#60656b",
@@ -82,7 +122,18 @@ FURRY_RIGS: dict[str, dict] = {
         "eh": 19.5,
         "brow_y": -26.5,
         "mouth_x": 0.0,
-        "mouth_y": 12.5,
+        "mouth_y": 9.2,
+        "mouth_w": 9.8,
+        "mouth_max_open": 5.0,
+        "mask_y0": 8.0,
+        "mask_y1": 16.8,
+        "mask_rx_top": 10.6,
+        "mask_rx_bot": 7.8,
+        "philtrum_y0": None,
+        "muzzle_color": "#e9f6fc",
+        "has_open_base": True,
+        "snout_top_y": 8.0,
+        "snout_color": "#39b8f2",
         "cheek_x": 27.0,
         "cheek_y": -1.0,
         "lid_color": "#39b9f3",
@@ -101,7 +152,16 @@ DEFAULT_FURRY_RIG: dict = {
     "eh": 17.5,
     "brow_y": -22.5,
     "mouth_x": 0.0,
-    "mouth_y": 13.0,
+    "mouth_y": 13.5,
+    "mouth_w": 10.2,
+    "mouth_max_open": 6.4,
+    "mask_y0": 10.5,
+    "mask_y1": 22.5,
+    "mask_rx_top": 13.0,
+    "mask_rx_bot": 9.5,
+    "muzzle_color": "#f5efe6",
+    "has_open_base": False,
+    "snout_top_y": None,
     "cheek_x": 28.0,
     "cheek_y": 3.0,
     "lid_color": "#7b8a82",
@@ -110,6 +170,16 @@ DEFAULT_FURRY_RIG: dict = {
     "glasses_y": -10.0,
     "collar_y": 32.0,
 }
+
+_NEUTRAL_BASE_EMOTIONS = frozenset({
+    "observando",
+    "curioso",
+    "feliz",
+    "contente",
+    "apaixonado",
+    "orgulhoso",
+    "inspirado",
+})
 
 
 def rig_for_pet(art_id: str | None) -> dict:
@@ -244,45 +314,382 @@ def _draw_brows(p, rig: dict, emotion: str, lid_ink: QColor):
     p.restore()
 
 
-def _draw_live_mouth(p, mx: float, my: float, emotion: str, speaking: bool, speech_phase: float, yawn: float, ink: QColor):
+def _mask_baked_mouth(p, rig: dict, hide_corners: bool = True):
+    mx = float(rig["mouth_x"])
+    y0 = float(rig["mask_y0"])
+    y1 = float(rig["mask_y1"])
+    rxt = float(rig["mask_rx_top"])
+    rxb = float(rig["mask_rx_bot"])
+    ym = y0 + (y1 - y0) * 0.45
+    muzzle = QColor(rig["muzzle_color"])
+
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(muzzle)
+
+    patch = QPainterPath()
+    patch.moveTo(mx - rxt, y0 + 1.2)
+    patch.quadTo(mx, y0 - 0.8, mx + rxt, y0 + 1.2)
+    patch.cubicTo(mx + rxt * 0.96, ym + 1.5, mx + rxb * 1.06, y1 - 1.5, mx + rxb * 0.72, y1)
+    patch.quadTo(mx, y1 + 1.0, mx - rxb * 0.72, y1)
+    patch.cubicTo(mx - rxb * 1.06, y1 - 1.5, mx - rxt * 0.96, ym + 1.5, mx - rxt, y0 + 1.2)
+    patch.closeSubpath()
+    p.drawPath(patch)
+
+    snout_top = rig.get("snout_top_y")
+    if snout_top is not None:
+        snout_col = QColor(rig.get("snout_color", "#39b8f2"))
+        rim = QPainterPath()
+        rim.moveTo(mx - rxt * 1.10, snout_top - 1.6)
+        rim.quadTo(mx, snout_top + 1.8, mx + rxt * 1.10, snout_top - 1.6)
+        rim.lineTo(mx + rxt * 0.96, snout_top - 3.2)
+        rim.quadTo(mx, snout_top - 0.6, mx - rxt * 0.96, snout_top - 3.2)
+        rim.closeSubpath()
+        p.setBrush(snout_col)
+        p.drawPath(rim)
+        if hide_corners:
+            p.setBrush(muzzle)
+            for side in (-1, 1):
+                p.drawEllipse(QPointF(mx + side * 14.0, snout_top - 2.6), 2.3, 1.8)
+
+    p.restore()
+
+
+def _draw_philtrum(p, rig: dict, ink: QColor, lip_center_y: float):
+    py0 = rig.get("philtrum_y0")
+    if py0 is None or lip_center_y <= float(py0) + 0.6:
+        return
+    p.setPen(QPen(ink, 1.7, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(QPointF(float(rig["mouth_x"]), float(py0)), QPointF(float(rig["mouth_x"]), lip_center_y))
+
+
+def _draw_upper_cat_lip(p, mx: float, my: float, mw: float, ink: QColor, lift: float = 0.0, width_scale: float = 1.0):
+    w = mw * width_scale
+    lip = QPainterPath()
+    lip.moveTo(mx - w, my - 1.2 - lift)
+    lip.quadTo(mx - w * 0.45, my + 2.2 - lift * 0.3, mx, my - 0.4)
+    lip.quadTo(mx + w * 0.45, my + 2.2 - lift * 0.3, mx + w, my - 1.2 - lift)
+    p.setPen(QPen(ink, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(lip)
+
+
+def _draw_open_furry_smile(
+    p,
+    mx: float,
+    my: float,
+    mw: float,
+    depth: float,
+    ink: QColor,
+    *,
+    show_fangs: bool = False,
+    tongue_scale: float = 1.0,
+    use_snout_lip: bool = False,
+):
+    jaw_w = mw * 0.84
+    top_y = my - 0.2
+    bot_y = my + depth
+
+    cavity = QPainterPath()
+    if use_snout_lip:
+        cavity.moveTo(mx - jaw_w, top_y - 0.8)
+        cavity.quadTo(mx, top_y + 0.9, mx + jaw_w, top_y - 0.8)
+    else:
+        cavity.moveTo(mx - jaw_w, top_y - 0.6)
+        cavity.quadTo(mx - jaw_w * 0.44, top_y + 1.8, mx, top_y - 0.5)
+        cavity.quadTo(mx + jaw_w * 0.44, top_y + 1.8, mx + jaw_w, top_y - 0.6)
+    cavity.cubicTo(
+        mx + jaw_w * 0.86,
+        bot_y - depth * 0.14,
+        mx + jaw_w * 0.42,
+        bot_y + 0.8,
+        mx,
+        bot_y + 0.8,
+    )
+    cavity.cubicTo(
+        mx - jaw_w * 0.42,
+        bot_y + 0.8,
+        mx - jaw_w * 0.86,
+        bot_y - depth * 0.14,
+        mx - jaw_w,
+        top_y - 0.6,
+    )
+    cavity.closeSubpath()
+
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#57232e"))
+    p.drawPath(cavity)
+
+    p.save()
+    p.setClipPath(cavity)
+    if depth >= 2.8:
+        tx_r = jaw_w * 0.68 * tongue_scale
+        ty_r = max(1.8, depth * 0.52 * tongue_scale)
+        ty_c = bot_y - ty_r * 0.32
+        p.setBrush(QColor("#ef8c90"))
+        p.drawEllipse(QPointF(mx, ty_c), tx_r, ty_r)
+        p.setBrush(QColor("#f9b7b9"))
+        p.drawEllipse(QPointF(mx, ty_c - ty_r * 0.25), tx_r * 0.58, ty_r * 0.36)
+    if show_fangs and depth >= 4.2:
+        p.setBrush(QColor("#fffdf8"))
+        for side in (-1, 1):
+            fx = mx + side * (jaw_w * 0.56)
+            fang = QPainterPath()
+            fang.moveTo(fx - 1.5, top_y + 0.2)
+            fang.lineTo(fx + 1.5, top_y + 0.2)
+            fang.lineTo(fx, top_y + 2.5)
+            fang.closeSubpath()
+            p.drawPath(fang)
+    p.restore()
+
+    p.setPen(QPen(ink, 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(cavity)
+    if not use_snout_lip:
+        _draw_upper_cat_lip(p, mx, my, mw, ink, lift=0.5, width_scale=0.96)
+    p.restore()
+
+
+def _draw_live_mouth(
+    p,
+    rig: dict,
+    emotion: str,
+    carinho: bool,
+    speaking: bool,
+    speech_phase: float,
+    yawn: float,
+    ink: QColor,
+):
+    mx = float(rig["mouth_x"])
+    my = float(rig["mouth_y"])
+    mw = float(rig["mouth_w"])
+    max_open = float(rig["mouth_max_open"])
+    has_open_base = bool(rig.get("has_open_base", False))
+    use_snout_lip = rig.get("snout_top_y") is not None
+
     if yawn > 0.08:
+        _mask_baked_mouth(p, rig, hide_corners=True)
+        rx = min(mw * 0.52, 3.4 + 2.2 * yawn)
+        ry = min(max_open * 0.72, 2.4 + 3.4 * yawn)
+        cy = my + ry * 0.65 + 0.6
+        oval = QPainterPath()
+        oval.addEllipse(QPointF(mx, cy), rx, ry)
         p.save()
-        p.setPen(QPen(ink, 2.0))
-        p.setBrush(QColor("#5b1e2c"))
-        ry = 4.0 + 5.5 * yawn
-        rx = 5.0 + 3.5 * yawn
-        p.drawEllipse(QPointF(mx, my + 2.0), rx, ry)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#ff7b9c"))
-        p.drawEllipse(QPointF(mx, my + 2.0 + ry * 0.42), rx * 0.62, ry * 0.36)
+        p.setBrush(QColor("#57232e"))
+        p.drawPath(oval)
+        p.save()
+        p.setClipPath(oval)
+        p.setBrush(QColor("#ef8c90"))
+        p.drawEllipse(QPointF(mx, cy + ry * 0.45), rx * 0.72, ry * 0.50)
+        p.restore()
+        p.setPen(QPen(ink, 1.9, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(oval)
         p.restore()
         return
 
     if speaking:
-        open_amt = 0.28 + 0.72 * abs(math.sin(speech_phase * 15.5))
+        wave = abs(math.sin(speech_phase * 14.0))
+        _mask_baked_mouth(p, rig, hide_corners=True)
+        if wave < 0.20:
+            p.save()
+            _draw_philtrum(p, rig, ink, my + 0.2)
+            _draw_upper_cat_lip(p, mx, my + 0.6, mw, ink, lift=0.2, width_scale=0.88)
+            p.restore()
+        else:
+            norm = (wave - 0.20) / 0.80
+            depth = 2.6 + norm * max_open
+            _draw_open_furry_smile(
+                p,
+                mx,
+                my,
+                mw * (0.86 + 0.14 * norm),
+                depth,
+                ink,
+                show_fangs=norm > 0.52,
+                use_snout_lip=use_snout_lip,
+            )
+            p.save()
+            _draw_philtrum(p, rig, ink, my - 0.4)
+            p.restore()
+        return
+
+    if carinho:
+        return
+
+    if emotion in _NEUTRAL_BASE_EMOTIONS:
+        return
+
+    if emotion == "empolgado":
+        if has_open_base:
+            return
+        _mask_baked_mouth(p, rig, hide_corners=False)
+        _draw_open_furry_smile(
+            p,
+            mx,
+            my,
+            mw * 0.96,
+            max_open * 0.88,
+            ink,
+            show_fangs=True,
+            use_snout_lip=use_snout_lip,
+        )
+        return
+
+    if emotion == "dormindo":
+        if not has_open_base:
+            return
+        _mask_baked_mouth(p, rig, hide_corners=True)
         p.save()
-        p.setPen(QPen(ink, 1.9))
-        p.setBrush(QColor("#5c1f2e"))
-        rx = 6.2 + 2.2 * open_amt
-        ry = 2.4 + 5.2 * open_amt
-        p.drawEllipse(QPointF(mx, my + 1.5), rx, ry)
-        if open_amt > 0.42:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#ff84a2"))
-            p.drawEllipse(QPointF(mx, my + 1.5 + ry * 0.40), rx * 0.60, ry * 0.38)
+        _draw_philtrum(p, rig, ink, my + 0.6)
+        _draw_upper_cat_lip(p, mx, my + 1.0, mw, ink, lift=0.0, width_scale=0.68)
         p.restore()
         return
 
-    if emotion in ("travesso", "empolgado"):
+    if emotion == "bravo":
+        _mask_baked_mouth(p, rig, hide_corners=True)
         p.save()
-        p.setPen(QPen(ink, 1.5))
-        p.setBrush(QColor("#ff7b9c"))
+        fw = mw * 0.66
+        fy = my + 2.4
+        frown = QPainterPath()
+        frown.moveTo(mx - fw, fy + 2.4)
+        frown.quadTo(mx, fy - 2.6, mx + fw, fy + 2.4)
+        fang = QPainterPath()
+        fx = mx + fw * 0.42
+        fang.moveTo(fx - 1.5, fy + 0.2)
+        fang.lineTo(fx + 1.5, fy + 0.9)
+        fang.lineTo(fx - 0.1, fy + 3.4)
+        fang.closeSubpath()
+        p.setPen(QPen(ink, 1.3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QColor("#fffdf8"))
+        p.drawPath(fang)
+        p.setPen(QPen(ink, 2.1, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(frown)
+        p.restore()
+        return
+
+    if emotion == "triste":
+        _mask_baked_mouth(p, rig, hide_corners=True)
+        p.save()
+        sw = mw * 0.62
+        sy = my + 2.2
+        pout = QPainterPath()
+        pout.moveTo(mx - sw, sy + 2.6)
+        pout.quadTo(mx, sy - 2.2, mx + sw, sy + 2.6)
+        p.setPen(QPen(ink, 2.0, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(pout)
+        p.setPen(QPen(QColor(ink.red(), ink.green(), ink.blue(), 110), 1.3, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(QRectF(mx - sw * 0.35, sy + 2.8, sw * 0.70, 2.4), 200 * 16, 140 * 16)
+        p.restore()
+        return
+
+    if emotion == "assustado":
+        _mask_baked_mouth(p, rig, hide_corners=True)
+        rx = min(mw * 0.38, 3.8)
+        ry = min(max_open * 0.62, 4.2)
+        cy = my + ry * 0.72 + 0.6
+        oval = QPainterPath()
+        oval.addEllipse(QPointF(mx, cy), rx, ry)
+        p.save()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#57232e"))
+        p.drawPath(oval)
+        p.save()
+        p.setClipPath(oval)
+        p.setBrush(QColor("#ef8c90"))
+        p.drawEllipse(QPointF(mx, cy + ry * 0.48), rx * 0.72, ry * 0.44)
+        p.restore()
+        p.setPen(QPen(ink, 1.9, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(oval)
+        p.restore()
+        return
+
+    if emotion in ("dramatico", "drama_morto"):
+        _mask_baked_mouth(p, rig, hide_corners=True)
+        p.save()
+        ww = mw * 0.68
+        wy = my + 2.2
+        if emotion == "drama_morto":
+            blep = QPainterPath()
+            blep.moveTo(mx + 1.2, wy + 0.4)
+            blep.quadTo(mx + 1.2, wy + 5.6, mx + 4.4, wy + 5.2)
+            blep.quadTo(mx + 6.8, wy + 4.8, mx + 6.2, wy + 0.4)
+            blep.closeSubpath()
+            p.setPen(QPen(ink, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(QColor("#ef8c90"))
+            p.drawPath(blep)
+        wave_p = QPainterPath()
+        wave_p.moveTo(mx - ww, wy + 1.0)
+        wave_p.quadTo(mx - ww * 0.5, wy - 2.0, mx, wy + 0.8)
+        wave_p.quadTo(mx + ww * 0.5, wy + 3.2, mx + ww, wy + 0.2)
+        p.setPen(QPen(ink, 2.0, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(wave_p)
+        p.restore()
+        return
+
+    if emotion == "travesso":
+        _mask_baked_mouth(p, rig, hide_corners=True)
+        p.save()
+        bw = min(3.8, mw * 0.36)
+        bh = min(4.6, max_open * 0.72)
+        by0 = my + 0.8
         blep = QPainterPath()
-        blep.moveTo(mx - 4.5, my + 1.0)
-        blep.quadTo(mx - 4.5, my + 8.5, mx, my + 8.5)
-        blep.quadTo(mx + 4.5, my + 8.5, mx + 4.5, my + 1.0)
+        blep.moveTo(mx - bw, by0)
+        blep.quadTo(mx - bw, by0 + bh, mx, by0 + bh)
+        blep.quadTo(mx + bw, by0 + bh, mx + bw, by0)
         blep.closeSubpath()
+        p.setPen(QPen(ink, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(QColor("#ef8c90"))
         p.drawPath(blep)
+        p.setPen(QPen(QColor("#d1656b"), 1.0, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(mx, by0 + 0.6), QPointF(mx, by0 + bh * 0.62))
+        _draw_philtrum(p, rig, ink, my - 0.2)
+        _draw_upper_cat_lip(p, mx, my + 0.2, mw, ink, lift=0.8, width_scale=0.92)
+        p.restore()
+        return
+
+    if emotion == "sarcastico":
+        _mask_baked_mouth(p, rig, hide_corners=True)
+        p.save()
+        sw = mw * 0.68
+        sy = my + 1.8
+        smirk = QPainterPath()
+        smirk.moveTo(mx - sw * 0.78, sy + 1.2)
+        smirk.quadTo(mx + sw * 0.2, sy + 1.6, mx + sw, sy - 1.6)
+        p.setPen(QPen(ink, 2.0, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(smirk)
+        p.restore()
+        return
+
+    if emotion == "entediado":
+        _mask_baked_mouth(p, rig, hide_corners=True)
+        p.save()
+        bw = mw * 0.58
+        by = my + 2.0
+        p.setPen(QPen(ink, 2.0, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(mx - bw, by), QPointF(mx + bw, by + 0.4))
+        p.restore()
+        return
+
+    if emotion in ("confuso", "envergonhado"):
+        _mask_baked_mouth(p, rig, hide_corners=True)
+        p.save()
+        cw = mw * 0.56
+        cy = my + 2.0
+        wavy = QPainterPath()
+        wavy.moveTo(mx - cw, cy + 0.6)
+        wavy.quadTo(mx - cw * 0.42, cy - 1.6, mx, cy + 0.6)
+        wavy.quadTo(mx + cw * 0.42, cy + 2.4, mx + cw, cy - 0.2)
+        p.setPen(QPen(ink, 1.9, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(wavy)
         p.restore()
 
 
@@ -393,9 +800,9 @@ def draw_organic_furry_overlay(
 
     _draw_live_mouth(
         p,
-        rig["mouth_x"],
-        rig["mouth_y"],
+        rig,
         emo,
+        carinho=carinho,
         speaking=speaking,
         speech_phase=speech_phase,
         yawn=yawn,
@@ -539,6 +946,7 @@ def draw_organic_furry_vector(
     custom_rig = dict(DEFAULT_FURRY_RIG)
     custom_rig["lid_color"] = fur.name()
     custom_rig["lid_ink"] = outline.name()
+    custom_rig["muzzle_color"] = cream.name()
     saved = FURRY_RIGS.get("_vector_tmp")
     FURRY_RIGS["_vector_tmp"] = custom_rig
     try:

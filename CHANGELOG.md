@@ -2,6 +2,15 @@
 
 Todas as mudanças notáveis do **PawMind** são documentadas neste arquivo.
 
+## [1.0.1] — 2026-12-09
+
+### Corrigido
+- **Rig Facial de Bocas 100% Calibrado (PC + Android):** Reescrito o motor de bocas orgânicas em `desktop/pawmind/body/furry_face.py` e `android/app/src/main/java/com/manciastudios/pawmind/PetView.java` para todos os 5 mascotes (`Palacio`, `Lupy`, `Dokkie`, `Delphy` e `Luke`):
+  - Máscara anatômica na cor exata do focinho de cada personagem (preservando o focinho azul do Luke e os bigodes da Delphy), eliminando completamente bocas duplas ou desalinhadas.
+  - Lip-sync de fala redesenhado em estilo furry cel-shaded (lábio superior `:3`, mandíbula sorridente, língua recortada no interior da boca, presinhas sutis e linha do filtro nasal).
+  - Bocas dedicadas para todas as emoções (`Bravo`, `Triste`, `Dormindo` com sorriso fechado tranquilo, `Bocejo`, `Assustado`, `Travesso`, `Sarcástico`, `Entediado`, `Confuso`, `Envergonhado`, `Dramático` e `Drama Morto`).
+- **Capturas Atualizadas:** Recapturadas todas as screenshots reais de `docs/screenshots/` com as bocas corrigidas.
+
 ## [1.0.0] — 2026-12-10
 
 ### Lançamento Inicial Independente (Rebrand + Redesign Furry Orgânico + Assistente Pessoal)

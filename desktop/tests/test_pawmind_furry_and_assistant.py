@@ -33,7 +33,8 @@ def test_cast_exclusively_five_organic_furry_mascots():
     assert BUILTIN_ART_IDS == FURRY_FIVE
     assert config.APP_NOME == "PawMind"
     assert config.PET_PADRAO == "palacio"
-    assert config.APP_VERSAO == "1.0.0"
+    expected_ver = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    assert config.APP_VERSAO == expected_ver
     paths = Paths(root=DESKTOP_ROOT)
     listed = config.list_pets(paths)
     for pid in FURRY_FIVE:
@@ -72,6 +73,46 @@ def test_furry_rig_renders_all_18_emotions_lipsync_and_vector_fallback(tmp_path)
 
     custom_id, _ = resolve_art_id("minha-raposa-custom", {})
     assert custom_id == ""
+
+    for pid in FURRY_FIVE:
+        rig = FURRY_RIGS[pid]
+        assert rig["mask_y0"] < rig["mouth_y"] < rig["mask_y1"]
+        assert rig["mask_rx_top"] >= rig["mouth_w"]
+        assert rig["muzzle_color"].startswith("#")
+        p_def = config.load_pet(paths, pid)
+        ap_p = aparencia_de(p_def.get("aparencia"))
+        for emo, spk, ywn in (
+            ("feliz", False, 0.0),
+            ("empolgado", True, 0.0),
+            ("observando", False, 0.8),
+            ("bravo", False, 0.0),
+            ("triste", False, 0.0),
+            ("dormindo", False, 0.0),
+            ("assustado", False, 0.0),
+            ("travesso", False, 0.0),
+            ("sarcastico", False, 0.0),
+            ("drama_morto", False, 0.0),
+        ):
+            c_m = QImage(180, 180, QImage.Format_ARGB32)
+            c_m.fill(Qt.transparent)
+            pm_p = QPainter(c_m)
+            pm_p.translate(90, 90)
+            draw_face(
+                pm_p,
+                dict(EYE_SHAPES.get(emo, EYE_SHAPES["observando"])),
+                (0.0, 0.0),
+                1.0,
+                emo,
+                aparencia=ap_p,
+                pet_id=pid,
+                hd_art=True,
+                art_dir=paths.art,
+                speaking=spk,
+                speech_phase=0.11,
+                yawn=ywn,
+            )
+            pm_p.end()
+            assert c_m.pixelColor(90, 90).alpha() > 0
 
     pet_def = config.load_pet(paths, "palacio")
     ap = aparencia_de(pet_def.get("aparencia"))
