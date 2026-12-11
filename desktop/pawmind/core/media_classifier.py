@@ -7,8 +7,9 @@ from .vision_context import is_sensitive_window
 
 MUSIC_PROCESSES = {
     "spotify.exe", "music.ui.exe", "applemusic.exe", "tidal.exe", "deezer.exe",
-    "foobar2000.exe", "aimp.exe", "winamp.exe", "musicbee.exe", "vlc.exe", "itunes.exe",
+    "foobar2000.exe", "aimp.exe", "winamp.exe", "musicbee.exe", "itunes.exe",
 }
+_VLC_AUDIO_EXTS = (".mp3", ".flac", ".ogg", ".wav", ".m4a", ".aac", ".opus", ".wma")
 BROWSER_PROCESSES = {
     "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "opera_gx.exe",
     "brave.exe", "vivaldi.exe", "chromium.exe", "waterfox.exe", "zen.exe",
@@ -17,12 +18,30 @@ WHATSAPP_PROCESSES = {"whatsapp.exe", "whatsapp.root.exe"}
 TELEGRAM_PROCESSES = {"telegram.exe", "unigram.exe", "kotatogram.exe"}
 CALL_PROCESSES = {"discord.exe", "teams.exe", "ms-teams.exe", "zoom.exe", "skype.exe"}
 
-_MUSIC_HINTS = (
-    "official video", "official music video", "official audio", "lyric", "lyrics",
-    "clipe oficial", "áudio oficial", "audio oficial", "acústico", "acustico",
-    "remix", "live session", "ao vivo", "feat.", "ft.", "vevo", "topic",
-    "lo-fi", "lofi", "beats to", "playlist", "full album", "soundtrack", "ost",
-    "spotify", "youtube music", "deezer", "soundcloud", "music", "música",
+_MUSIC_PHRASE_HINTS = (
+    "official video", "official music video", "official audio",
+    "clipe oficial", "áudio oficial", "audio oficial",
+    "live session", "ao vivo", "feat.", "ft.",
+    "beats to", "full album",
+    "spotify", "youtube music", "deezer", "soundcloud",
+)
+_MUSIC_WORD_RE = re.compile(
+    r"\b(?:ost|topic|vevo|lo-fi|lofi|remix|lyrics?|ac[uú]stico|soundtrack|playlist|m[uú]sica|music)\b",
+    re.I,
+)
+_VIDEO_HINTS = (
+    "aula", "tutorial", "como ", "podcast", "cortes", "gameplay", "review",
+    "unboxing", "live ", "notícias", "noticias", "react", "vlog", "episódio",
+    "episodio", "ep.", "entrevista", "documentário", "documentario", "curso",
+)
+_VIDEO_PLATFORMS = (
+    ("netflix", "Netflix"),
+    ("twitch", "Twitch"),
+    ("disney+", "Disney+"),
+    ("prime video", "Prime Video"),
+    ("max", "Max"),
+    ("crunchyroll", "Crunchyroll"),
+    ("globoplay", "Globoplay"),
 )
 _TITLE_CLEAN_SUFFIX = re.compile(
     r"\s*[-–—|]\s*(?:youtube|youtube music|spotify|mozilla firefox|google chrome|microsoft edge|opera|brave|vlc media player).*$",
@@ -45,28 +64,48 @@ def _looks_like_music(title: str, artist: str, app_id: str, process: str, window
     low_w = (window_title or "").lower()
     if low_p in MUSIC_PROCESSES:
         return True
+    if low_p == "vlc.exe":
+        return any(ext in low_t or ext in low_w for ext in _VLC_AUDIO_EXTS)
     if any(k in low_app for k in ("spotify", "music", "deezer", "tidal", "applemusic", "soundcloud")):
         return True
     if any(k in low_t or k in low_w for k in ("youtube music", "spotify", "deezer", "soundcloud")):
         return True
-    if any(h in low_t or h in low_a for h in _MUSIC_HINTS):
-        return True
-    video_hints = (
-        "aula", "tutorial", "como ", "podcast", "cortes", "gameplay", "review",
-        "unboxing", "live ", "notícias", "noticias", "react", "vlog", "episódio",
-        "episodio", "ep.", "entrevista", "documentário", "documentario", "curso",
-    )
-    if any(w in low_t for w in video_hints):
+    if any(k in low_w or k in low_a or k in low_app for k, _ in _VIDEO_PLATFORMS):
         return False
-    if " - " in title:
-        parts = [p.strip() for p in title.split(" - ", 1)]
-        if len(parts) == 2 and 2 <= len(parts[0]) <= 40 and 2 <= len(parts[1]) <= 60:
+    if any(w in low_t for w in _VIDEO_HINTS):
+        return False
+    if any(h in low_t or h in low_a for h in _MUSIC_PHRASE_HINTS):
+        return True
+    if _MUSIC_WORD_RE.search(low_t) or _MUSIC_WORD_RE.search(low_a):
+        return True
+    cleaned_t = _clean_title(title)
+    if " - " in cleaned_t:
+        parts = [p.strip() for p in cleaned_t.split(" - ", 1)]
+        low_left = parts[0].lower() if parts else ""
+        if (
+            len(parts) == 2
+            and 2 <= len(parts[0]) <= 40
+            and 2 <= len(parts[1]) <= 60
+            and "localhost" not in low_left
+            and "http" not in low_left
+            and not re.search(r":\d{2,5}\b", low_left)
+        ):
             return True
     is_youtube_tab = "youtube" in low_w or "youtube" in low_app
     if not is_youtube_tab and artist and len(artist.strip()) >= 2:
         if "youtube" not in low_a and "whatsapp" not in low_a and "telegram" not in low_a:
             return True
     return False
+
+
+def _detect_video_platform(window_title: str, app_id: str) -> str:
+    joined = f"{window_title or ''} {app_id or ''}".lower()
+    if "youtube" in joined:
+        return "YouTube"
+    for key, label in _VIDEO_PLATFORMS:
+        if key in joined:
+            return label
+    return "Vídeo"
 
 
 def _split_artist_title(title: str, artist: str) -> tuple[str, str]:
@@ -108,9 +147,7 @@ def classify_media(audio_sessions: list[dict] | None, gsmtc: dict | None) -> dic
 
     for s in sessions:
         proc = str(s.get("process", "") or "").lower()
-        titles = [str(t or "") for t in (s.get("titles") or [])]
-        joined = " | ".join(titles).lower()
-        if proc in WHATSAPP_PROCESSES or (proc in BROWSER_PROCESSES and "whatsapp" in joined):
+        if proc in WHATSAPP_PROCESSES:
             return {
                 "kind": "whatsapp_audio",
                 "title": "Áudio do WhatsApp",
@@ -119,7 +156,7 @@ def classify_media(audio_sessions: list[dict] | None, gsmtc: dict | None) -> dic
                 "process": proc,
                 "peak": float(s.get("peak", 0.0)),
             }
-        if proc in TELEGRAM_PROCESSES or (proc in BROWSER_PROCESSES and "telegram" in joined):
+        if proc in TELEGRAM_PROCESSES:
             return {
                 "kind": "telegram_audio",
                 "title": "Áudio do Telegram",
@@ -167,24 +204,59 @@ def classify_media(audio_sessions: list[dict] | None, gsmtc: dict | None) -> dic
                 "process": top_proc or g_app,
                 "peak": top_peak,
             }
-        if "youtube" in top_title.lower() or "youtube" in g_app.lower() or top_proc in BROWSER_PROCESSES:
+        platform = _detect_video_platform(top_title, g_app)
+        if platform == "YouTube" or top_proc in BROWSER_PROCESSES:
             return {
-                "kind": "youtube_video",
+                "kind": "youtube_video" if platform == "YouTube" else "video",
                 "title": _clean_title(g_title or top_title),
                 "artist": g_artist,
-                "source": "YouTube",
+                "source": platform,
                 "process": top_proc or g_app,
                 "peak": top_peak,
             }
 
+    for s in sessions:
+        proc = str(s.get("process", "") or "").lower()
+        if proc not in BROWSER_PROCESSES:
+            continue
+        titles = [str(t or "") for t in (s.get("titles") or [])]
+        joined = " | ".join(titles).lower()
+        if "whatsapp" in joined:
+            return {
+                "kind": "whatsapp_audio",
+                "title": "Áudio do WhatsApp",
+                "artist": "",
+                "source": "WhatsApp",
+                "process": proc,
+                "peak": float(s.get("peak", 0.0)),
+            }
+        if "telegram" in joined:
+            return {
+                "kind": "telegram_audio",
+                "title": "Áudio do Telegram",
+                "artist": "",
+                "source": "Telegram",
+                "process": proc,
+                "peak": float(s.get("peak", 0.0)),
+            }
+
     if sessions:
-        if top_proc in MUSIC_PROCESSES:
+        if top_proc in MUSIC_PROCESSES or (top_proc == "vlc.exe" and _looks_like_music(top_title, "", "", top_proc, window_title=top_title)):
             t_clean, a_clean = _split_artist_title(top_title, "")
             return {
                 "kind": "music",
                 "title": t_clean or "Faixa tocando",
                 "artist": a_clean,
                 "source": top_proc.replace(".exe", "").capitalize(),
+                "process": top_proc,
+                "peak": top_peak,
+            }
+        if top_proc == "vlc.exe":
+            return {
+                "kind": "video",
+                "title": _clean_title(top_title) or "Vídeo no VLC",
+                "artist": "",
+                "source": "VLC",
                 "process": top_proc,
                 "peak": top_peak,
             }
@@ -262,7 +334,7 @@ class MediaTracker:
             self._started_at = now
             self._voice_milestone_done.clear()
             self.current = dict(info, duration_s=0.0)
-            if kind in ("music", "youtube_video", "whatsapp_audio", "telegram_audio", "voice_call"):
+            if kind in ("music", "youtube_video", "video", "whatsapp_audio", "telegram_audio", "voice_call"):
                 if (now - self._last_comment_t) >= self.comment_cooldown_s or kind in ("whatsapp_audio", "telegram_audio"):
                     self._last_comment_t = now
                     return dict(self.current, trigger="started", bucket="short")
@@ -320,11 +392,12 @@ def comment_for_media(event: dict, pet_id: str, pet_name: str, plays: int = 1, c
             ]
         return random.choice(opts)
 
-    if kind == "youtube_video":
+    if kind in ("youtube_video", "video"):
         short_t = title[:64] + ("..." if len(title) > 64 else "")
+        src = str(event.get("source") or "YouTube")
         opts = [
-            f"{prefix}Modo YouTube ligado: '{short_t}'. Vou assistir do cantinho!",
-            f"{prefix}Opa, '{short_t}' no YouTube! Posso pegar pipoca virtual{tag}?",
+            f"{prefix}Modo {src} ligado: '{short_t}'. Vou assistir do cantinho!",
+            f"{prefix}Opa, '{short_t}' no {src}! Posso pegar pipoca virtual{tag}?",
             f"{prefix}Assistindo '{short_t}' — se for bom, vou guardar na minha memória!",
         ]
         return random.choice(opts)

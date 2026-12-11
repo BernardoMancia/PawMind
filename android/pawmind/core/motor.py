@@ -12,9 +12,23 @@ class MotorTone:
         self.r = {m: 0.0 for m in REFERENCE_HZ}
 
     def update(self, motor_activity, dt):
-        k = 1.0 - math.exp(-dt / SMOOTH_TAU)
+        try:
+            dt_f = float(dt)
+        except Exception:
+            dt_f = 0.0
+        if not math.isfinite(dt_f):
+            dt_f = 0.0
+        dt_f = max(0.0, min(10.0, dt_f))
+        k = 1.0 - math.exp(-dt_f / SMOOTH_TAU)
         for m, ref in REFERENCE_HZ.items():
-            target = 1.0 - math.exp(-max(0.0, motor_activity.get(m, 0.0)) / ref)
+            raw = motor_activity.get(m, 0.0) if isinstance(motor_activity, dict) else 0.0
+            try:
+                val = float(raw)
+            except Exception:
+                val = 0.0
+            if not math.isfinite(val):
+                val = 0.0
+            target = 1.0 - math.exp(-max(0.0, val) / ref)
             self.r[m] += (target - self.r[m]) * k
 
 

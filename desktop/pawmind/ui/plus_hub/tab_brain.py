@@ -6,6 +6,7 @@ import sys
 import threading
 
 from PySide6.QtCore import Qt
+import shiboken6
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from ...core.cognitive_brain import TRAIT_NAMES, TRICK_ACTIONS
 from ...core.cognitive_v7_layers import SKILL_TRACKS
+from ...sense import senses as _senses
 
 
 class BrainV3TabMixin:
@@ -69,7 +71,8 @@ class BrainV3TabMixin:
         cl_cuda.addWidget(self.lbl_cuda_status)
         row_cuda = QHBoxLayout()
         self.chk_cuda_extreme = QCheckBox("Ativar Modo CUDA Extreme (250M+ sinapses na VRAM)")
-        self.chk_cuda_extreme.setChecked(bool(self.app.plus_prefs.get("cuda_extreme_enabled", True)))
+        cuda_on = self.app.plus_prefs.get("cuda_enabled", self.app.plus_prefs.get("cuda_extreme_enabled", True))
+        self.chk_cuda_extreme.setChecked(bool(cuda_on))
         self.chk_cuda_extreme.toggled.connect(self._on_cuda_extreme_toggle)
         row_cuda.addWidget(self.chk_cuda_extreme)
         self.chk_game_guard = QCheckBox("Game Mode Guard (libera 100% VRAM em jogos)")
@@ -100,7 +103,11 @@ class BrainV3TabMixin:
             ("caotico", "Caótico / 100% Livre"),
         ):
             self.cmb_creative_init.addItem(lbl, k)
-        cur_ci = str(self.app.plus_prefs.get("creative_initiative", "equilibrado"))
+        cur_ci = str(
+            self.app.plus_prefs.get("initiative_mode")
+            or self.app.plus_prefs.get("creative_initiative")
+            or "equilibrado"
+        )
         idx_ci = self.cmb_creative_init.findData(cur_ci)
         if idx_ci >= 0:
             self.cmb_creative_init.setCurrentIndex(idx_ci)
@@ -292,22 +299,12 @@ class BrainV3TabMixin:
                 f"Grafo de Interesses ({cs.get('concepts_count', 0)} nós): {c_txt}"
             )
         if hasattr(self, "lbl_cuda_status") and hasattr(self.app, "vram_orchestrator"):
-            snap = self.app.vram_orchestrator.snapshot()
-            tel = snap.get("telemetry") or {}
-            gpu_active = bool(snap.get("gpu_active", False))
-            gpu_backend = str(snap.get("gpu_backend") or "cpu")
-            gpu_name = tel.get("name") or "Sem GPU NVIDIA detectada"
-            vram_txt = (
-                f"{tel.get('used_mb', 0):.0f}/{tel.get('total_mb', 0):.0f} MB VRAM ({tel.get('free_mb', 0):.0f} MB livres · GPU {tel.get('gpu_util_pct', 0):.0f}%)"
-                if tel.get("available")
-                else "Telemetria NVML indisponível (rodando 100% em CPU)"
+            snap = (
+                self.app.vram_orchestrator.snapshot_fast()
+                if hasattr(self.app.vram_orchestrator, "snapshot_fast")
+                else self.app.vram_orchestrator.snapshot()
             )
-            gpu_syn = f"{int(snap.get('gpu_synapses', 0)):,}".replace(",", ".") if gpu_active else "0 (CPU)"
-            self.lbl_cuda_status.setText(
-                f"Estado VRAMOrchestrator: {snap.get('mode', 'CPU_FALLBACK')} · {snap.get('reason', '')}\n"
-                f"GPU: {gpu_name} · {vram_txt}\n"
-                f"Córtex GPU Ativo: {'SIM (' + gpu_syn + ' sinapses int8 CSR · ' + gpu_backend + ')' if gpu_active else 'Inativo (CPU 2.24M sinapses)'}"
-            )
+            self._render_cuda_status(snap)
         if hasattr(self, "lbl_self_identity") and hasattr(self.app, "self_identity"):
             si = self.app.self_identity.snapshot()
             favs = ", ".join(f"{x['item']} ({x['score']:+.2f})" for x in (si.get("favorites") or [])[:5]) or "descobrindo..."
@@ -416,13 +413,72 @@ class BrainV3TabMixin:
             else "Nenhum fato salvo ainda (diga 'meu nome é ...' no Chat ou adicione acima)."
         )
 
+    def _render_cuda_status(self, snap: dict):
+        if not hasattr(self, "lbl_cuda_status"):
+            return
+        tel = snap.get("telemetry") or {}
+        gpu_active = bool(snap.get("gpu_active", False))
+        gpu_backend = str(snap.get("gpu_backend") or "cpu")
+        gpu_name = tel.get("name") or "Sem GPU NVIDIA detectada"
+        vram_txt = (
+            f"{tel.get('used_mb', 0):.0f}/{tel.get('total_mb', 0):.0f} MB VRAM ({tel.get('free_mb', 0):.0f} MB livres · GPU {tel.get('gpu_util_pct', 0):.0f}%)"
+            if tel.get("available")
+            else "Telemetria NVML indisponível (rodando 100% em CPU)"
+        )
+        gpu_syn = f"{int(snap.get('gpu_synapses', 0)):,}".replace(",", ".") if gpu_active else "0 (CPU)"
+        self.lbl_cuda_status.setText(
+            f"Estado VRAMOrchestrator: {snap.get('mode', 'CPU_FALLBACK')} · {snap.get('reason', '')}\n"
+            f"GPU: {gpu_name} · {vram_txt}\n"
+            f"Córtex GPU Ativo: {'SIM (' + gpu_syn + ' sinapses int8 CSR · ' + gpu_backend + ')' if gpu_active else 'Inativo (CPU 2.24M sinapses)'}"
+        )
+
+    def _on_gpu_telemetry_ready(self, snap: dict):
+        self._render_cuda_status(snap)
+
+    def _trigger_async_gpu_eval(self):
+        if not hasattr(self.app, "vram_orchestrator"):
+            return
+        orch = self.app.vram_orchestrator
+        if hasattr(self, "lbl_cuda_status"):
+            self.lbl_cuda_status.setText("Atualizando telemetria GPU em segundo plano...")
+
+        def _done(snap: dict):
+            if shiboken6.isValid(self):
+                self.gpu_telemetry_ready.emit(snap)
+
+        active_proc = getattr(self.app, "active_process", "")
+        if not active_proc:
+            try:
+                active_proc = _senses.get_active_app()
+            except Exception:
+                active_proc = ""
+
+        if hasattr(orch, "evaluate_async"):
+            started = orch.evaluate_async(
+                fullscreen=self.app.fullscreen,
+                activity=self.app.activity,
+                active_process=active_proc,
+                on_done=_done,
+            )
+            if not started and shiboken6.isValid(self):
+                self._render_cuda_status(orch.snapshot_fast())
+        else:
+            def _bg():
+                snap = orch.evaluate(
+                    fullscreen=self.app.fullscreen,
+                    activity=self.app.activity,
+                    active_process=active_proc,
+                )
+                _done(snap)
+            threading.Thread(target=_bg, daemon=True).start()
+
     def _on_cuda_extreme_toggle(self, checked: bool):
+        self.app.plus_prefs["cuda_enabled"] = bool(checked)
         self.app.plus_prefs["cuda_extreme_enabled"] = bool(checked)
         if hasattr(self.app, "vram_orchestrator"):
             self.app.vram_orchestrator.enabled = bool(checked)
-            self.app.vram_orchestrator.evaluate(fullscreen=self.app.fullscreen, activity=self.app.activity)
         self.app.save_plus_state()
-        self._refresh_brain_tab()
+        self._trigger_async_gpu_eval()
 
     def _on_game_guard_toggle(self, checked: bool):
         self.app.plus_prefs["game_mode_guard"] = bool(checked)
@@ -432,13 +488,23 @@ class BrainV3TabMixin:
         self._refresh_brain_tab()
 
     def _on_refresh_gpu_telemetry(self):
-        if hasattr(self.app, "vram_orchestrator"):
-            self.app.vram_orchestrator.evaluate(fullscreen=self.app.fullscreen, activity=self.app.activity)
-        self._refresh_brain_tab()
+        self._trigger_async_gpu_eval()
 
     def _on_install_cuda_accelerator(self):
-        script = Path(__file__).resolve().parents[4] / "tools" / "install_cuda_accelerator.ps1"
-        if not script.is_file():
+        candidates: list[Path] = []
+        paths_obj = getattr(self.app, "paths", None)
+        bundle_root = getattr(paths_obj, "bundle_root", None) if paths_obj is not None else None
+        if bundle_root is not None:
+            br = Path(bundle_root).resolve()
+            candidates.append(br / "tools" / "install_cuda_accelerator.ps1")
+            candidates.append(br.parent / "tools" / "install_cuda_accelerator.ps1")
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "tools" / "install_cuda_accelerator.ps1")
+        candidates.append(exe_dir.parent / "tools" / "install_cuda_accelerator.ps1")
+        for parent in Path(__file__).resolve().parents:
+            candidates.append(parent / "tools" / "install_cuda_accelerator.ps1")
+        script = next((c for c in candidates if c.is_file()), None)
+        if script is None:
             QMessageBox.information(
                 self,
                 "Acelerador CUDA",
@@ -460,6 +526,7 @@ class BrainV3TabMixin:
 
     def _on_creative_init_changed(self):
         val = str(self.cmb_creative_init.currentData() or "equilibrado")
+        self.app.plus_prefs["initiative_mode"] = val
         self.app.plus_prefs["creative_initiative"] = val
         self.app.save_plus_state()
 
@@ -471,7 +538,23 @@ class BrainV3TabMixin:
         q = self.txt_rag_query.text().strip()
         if not q or not hasattr(self.app, "hybrid_cortex"):
             return
-        hits = self.app.hybrid_cortex.retrieve_semantic(q, top_k=6)
+        self.list_rag_results.clear()
+        self.list_rag_results.addItem("Buscando memórias vetoriais...")
+        hyb = self.app.hybrid_cortex
+
+        def _rag_job():
+            try:
+                hits = hyb.retrieve_semantic(q, top_k=6) or []
+            except Exception:
+                hits = []
+            if shiboken6.isValid(self):
+                self.rag_results_ready.emit(list(hits))
+
+        threading.Thread(target=_rag_job, name="PawMindRagSearch", daemon=True).start()
+
+    def _on_rag_results_ready(self, hits: list):
+        if not hasattr(self, "list_rag_results"):
+            return
         self.list_rag_results.clear()
         if hits:
             for h in hits:
@@ -482,11 +565,13 @@ class BrainV3TabMixin:
     def _on_forge_module_now(self):
         hint = self.txt_forge_hint.text().strip()
         self.txt_forge_hint.clear()
-
-        def _job():
-            self.app.forge_module_now(goal_hint=hint, allow_llm=True)
-
-        threading.Thread(target=_job, daemon=True).start()
+        if hasattr(self.app, "forge_module_async"):
+            self.app.forge_module_async(goal_hint=hint, allow_llm=True)
+        else:
+            threading.Thread(
+                target=lambda: self.app.forge_module_now(goal_hint=hint, allow_llm=True),
+                daemon=True,
+            ).start()
         QMessageBox.information(
             self,
             "SelfModuleForge",
@@ -549,7 +634,7 @@ class BrainV3TabMixin:
         self._refresh_brain_tab()
 
     def _evolve_now(self):
-        res = self.app.periodic_evolve()
+        res = self.app.periodic_evolve(sync=True)
         if res:
             QMessageBox.information(
                 self,

@@ -76,7 +76,9 @@ class BackpackShopTabMixin:
             if w is not None:
                 w.deleteLater()
             elif item.layout() is not None:
-                self._clear_layout(item.layout())
+                sub = item.layout()
+                self._clear_layout(sub)
+                sub.deleteLater()
 
     def _on_backpack_toggle(self, item_id: str, currently_out: bool):
         if currently_out:
@@ -94,10 +96,11 @@ class BackpackShopTabMixin:
         self._refresh_backpack_shop_tab()
 
     def _on_apply_theme(self, theme_id: str):
-        self.app.shop.equip_notebook_theme(theme_id)
         if hasattr(self.app, "apply_notebook_theme"):
-            self.app.apply_notebook_theme()
-        self.app.save_plus_state()
+            self.app.apply_notebook_theme(theme_id)
+        else:
+            self.app.shop.equip_notebook_theme(theme_id)
+            self.app.save_plus_state()
         self._refresh_backpack_shop_tab()
         self.refresh_header()
 
@@ -106,15 +109,9 @@ class BackpackShopTabMixin:
         self.app.shop.set_extra_enabled(extra_id, not cur)
         if hasattr(self.app, "apply_notebook_theme"):
             self.app.apply_notebook_theme()
-        self.app.save_plus_state()
+        else:
+            self.app.save_plus_state()
         self._refresh_backpack_shop_tab()
-
-    def _on_shop_buy(self, item_id: str):
-        res = self.app.buy_shop_item(item_id)
-        if not res.get("ok"):
-            QMessageBox.information(self, "Mochila & Brinquedos", res.get("message", ""))
-        self._refresh_backpack_shop_tab()
-        self.refresh_header()
 
     def _refresh_backpack_shop_tab(self):
         self._syncing_bp = True

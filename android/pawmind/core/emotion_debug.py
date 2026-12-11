@@ -200,10 +200,19 @@ def _fmt_duration(seconds):
 
 
 def _quadrant_explanation(emotion, valence, arousal, override_active):
+    lbl = EMOTION_LABELS.get(emotion, emotion)
     if override_active:
         return (
-            f"Expressão '{EMOTION_LABELS.get(emotion, emotion)}' definida por prioridade direta "
+            f"Expressão '{lbl}' definida por prioridade direta "
             f"(valência neural {valence:+.2f}, agitação {arousal:+.2f})."
+        )
+    if emotion in (
+        "apaixonado", "empolgado", "inspirado", "orgulhoso",
+        "travesso", "sarcastico", "entediado", "confuso", "envergonhado",
+    ):
+        return (
+            f"Estado neural combinado '{lbl}' ativado pelo perfil dos 14 neuromoduladores "
+            f"(valência {valence:+.2f}, agitação {arousal:+.2f})."
         )
     if valence < -0.2:
         if arousal > 0.15:
@@ -290,9 +299,10 @@ def build_emotion_debug_report(
     contact = _safe(getattr(drives, "contact", 0.15) if drives else 0.15)
 
     hunger = _safe(getattr(care, "hunger", 0.15) if care else 0.15)
-    hygiene = _safe(getattr(care, "hygiene", 0.90) if care else 0.90)
+    dirt = _safe(getattr(care, "dirt", 0.10) if care else 0.10)
+    hygiene = _safe(getattr(care, "hygiene", max(0.0, 1.0 - dirt)) if care else 0.90)
     illness = _safe(getattr(care, "illness", 0.0) if care else 0.0)
-    sleepiness = _safe(getattr(care, "sleepiness", 0.10) if care else 0.10)
+    sleepiness = _safe(getattr(care, "sleepiness", max(0.0, 1.0 - energy)) if care else max(0.0, 1.0 - energy))
 
     p_stage = int(getattr(protest, "stage", 0) or 0) if protest is not None else 0
     p_griev = _safe(getattr(protest, "grievance", 0.0) if protest is not None else 0.0)

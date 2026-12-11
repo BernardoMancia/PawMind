@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import time
 
 SKILL_TRACKS: dict[str, dict] = {
@@ -68,8 +69,14 @@ class AutobiographicalTimeline:
         clean = []
         for item in items[-self.MAX_ITEMS:]:
             if isinstance(item, dict) and item.get("title"):
+                try:
+                    ts_v = float(item.get("ts", 0.0) or 0.0)
+                    if not math.isfinite(ts_v):
+                        ts_v = 0.0
+                except (TypeError, ValueError):
+                    ts_v = 0.0
                 clean.append({
-                    "ts": float(item.get("ts", 0.0) or 0.0),
+                    "ts": ts_v,
                     "title": str(item.get("title", ""))[:100],
                     "detail": str(item.get("detail", ""))[:200],
                     "emotion": str(item.get("emotion", "contente"))[:24],
@@ -110,19 +117,27 @@ class HomeostaticPlasticityEngine:
         if not isinstance(data, dict):
             return
         try:
-            self.neurogenesis_factor = max(0.60, min(1.00, float(data.get("neurogenesis_factor", 0.65))))
+            nf = float(data.get("neurogenesis_factor", 0.65))
+            self.neurogenesis_factor = max(0.60, min(1.00, nf)) if math.isfinite(nf) else 0.65
         except (TypeError, ValueError):
             self.neurogenesis_factor = 0.65
         try:
-            self.stability_index = max(0.50, min(1.00, float(data.get("stability_index", 1.0))))
+            si = float(data.get("stability_index", 1.0))
+            self.stability_index = max(0.50, min(1.00, si)) if math.isfinite(si) else 1.0
         except (TypeError, ValueError):
             self.stability_index = 1.0
-        self.growth_steps = max(0, int(data.get("growth_steps", 0) or 0))
+        try:
+            self.growth_steps = max(0, int(data.get("growth_steps", 0) or 0))
+        except (TypeError, ValueError):
+            self.growth_steps = 0
 
     def step_growth(self, *, experience_points: float = 0.0, consolidations: int = 0, modules_active: int = 0) -> float:
+        xp_v = float(experience_points) if isinstance(experience_points, (int, float)) and math.isfinite(float(experience_points)) else 0.0
+        cons_v = max(0, int(consolidations or 0))
+        mods_v = max(0, int(modules_active or 0))
         target = 0.60 + min(
             0.40,
-            experience_points / 1800.0 + consolidations * 0.025 + modules_active * 0.03,
+            max(0.0, xp_v) / 1800.0 + cons_v * 0.025 + mods_v * 0.03,
         )
         self.neurogenesis_factor = round(max(0.60, min(1.00, max(self.neurogenesis_factor, target))), 4)
         self.growth_steps += 1

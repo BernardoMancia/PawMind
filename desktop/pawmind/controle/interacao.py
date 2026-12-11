@@ -119,7 +119,6 @@ class InteracaoMixin:
         asst_on = bool(getattr(getattr(self, "assistant_director", None), "enabled", False))
         asst_lbl = "✓ Modo Assistente Pessoal (Ativo)" if asst_on else "Ativar Modo Assistente Pessoal"
         add(menu, asst_lbl, lambda: self.set_assistant_mode(not asst_on), True, "shield")
-        add(menu, f"Central de {self.nome}...", lambda: self.open_plus_hub(11), True, "hub")
         menu.addSeparator()
         add(menu, "Dar carinho", self.menu_caress, perms["carinho"], "caress")
         add(menu, "Dar Petisco", lambda: self.inventory_ctl.request_take("treat", auto=False, announce=True), True, "treat")
@@ -203,9 +202,9 @@ class InteracaoMixin:
         add(menu, "Renomear Pet...", self.menu_rename_pet, True, "studio")
 
         sub_more = menu.addMenu(ic("settings"), "Mais Opções")
-        add(sub_more, "Mochila & Loja de PawCoins...", lambda: self.open_plus_hub(10), True, "backpack")
+        add(sub_more, "Mochila & Visual...", lambda: self.open_plus_hub(10), True, "backpack")
         add(sub_more, "Radar de Notícias PT-BR...", lambda: self.open_plus_hub(9), True, "news")
-        add(sub_more, "Super Cérebro v5 & Evolução...", lambda: self.open_plus_hub(7), True, "brain")
+        add(sub_more, "Super Cérebro v7 & Evolução...", lambda: self.open_plus_hub(7), True, "brain")
         add(sub_more, "Pet Studio (Criar personagem)...", lambda: self.open_plus_hub(2), True, "studio")
         add(sub_more, "Teletransporte Wi-Fi / Backup v2...", lambda: self.open_plus_hub(5), True, "portal")
         aud_on = bool(perms.get("ouvir_audio", True))

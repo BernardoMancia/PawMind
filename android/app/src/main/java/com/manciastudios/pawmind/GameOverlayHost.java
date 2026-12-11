@@ -47,6 +47,8 @@ final class GameOverlayHost {
 
     void onConfigurationChanged() {
         if (arcade != null) arcade.resized();
+        if (slingshot != null) slingshot.resized();
+        if (bugHunt != null) bugHunt.resized();
     }
 
     void closeAll() {

@@ -33,13 +33,16 @@ class HybridCortexService:
         self.embed_model = str(embed_model or DEFAULT_EMBED_MODEL)
         self.ai_enabled = bool(ai_enabled)
         self.composer = ProceduralExpressionComposer()
+        self._state_lock = threading.RLock()
         self._busy_lock = threading.Lock()
+        self._closed = False
         self._rag_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pawmind-rag")
         self.last_intent: dict = {}
 
-    def shutdown(self):
+    def shutdown(self, wait: bool = False):
+        self._closed = True
         try:
-            self._rag_executor.shutdown(wait=False, cancel_futures=True)
+            self._rag_executor.shutdown(wait=bool(wait), cancel_futures=True)
         except Exception:
             pass
 
@@ -56,7 +59,7 @@ class HybridCortexService:
         return fetch_local_embedding(text, base_url=self.ollama_url, model=self.embed_model, timeout=2.5)
 
     def remember_semantic(self, text: str, *, kind: str = "episodic", tags: str = "", allow_remote_embed: bool = True) -> int:
-        if self.vector_memory is None:
+        if self._closed or self.vector_memory is None:
             return 0
         use_remote = bool(self.ai_enabled and allow_remote_embed)
         return self.vector_memory.remember(
@@ -68,7 +71,7 @@ class HybridCortexService:
         )
 
     def remember_semantic_async(self, text: str, *, kind: str = "episodic", tags: str = "", on_done=None) -> bool:
-        if self.vector_memory is None:
+        if self._closed or self.vector_memory is None:
             return False
         if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
             rid = self.remember_semantic(text, kind=kind, tags=tags, allow_remote_embed=False)
@@ -77,6 +80,8 @@ class HybridCortexService:
             return True
 
         def _work():
+            if self._closed:
+                return
             try:
                 rid = self.remember_semantic(text, kind=kind, tags=tags, allow_remote_embed=True)
                 if callable(on_done):
@@ -91,13 +96,14 @@ class HybridCortexService:
             return False
 
     def retrieve_semantic(self, query: str, top_k: int = 4, *, allow_remote_embed: bool = True) -> list[dict]:
-        if self.vector_memory is None:
+        if self._closed or self.vector_memory is None:
             return []
         use_remote = bool(self.ai_enabled and allow_remote_embed)
         return self.vector_memory.search(
             query,
             top_k=top_k,
             embed_fn=self.embed_text if use_remote else None,
+            model_name=self.embed_model if use_remote else "hash128",
         )
 
     def generate_free_expression(
@@ -113,10 +119,12 @@ class HybridCortexService:
     ) -> dict:
         hour = datetime.now().hour
         query = user_request or f"{activity} {emotion} {owner_name}"
-        rag = self.retrieve_semantic(query, top_k=4)
+        rag = self.retrieve_semantic(query, top_k=4, allow_remote_embed=allow_llm)
         id_sum = self.self_identity.prompt_summary() if self.self_identity is not None else ""
 
         if allow_llm and self.ai_enabled:
+            with self._state_lock:
+                recent_acts = list(self.composer.recent_signatures)
             sys_p, usr_p = build_free_expression_prompt(
                 pet_name=pet_name,
                 owner_name=owner_name,
@@ -125,7 +133,7 @@ class HybridCortexService:
                 hour=hour,
                 identity_summary=id_sum,
                 rag_snippets=[str(m.get("text", ""))[:100] for m in rag],
-                recent_acts=list(self.composer.recent_signatures),
+                recent_acts=recent_acts,
                 user_request=user_request,
             )
             raw = None
@@ -163,8 +171,9 @@ class HybridCortexService:
                         owner_name=owner_name,
                         created_by="llm",
                     )
-                self.composer.recent_signatures.append(f"{parsed['action']}:{parsed.get('text', '')[:32]}")
-                self.last_intent = parsed
+                with self._state_lock:
+                    self.composer.recent_signatures.append(f"{parsed['action']}:{parsed.get('text', '')[:32]}")
+                    self.last_intent = parsed
                 return parsed
 
         fallback = self.composer.compose(
@@ -178,8 +187,9 @@ class HybridCortexService:
             meme_engine=self.meme_engine,
             rag_memories=rag,
         )
-        self.composer.recent_signatures.append(f"{fallback['action']}:{fallback.get('text', '')[:32]}")
-        self.last_intent = fallback
+        with self._state_lock:
+            self.composer.recent_signatures.append(f"{fallback['action']}:{fallback.get('text', '')[:32]}")
+            self.last_intent = fallback
         return fallback
 
     def forge_autonomous_module(self, *, pet_name: str, goal_hint: str = "", allow_llm: bool = True) -> dict:
@@ -233,5 +243,9 @@ class HybridCortexService:
             finally:
                 self._busy_lock.release()
 
-        threading.Thread(target=_job, name="PawMindFreeExpr", daemon=True).start()
-        return True
+        try:
+            threading.Thread(target=_job, name="PawMindFreeExpr", daemon=True).start()
+            return True
+        except Exception:
+            self._busy_lock.release()
+            return False

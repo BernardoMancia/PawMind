@@ -21,11 +21,20 @@ SKIP_DIR_NAMES = {
     "build",
     "dist",
     "memory",
+    "dados_portateis",
+    "cuda_runtime",
+    "voices",
+    "self_modules",
+    "custom_pets",
     "tests",
     "releases",
     ".git",
 }
 SKIP_EXTS = {".pyc", ".pyo", ".db", ".sqlite", ".log", ".tmp"}
+
+
+def _py_ver_tag() -> str:
+    return f"{sys.version_info.major}{sys.version_info.minor}"
 
 
 def _read_version() -> str:
@@ -47,22 +56,24 @@ def _copy_clean_tree(src: Path, dst: Path):
 
 
 def _find_base_python_dir() -> Path:
+    py_dll = f"python{_py_ver_tag()}.dll"
     base_prefix = Path(sys.base_prefix).resolve()
-    if (base_prefix / "python.exe").is_file() and (base_prefix / "python311.dll").is_file():
+    if (base_prefix / "python.exe").is_file() and (base_prefix / py_dll).is_file():
         return base_prefix
     cand = Path(sys.executable).resolve().parent
     if (cand / "python.exe").is_file():
         return cand
-    raise FileNotFoundError("Base Python 3.11 runtime not found.")
+    raise FileNotFoundError(f"Base Python runtime ({py_dll}) not found.")
 
 
 def _copy_psf_python_runtime(dst_py: Path):
     base = _find_base_python_dir()
+    py_dll_l = f"python{_py_ver_tag()}.dll".lower()
     dst_py.mkdir(parents=True, exist_ok=True)
     for item in base.iterdir():
         name_l = item.name.lower()
         if item.is_file() and (
-            name_l in ("python.exe", "pythonw.exe", "vcruntime140.dll", "vcruntime140_1.dll", "python3.dll", "python311.dll", "libffi-8.dll", "libcrypto-3.dll", "libssl-3.dll", "sqlite3.dll")
+            name_l in ("python.exe", "pythonw.exe", "vcruntime140.dll", "vcruntime140_1.dll", "python3.dll", py_dll_l, "libffi-8.dll", "libcrypto-3.dll", "libssl-3.dll", "sqlite3.dll")
             or name_l.endswith(".cat")
         ):
             shutil.copy2(item, dst_py / item.name)
@@ -114,6 +125,7 @@ def _copy_venv_packages(dst_site: Path, exe_path: Path | None):
         "pywintypes",
         "pythoncom",
         "winrt",
+        "typing_extensions",
         "shiboken6",
         "PySide6",
     )
@@ -156,6 +168,8 @@ def _copy_venv_packages(dst_site: Path, exe_path: Path | None):
         "openglwidgets",
         "multimediawidgets",
         "qt6opengl.dll",
+        "qtopengl.pyd",
+        "openglrenderer",
     )
 
     for entry in venv_site.iterdir():
@@ -175,7 +189,8 @@ def _copy_venv_packages(dst_site: Path, exe_path: Path | None):
                 d
                 for d in dirs
                 if d != "__pycache__"
-                and not (nl == "pyside6" and any(sk in d.lower() for sk in ("qml", "translations", "examples", "include", "typesystems", "resources", "doc")))
+                and d.lower() not in ("demos", "test", "tests")
+                and not (nl == "pyside6" and any(sk in d.lower() for sk in ("qml", "translations", "examples", "include", "typesystems", "resources", "doc", "glue", "metatypes")))
                 and not (nl == "numpy" and d in ("tests", "testing", "f2py", "doc", "include"))
             ]
             rel = Path(root).relative_to(venv_site)
@@ -183,25 +198,31 @@ def _copy_venv_packages(dst_site: Path, exe_path: Path | None):
             out_dir.mkdir(parents=True, exist_ok=True)
             for fname in files:
                 fl = fname.lower()
-                if fl.endswith((".pyc", ".pyo", ".pyi", ".h", ".lib", ".pdb")):
+                if fl.endswith((".pyc", ".pyo", ".pyi", ".h", ".lib", ".pdb", ".chm")):
                     continue
                 if nl == "pyside6" and any(sk in fl for sk in skip_qt_patterns):
                     continue
                 if nl == "pyside6" and fl.endswith(".exe"):
                     continue
                 shutil.copy2(Path(root) / fname, out_dir / fname)
+    sys32_src = dst_site / "pywin32_system32"
+    py_root = dst_site.parent.parent
+    if sys32_src.is_dir():
+        for dll in sys32_src.glob("*.dll"):
+            shutil.copy2(dll, py_root / dll.name)
 
 
 def _write_launchers(stage_root: Path, version: str):
     (stage_root / "VERSION").write_text(f"{version}\n", encoding="utf-8")
-    pth_file = stage_root / "runtime" / "python" / "python311._pth"
+    pth_file = stage_root / "runtime" / "python" / f"python{_py_ver_tag()}._pth"
     pth_file.write_text(
         "Lib\n"
+        "Lib\\site-packages\n"
+        "Lib\\site-packages\\win32\n"
+        "Lib\\site-packages\\win32\\lib\n"
+        "Lib\\site-packages\\Pythonwin\n"
+        "Lib\\site-packages\\pywin32_system32\n"
         "DLLs\n"
-        "site-packages\n"
-        "site-packages\\win32\n"
-        "site-packages\\win32\\lib\n"
-        "site-packages\\Pythonwin\n"
         "..\\..\\app\n"
         "import site\n",
         encoding="utf-8",
@@ -262,16 +283,43 @@ def _verify_isolated_boot(zip_path: Path):
         py_exe = app_root / "runtime" / "python" / "python.exe"
         main_py = app_root / "app" / "main.py"
         data_dir = tmp / "isolated_data"
-        env = dict(os.environ)
-        env["PAWMIND_DATA_DIR"] = str(data_dir)
-        env["QT_QPA_PLATFORM"] = "offscreen"
-        env.pop("PYTHONPATH", None)
+        win_root = os.environ.get("SystemRoot", r"C:\Windows")
+        env = {
+            "SystemRoot": win_root,
+            "WINDIR": win_root,
+            "COMSPEC": os.environ.get("COMSPEC", rf"{win_root}\System32\cmd.exe"),
+            "PATH": rf"{win_root}\System32;{win_root};{win_root}\System32\Wbem",
+            "TEMP": str(tmp),
+            "TMP": str(tmp),
+            "USERPROFILE": os.environ.get("USERPROFILE", str(tmp)),
+            "LOCALAPPDATA": str(data_dir),
+            "PAWMIND_DATA_DIR": str(data_dir),
+            "QT_QPA_PLATFORM": "offscreen",
+        }
+        imp_check = subprocess.run(
+            [
+                str(py_exe),
+                "-c",
+                "import win32gui, win32api, win32process, pywintypes, PySide6, PySide6.QtMultimedia, PySide6.QtNetwork, winrt.windows.media.control, numpy, psutil; print('IMPORTS_OK')",
+            ],
+            cwd=str(app_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        if imp_check.returncode != 0 or "IMPORTS_OK" not in imp_check.stdout:
+            raise RuntimeError(f"Clean-PATH import verification failed ({imp_check.returncode}):\n{imp_check.stdout}\n{imp_check.stderr}")
         proc = subprocess.run(
             [str(py_exe), str(main_py), "--direto", "--sair-em", "2.5"],
             cwd=str(app_root),
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=45,
         )
         if proc.returncode != 0:
@@ -293,7 +341,7 @@ def build_portable_zip() -> Path:
         stage_root = Path(td) / folder_name
         app_dir = stage_root / "app"
         py_dir = stage_root / "runtime" / "python"
-        site_dir = py_dir / "site-packages"
+        site_dir = py_dir / "Lib" / "site-packages"
 
         _copy_clean_tree(DESKTOP_DIR / "pawmind", app_dir / "pawmind")
         _copy_clean_tree(DESKTOP_DIR / "assets", app_dir / "assets")

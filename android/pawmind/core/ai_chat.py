@@ -3,6 +3,7 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -78,12 +79,45 @@ def _clear_ollama_circuit(base: str):
         _OLLAMA_UNREACHABLE_UNTIL.pop(key, None)
 
 
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _open_ai_url(req: urllib.request.Request, timeout: float):
+    if _is_loopback_url(req.full_url) and urllib.request.getproxies():
+        return _NO_PROXY_OPENER.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _extract_first_json_dict(raw_txt: str) -> dict | None:
+    try:
+        parsed = json.loads(raw_txt)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    dec = json.JSONDecoder()
+    idx = 0
+    while True:
+        pos = raw_txt.find("{", idx)
+        if pos < 0:
+            break
+        try:
+            obj, _end = dec.raw_decode(raw_txt, pos)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+        idx = pos + 1
+    return None
+
+
 def fetch_local_embedding(
     text: str,
     *,
     base_url: str = DEFAULT_OLLAMA_URL,
     model: str = DEFAULT_EMBED_MODEL,
     timeout: float = 2.5,
+    api_key: str = "",
 ) -> list[float] | None:
     clean = " ".join(str(text or "").split())[:600]
     if not clean:
@@ -94,24 +128,38 @@ def fetch_local_embedding(
         return None
     if _is_ollama_circuit_open(base):
         return None
-    for endpoint, payload in (
-        (f"{base}/api/embed", {"model": model, "input": clean}),
-        (f"{base}/api/embeddings", {"model": model, "prompt": clean}),
-    ):
+    is_openai = base.endswith("/v1") or "/v1/" in base
+    candidates = (
+        ((f"{base}/embeddings", {"model": model, "input": clean}),)
+        if is_openai
+        else (
+            (f"{base}/api/embed", {"model": model, "input": clean}),
+            (f"{base}/api/embeddings", {"model": model, "prompt": clean}),
+            (f"{base}/v1/embeddings", {"model": model, "input": clean}),
+        )
+    )
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    for endpoint, payload in candidates:
         try:
             req = urllib.request.Request(
                 endpoint,
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=max(0.8, float(timeout))) as resp:
+            with _open_ai_url(req, timeout=max(0.8, float(timeout))) as resp:
                 body = _read_bounded_json(resp)
             _clear_ollama_circuit(base)
             if isinstance(body.get("embeddings"), list) and body["embeddings"] and isinstance(body["embeddings"][0], list):
                 return [float(x) for x in body["embeddings"][0]]
             if isinstance(body.get("embedding"), list) and body["embedding"]:
                 return [float(x) for x in body["embedding"]]
+            if isinstance(body.get("data"), list) and body["data"] and isinstance(body["data"][0], dict):
+                vec = body["data"][0].get("embedding")
+                if isinstance(vec, list) and vec:
+                    return [float(x) for x in vec]
         except urllib.error.HTTPError as herr:
             _clear_ollama_circuit(base)
             if herr.code in (404, 405):
@@ -134,6 +182,7 @@ def call_local_freeform_json(
     timeout: float = 35.0,
     max_tokens: int = 420,
     temperature: float = 0.92,
+    api_key: str = "",
 ) -> dict | None:
     try:
         base = _validate_http_url(base_url or DEFAULT_OLLAMA_URL)
@@ -161,16 +210,36 @@ def call_local_freeform_json(
             "keep_alive": "10m",
             "options": {"num_predict": int(max_tokens), "temperature": float(temperature)},
         }
-    try:
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    def _post_ff(body_payload: dict) -> dict:
         req = urllib.request.Request(
             url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            data=json.dumps(body_payload).encode("utf-8"),
+            headers=headers,
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=max(4.0, float(timeout))) as resp:
-            body = _read_bounded_json(resp)
+        with _open_ai_url(req, timeout=max(4.0, float(timeout))) as resp:
+            return _read_bounded_json(resp)
+
+    try:
+        try:
+            body = _post_ff(payload)
+        except urllib.error.HTTPError as herr:
+            detail = _read_http_error_detail(herr).lower()
+            if not is_openai and "think" in payload and herr.code == 400 and ("think" in detail or "unknown" in detail):
+                retry_payload = dict(payload)
+                retry_payload.pop("think", None)
+                body = _post_ff(retry_payload)
+            else:
+                _clear_ollama_circuit(base)
+                return None
         _clear_ollama_circuit(base)
+    except urllib.error.HTTPError:
+        _clear_ollama_circuit(base)
+        return None
     except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionRefusedError, OSError):
         _trip_ollama_circuit(base)
         return None
@@ -186,18 +255,7 @@ def call_local_freeform_json(
         return None
     if raw_txt.startswith("```"):
         raw_txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_txt, flags=re.I | re.S).strip()
-    try:
-        parsed = json.loads(raw_txt)
-        return parsed if isinstance(parsed, dict) else None
-    except Exception:
-        m = re.search(r"\{.*\}", raw_txt, re.S)
-        if m:
-            try:
-                parsed = json.loads(m.group(0))
-                return parsed if isinstance(parsed, dict) else None
-            except Exception:
-                return None
-    return None
+    return _extract_first_json_dict(raw_txt)
 
 
 def _is_android_runtime() -> bool:
@@ -227,7 +285,7 @@ def _is_loopback_ollama_url(url: str) -> bool:
     if not _is_loopback_url(url):
         return False
     parsed = urllib.parse.urlparse(str(url or "").strip())
-    return parsed.port in (None, 11434)
+    return parsed.port == 11434
 
 
 def _is_embedding_model(name: str) -> bool:
@@ -272,6 +330,10 @@ def _is_connection_refused(exc: BaseException) -> bool:
 
 
 def _read_http_error_detail(exc: urllib.error.HTTPError) -> str:
+    cached = getattr(exc, "_pawmind_detail", None)
+    if isinstance(cached, str):
+        return cached
+    detail = ""
     try:
         raw = exc.read(4096).decode("utf-8", errors="replace").strip()
         if raw.startswith("{"):
@@ -279,12 +341,22 @@ def _read_http_error_detail(exc: urllib.error.HTTPError) -> str:
             if isinstance(parsed, dict):
                 err = parsed.get("error")
                 if isinstance(err, dict):
-                    return str(err.get("message") or err)
-                if err:
-                    return str(err)
-        return raw[:220]
+                    detail = str(err.get("message") or err)
+                elif err:
+                    detail = str(err)
+                else:
+                    detail = raw[:220]
+            else:
+                detail = raw[:220]
+        else:
+            detail = raw[:220]
     except Exception:
-        return ""
+        detail = ""
+    try:
+        setattr(exc, "_pawmind_detail", detail)
+    except Exception:
+        pass
+    return detail
 
 
 def _friendly_ai_error(
@@ -356,7 +428,7 @@ def _probe_local_endpoint(base: str, timeout: float) -> tuple[list[str], list[st
     url = f"{base}/models" if is_openai else f"{base}/api/tags"
     t0 = time.perf_counter()
     req = urllib.request.Request(url, method="GET")
-    with urllib.request.urlopen(req, timeout=max(0.4, float(timeout))) as resp:
+    with _open_ai_url(req, timeout=max(0.4, float(timeout))) as resp:
         body = _read_bounded_json(resp)
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     has_catalog_key = isinstance(body.get("models"), list) or isinstance(body.get("data"), list)
@@ -485,6 +557,7 @@ def discover_local_models(
 
     try:
         chat_models, embed_models, latency_ms, has_catalog_key = _probe_local_endpoint(base, timeout)
+        _clear_ollama_circuit(base)
         return {
             "ok": True,
             "url": base,
@@ -504,6 +577,7 @@ def discover_local_models(
     if auto_start and is_timeout and _is_loopback_ollama_url(base):
         try:
             chat_models, embed_models, latency_ms, has_catalog_key = _probe_local_endpoint(base, max(12.0, float(timeout)))
+            _clear_ollama_circuit(base)
             return {
                 "ok": True,
                 "url": base,
@@ -525,6 +599,7 @@ def discover_local_models(
             auto_started = status == "started"
             try:
                 chat_models, embed_models, latency_ms, has_catalog_key = _probe_local_endpoint(base, max(6.0, float(timeout)))
+                _clear_ollama_circuit(base)
                 return {
                     "ok": True,
                     "url": base,
@@ -543,6 +618,7 @@ def discover_local_models(
     if auto_start and _is_connection_refused(last_exc) and _is_loopback_ollama_url(base):
         try:
             chat_models, embed_models, latency_ms, has_catalog_key = _probe_local_endpoint(DEFAULT_LMSTUDIO_URL, min(1.0, float(timeout)))
+            _clear_ollama_circuit(DEFAULT_LMSTUDIO_URL)
             return {
                 "ok": True,
                 "url": DEFAULT_LMSTUDIO_URL,
@@ -602,7 +678,7 @@ def benchmark_local_model(cfg: dict) -> dict:
             "reply": reply[:120],
             "error": "",
             "provider": "offline",
-            "resolved_model": "Super Cérebro LIF v6 (Offline)",
+            "resolved_model": "Super Cérebro LIF v7 (Offline)",
             "resolved_url": "",
             "auto_started": False,
         }
@@ -743,8 +819,16 @@ def build_system_prompt(
         f"Você é {pet_name}, um pet virtual de tela. {description}".strip()
     )
     emotion = state.get("emotion", "observando")
-    energy = round(float(state.get("energy", 0.8)) * 100)
-    hunger = round(float(state.get("hunger", 0.2)) * 100)
+    try:
+        raw_energy = float(state.get("energy", 0.8))
+    except Exception:
+        raw_energy = 0.8
+    try:
+        raw_hunger = float(state.get("hunger", 0.2))
+    except Exception:
+        raw_hunger = 0.2
+    energy = round((max(0.0, min(1.0, raw_energy)) if math.isfinite(raw_energy) else 0.8) * 100)
+    hunger = round((max(0.0, min(1.0, raw_hunger)) if math.isfinite(raw_hunger) else 0.2) * 100)
     context = state.get("context", "livre")
     level = int(state.get("level", 1))
     extra_lines = []
@@ -789,8 +873,20 @@ def offline_reply(
     state = state if isinstance(state, dict) else {}
     low = (user_text or "").strip().lower()
     emotion = str(state.get("emotion", "observando"))
-    energy = float(state.get("energy", 0.8))
-    hunger = float(state.get("hunger", 0.2))
+    try:
+        energy = float(state.get("energy", 0.8))
+    except (TypeError, ValueError):
+        energy = 0.8
+    if not math.isfinite(energy):
+        energy = 0.8
+    energy = max(0.0, min(1.0, energy))
+    try:
+        hunger = float(state.get("hunger", 0.2))
+    except (TypeError, ValueError):
+        hunger = 0.2
+    if not math.isfinite(hunger):
+        hunger = 0.2
+    hunger = max(0.0, min(1.0, hunger))
 
     prefix = ""
     if pet_id == "palacio":
@@ -812,7 +908,7 @@ def offline_reply(
         if learned_facts:
             k, v = learned_facts[0]
             if k == "apelido":
-                return f"{prefix}Prazer oficial, {v}! Gravei seu nome no meu hipocampo do Super Cérebro LIF v6!"
+                return f"{prefix}Prazer oficial, {v}! Gravei seu nome no meu hipocampo do Super Cérebro LIF v7!"
             return f"{prefix}Anotado no meu hipocampo{owner_tag}: você curte '{v}'! Vou lembrar disso."
         trick = cognitive.match_trick(user_text)
         if trick is not None:
@@ -897,6 +993,7 @@ def offline_reply(
 class PetChatSession:
 
     def __init__(self, config: dict | None = None):
+        self._lock = threading.RLock()
         self.config = self._normalize_config(config)
         self.history: list[dict[str, str]] = []
 
@@ -911,6 +1008,12 @@ class PetChatSession:
             ollama_url = _validate_http_url(raw_ollama)
         except ValueError:
             ollama_url = DEFAULT_OLLAMA_URL
+        try:
+            to_val = float(raw.get("timeout", 60.0))
+            if to_val != to_val or abs(to_val) == float("inf"):
+                to_val = 60.0
+        except (TypeError, ValueError):
+            to_val = 60.0
         return {
             "mode": mode,
             "gemini_api_key": str(raw.get("gemini_api_key", "")).strip(),
@@ -918,36 +1021,44 @@ class PetChatSession:
             "ollama_url": ollama_url,
             "ollama_model": str(raw.get("ollama_model", DEFAULT_OLLAMA_MODEL)).strip() or DEFAULT_OLLAMA_MODEL,
             "ollama_api_key": str(raw.get("ollama_api_key", "")).strip(),
-            "timeout": max(3.0, min(120.0, float(raw.get("timeout", 60.0)))),
+            "timeout": max(3.0, min(120.0, to_val)),
         }
 
     def update_config(self, raw: dict | None):
-        self.config = self._normalize_config(raw)
+        with self._lock:
+            self.config = self._normalize_config(raw)
 
     def clear(self):
-        self.history.clear()
+        with self._lock:
+            self.history.clear()
 
     def _call_gemini(self, system_prompt: str, user_text: str, image_b64: str | None = None, use_history: bool = True) -> str:
-        key = self.config["gemini_api_key"]
+        with self._lock:
+            cfg = dict(self.config)
+            hist_snap = list(self.history[-6:]) if use_history else []
+        key = cfg["gemini_api_key"]
         if not key:
             raise ValueError("Chave da Gemini API não configurada.")
-        model = self.config["gemini_model"]
+        model = cfg["gemini_model"]
         if not _VALID_MODEL_RX.match(model) or ".." in model or "/" in model:
             raise ValueError(f"Nome de modelo Gemini inválido: {model!r}")
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         contents = []
         if use_history:
-            for turn in self.history[-6:]:
+            for turn in hist_snap:
                 role = "user" if turn["role"] == "user" else "model"
                 contents.append({"role": role, "parts": [{"text": turn["text"]}]})
         user_parts: list[dict] = [{"text": user_text}]
         if image_b64:
             user_parts.append({"inline_data": {"mime_type": "image/jpeg", "data": image_b64}})
         contents.append({"role": "user", "parts": user_parts})
+        gen_cfg: dict = {"maxOutputTokens": 260, "temperature": 0.85}
+        if "2.5" in model:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
         payload = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
             "contents": contents,
-            "generationConfig": {"maxOutputTokens": 220, "temperature": 0.85},
+            "generationConfig": gen_cfg,
         }
         req = urllib.request.Request(
             url,
@@ -955,11 +1066,11 @@ class PetChatSession:
             headers={"Content-Type": "application/json", "x-goog-api-key": key},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.config["timeout"]) as resp:
+        with urllib.request.urlopen(req, timeout=cfg["timeout"]) as resp:
             body = _read_bounded_json(resp)
         candidates = body.get("candidates") or []
         parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
-        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")).strip()
         if not text:
             raise ValueError("Resposta vazia do Gemini.")
         return text
@@ -973,11 +1084,16 @@ class PetChatSession:
         max_tokens: int = 220,
         auto_start: bool = True,
     ) -> str:
-        base = _validate_http_url(self.config["ollama_url"])
-        model = self.config["ollama_model"]
+        with self._lock:
+            cfg = dict(self.config)
+            hist_snap = list(self.history[-6:]) if use_history else []
+        base = _validate_http_url(cfg["ollama_url"])
+        if not auto_start and _is_ollama_circuit_open(base):
+            raise ConnectionRefusedError(f"Servidor local em cooldown de reconexão ({base}).")
+        model = cfg["ollama_model"]
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
         if use_history:
-            for turn in self.history[-6:]:
+            for turn in hist_snap:
                 messages.append({"role": turn["role"], "content": turn["text"]})
 
         is_openai = base.endswith("/v1") or "/v1/chat/completions" in base
@@ -995,8 +1111,8 @@ class PetChatSession:
             messages.append({"role": "user", "content": user_text})
 
         headers = {"Content-Type": "application/json"}
-        if self.config["ollama_api_key"]:
-            headers["Authorization"] = f"Bearer {self.config['ollama_api_key']}"
+        if cfg["ollama_api_key"]:
+            headers["Authorization"] = f"Bearer {cfg['ollama_api_key']}"
 
         url = base if "/chat/completions" in base or "/api/chat" in base else (
             f"{base}/chat/completions" if is_openai else f"{base}/api/chat"
@@ -1020,7 +1136,7 @@ class PetChatSession:
                 headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=self.config["timeout"]) as resp:
+            with _open_ai_url(req, timeout=cfg["timeout"]) as resp:
                 return _read_bounded_json(resp)
 
         def _post_compat(body_payload: dict) -> dict:
@@ -1036,23 +1152,27 @@ class PetChatSession:
 
         try:
             body = _post_compat(payload)
+            _clear_ollama_circuit(base)
+        except urllib.error.HTTPError:
+            _clear_ollama_circuit(base)
+            raise
         except Exception as exc:
-            if auto_start and _is_connection_refused(exc) and _is_loopback_ollama_url(base):
-                started_ok, _status = ensure_local_ollama_running(base, wait_s=30.0)
+            if auto_start and not _is_ollama_circuit_open(base) and _is_connection_refused(exc) and _is_loopback_ollama_url(base):
+                started_ok, _status = ensure_local_ollama_running(base, wait_s=15.0)
                 if started_ok:
                     body = _post_compat(payload)
+                    _clear_ollama_circuit(base)
                 else:
+                    _trip_ollama_circuit(base)
                     raise
             else:
+                if _is_connection_refused(exc) or isinstance(exc, (urllib.error.URLError, TimeoutError, socket.timeout, OSError)):
+                    _trip_ollama_circuit(base)
                 raise
 
         if "message" in body and isinstance(body["message"], dict):
             raw_content = str(body["message"].get("content", "") or "")
             text = _THINK_TAG_RX.sub("", raw_content).strip()
-            if not text:
-                raw_thinking = str(body["message"].get("thinking", "") or "").strip()
-                if raw_thinking:
-                    text = raw_thinking.splitlines()[-1].strip()
         elif "choices" in body and body["choices"]:
             raw_content = str(((body["choices"][0] or {}).get("message") or {}).get("content", "") or "")
             text = _THINK_TAG_RX.sub("", raw_content).strip()
@@ -1063,7 +1183,8 @@ class PetChatSession:
         return text
 
     def quick_reaction(self, system_prompt: str, prompt: str, image_b64: str | None = None) -> tuple[str, str]:
-        mode = self.config["mode"]
+        with self._lock:
+            mode = self.config["mode"]
         if mode == "gemini":
             try:
                 return self._call_gemini(system_prompt, prompt, image_b64=image_b64, use_history=False), "gemini"
@@ -1109,8 +1230,10 @@ class PetChatSession:
             if matched_trick is not None:
                 triggered_action = matched_trick["action"]
 
-        mode = self.config["mode"]
-        is_local_ollama = mode == "ollama" and _is_loopback_url(self.config["ollama_url"])
+        with self._lock:
+            cfg = dict(self.config)
+        mode = cfg["mode"]
+        is_local_ollama = mode == "ollama" and _is_loopback_url(cfg["ollama_url"])
         send_mem = True if is_local_ollama else bool(include_memories)
         system_prompt = build_system_prompt(
             pet_id,
@@ -1131,7 +1254,7 @@ class PetChatSession:
                 reply = self._call_gemini(system_prompt, clean)
                 provider_used = "gemini"
             except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ValueError, OSError, KeyError) as exc:
-                reason = _friendly_ai_error(exc, model=self.config["gemini_model"])
+                reason = _friendly_ai_error(exc, model=cfg["gemini_model"])
                 fallback_reason = f"Gemini indisponível ({reason}); usando modo offline."
         elif mode == "ollama":
             try:
@@ -1140,8 +1263,8 @@ class PetChatSession:
             except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ValueError, OSError, KeyError) as exc:
                 reason = _friendly_ai_error(
                     exc,
-                    url=self.config["ollama_url"],
-                    model=self.config["ollama_model"],
+                    url=cfg["ollama_url"],
+                    model=cfg["ollama_model"],
                     ollama_installed=bool(find_ollama_executable()),
                 )
                 fallback_reason = f"Ollama/local indisponível ({reason}); usando modo offline."
@@ -1150,7 +1273,7 @@ class PetChatSession:
             if learned_facts:
                 k, v = learned_facts[0]
                 if k == "apelido":
-                    reply = f"Prazer oficial, {v}! Gravei seu nome no meu hipocampo do Super Cérebro LIF v6!"
+                    reply = f"Prazer oficial, {v}! Gravei seu nome no meu hipocampo do Super Cérebro LIF v7!"
                 else:
                     reply = f"Anotado no meu hipocampo: você curte '{v}'! Vou lembrar disso."
             elif matched_trick is not None:
@@ -1166,10 +1289,11 @@ class PetChatSession:
                     extract_facts=False,
                 )
 
-        self.history.append({"role": "user", "text": clean})
-        self.history.append({"role": "assistant", "text": reply})
-        if len(self.history) > MAX_HISTORY * 2:
-            self.history = self.history[-(MAX_HISTORY * 2):]
+        with self._lock:
+            self.history.append({"role": "user", "text": clean})
+            self.history.append({"role": "assistant", "text": reply})
+            if len(self.history) > MAX_HISTORY * 2:
+                self.history = self.history[-(MAX_HISTORY * 2):]
 
         return {
             "reply": reply,

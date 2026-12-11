@@ -80,8 +80,11 @@ class PlusHubDialog(
     lan_received = Signal(dict, str)
     lan_pulled = Signal(str)
     lan_status = Signal(str)
+    lan_push_done = Signal(bool, str, str)
     local_models_found = Signal(dict)
     local_bench_done = Signal(dict)
+    rag_results_ready = Signal(list)
+    gpu_telemetry_ready = Signal(dict)
 
     def __init__(self, app_ref, initial_tab: int = 0):
         super().__init__()
@@ -112,8 +115,11 @@ class PlusHubDialog(
         self.lan_received.connect(self._on_lan_bundle_received)
         self.lan_pulled.connect(self._on_lan_bundle_pulled)
         self.lan_status.connect(self._set_lan_status)
+        self.lan_push_done.connect(self._on_lan_push_done)
         self.local_models_found.connect(self._on_local_models_found)
         self.local_bench_done.connect(self._on_local_bench_done)
+        self.rag_results_ready.connect(self._on_rag_results_ready)
+        self.gpu_telemetry_ready.connect(self._on_gpu_telemetry_ready)
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
@@ -410,6 +416,17 @@ class PlusHubDialog(
     def _cleanup_resources(self):
         self._pomo_timer.stop()
         self._audio_timer.stop()
+        vis_timer = getattr(self, "_visual_save_timer", None)
+        if vis_timer is not None and vis_timer.isActive():
+            vis_timer.stop()
+            try:
+                self.app.save_plus_state()
+            except Exception:
+                pass
+        for t_attr in ("_reflex_timer", "_portal_hide_timer"):
+            tmr = getattr(self, t_attr, None)
+            if tmr is not None:
+                tmr.stop()
         self._stop_lan_server()
 
     def hideEvent(self, event):

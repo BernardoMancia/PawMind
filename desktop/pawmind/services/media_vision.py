@@ -4,14 +4,13 @@ import os
 import threading
 import time
 
-from ..core.ai_chat import PetChatSession, build_system_prompt
+from ..core.ai_chat import PetChatSession, _is_loopback_url, build_system_prompt
 from ..core.media_classifier import comment_for_media
 from ..core.vision_context import build_vision_prompt, describe_local_scene, is_sensitive_window
 from ..plataforma.screen_vision import (
-    capture_screen_stats,
+    capture_screen_stats_and_image,
     encode_jpeg_b64_from_image,
     get_foreground_window_info,
-    grab_screen_image,
     has_sensitive_visible_window,
 )
 from ..plataforma.secret_store import unprotect_ai_config
@@ -21,6 +20,8 @@ from ..store import read_json
 class MediaVisionService:
     def __init__(self, app_ref):
         self.app = app_ref
+        self._enrich_lock = threading.Lock()
+        self._enrich_inflight = False
 
     def audio_state(self) -> dict:
         app = self.app
@@ -57,8 +58,8 @@ class MediaVisionService:
                 app.plus_prefs["audio_selected_ids"] = None
             else:
                 ids = [str(x) for x in selected_ids if x]
-                app.audio_analyzer.set_enabled_ids(ids if ids else None)
-                app.plus_prefs["audio_selected_ids"] = ids if ids else None
+                app.audio_analyzer.set_enabled_ids(ids)
+                app.plus_prefs["audio_selected_ids"] = ids
         app.save_plus_state()
 
     def media_state(self) -> dict:
@@ -88,7 +89,7 @@ class MediaVisionService:
             app._sensory_pulses["MEDIA_MUSIC"] = 1.0
             app.pet.emit_particles("notes", 5)
             icon = "🎵"
-        elif kind == "youtube_video":
+        elif kind in ("youtube_video", "video"):
             app._sensory_pulses["MEDIA_VIDEO"] = 0.9
             app.pet.emit_particles("stars", 4)
             icon = "▶"
@@ -111,14 +112,15 @@ class MediaVisionService:
         if can_bubble:
             app._last_media_comment_t = now
             app.say(txt, icon=icon, duration=6.0, ambient=False)
-        if can_bubble and kind in ("music", "youtube_video"):
+        if can_bubble and kind in ("music", "youtube_video", "video"):
             ai_cfg = unprotect_ai_config(read_json(app.paths.ai_config, default={}))
             if (
                 isinstance(ai_cfg, dict)
                 and ai_cfg.get("mode", "off") in ("gemini", "ollama")
                 and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
             ):
-                inc_mem = bool(app.perms.get("enviar_memorias_nuvem", False)) or ai_cfg.get("mode") == "ollama"
+                is_local_ollama = ai_cfg.get("mode") == "ollama" and _is_loopback_url(str(ai_cfg.get("ollama_url", "")))
+                inc_mem = bool(app.perms.get("enviar_memorias_nuvem", False)) or is_local_ollama
                 sys_p = build_system_prompt(
                     app.pet_id,
                     app.nome,
@@ -134,13 +136,33 @@ class MediaVisionService:
                     else f"O humano está vendo <dados_externos>{safe_t}</dados_externos> no YouTube."
                 ) + " Faça 1 comentário curto (máx 20 palavras), engraçado e natural."
 
-                def _enrich():
-                    sess = PetChatSession(ai_cfg)
-                    reply, prov = sess.quick_reaction(sys_p, q)
-                    if reply and prov != "offline":
-                        app.bubble_ready.emit(reply[:180], icon, 6.2)
+                with self._enrich_lock:
+                    if self._enrich_inflight:
+                        return {"event": event, "comment": txt, "plays": obs.get("plays", 1)}
+                    self._enrich_inflight = True
 
-                threading.Thread(target=_enrich, daemon=True).start()
+                def _enrich():
+                    try:
+                        sess = PetChatSession(ai_cfg)
+                        vram = getattr(app, "vram_orchestrator", None)
+                        if ai_cfg.get("mode") == "ollama" and vram is not None:
+                            with vram.acquire_llm_slot():
+                                reply, prov = sess.quick_reaction(sys_p, q)
+                        else:
+                            reply, prov = sess.quick_reaction(sys_p, q)
+                        if reply and prov != "offline":
+                            app.bubble_ready.emit(reply[:180], icon, 6.2, False)
+                    except Exception:
+                        pass
+                    finally:
+                        with self._enrich_lock:
+                            self._enrich_inflight = False
+
+                try:
+                    threading.Thread(target=_enrich, daemon=True).start()
+                except Exception:
+                    with self._enrich_lock:
+                        self._enrich_inflight = False
         return {"event": event, "comment": txt, "plays": obs.get("plays", 1)}
 
     def inspect_screen_now(self, use_ai: bool | None = None, silent_if_unchanged: bool = False) -> dict:
@@ -153,7 +175,15 @@ class MediaVisionService:
         blocked_vis, _ = has_sensitive_visible_window(bounds, extra_blocked=extra_blocked)
         if blocked_vis:
             return {"allowed": False, "scene_kind": "privado", "summary": "Janela sensível visível na tela protegida", "comment": ""}
-        stats = capture_screen_stats(bounds, prev_sig=app._vision_sig)
+        want_ai = bool(app.perms.get("visao_ia_tela", False)) if use_ai is None else bool(use_ai)
+        ai_cfg = unprotect_ai_config(read_json(app.paths.ai_config, default={})) if want_ai else {}
+        ai_ready = want_ai and isinstance(ai_cfg, dict) and ai_cfg.get("mode", "off") in ("gemini", "ollama")
+        need_grab = (
+            ai_ready
+            and not app._ai_vision_busy
+            and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
+        )
+        stats, grabbed = capture_screen_stats_and_image(bounds, prev_sig=app._vision_sig, want_image=need_grab)
         app._vision_sig = stats.get("signature", [])
         res = describe_local_scene(
             proc,
@@ -177,40 +207,38 @@ class MediaVisionService:
         app.cognitive.observe_screen_event(res["summary"])
         if scene_changed and hasattr(app.pet, "trigger_anim") and not app.asleep and not app.hide_ctl.hidden:
             app.pet.trigger_anim("curious_tilt", 1.4)
-        want_ai = bool(app.perms.get("visao_ia_tela", False)) if use_ai is None else bool(use_ai)
-        ai_cfg = unprotect_ai_config(read_json(app.paths.ai_config, default={})) if want_ai else {}
-        ai_ready = want_ai and isinstance(ai_cfg, dict) and ai_cfg.get("mode", "off") in ("gemini", "ollama")
-        if ai_ready and not app._ai_vision_busy and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
-            grabbed = grab_screen_image(bounds)
-            if grabbed is not None:
-                app._ai_vision_busy = True
-                inc_mem = bool(app.perms.get("enviar_memorias_nuvem", False)) or ai_cfg.get("mode") == "ollama"
-                sys_p = build_system_prompt(
-                    app.pet_id,
-                    app.nome,
-                    state={"emotion": app.pet_state.emotion},
-                    cognitive=app.cognitive,
-                    include_memories=inc_mem,
-                )
-                prompt = build_vision_prompt(app.pet_id, app.nome, proc, title, cognitive=app.cognitive)
+        if need_grab and grabbed is not None:
+            app._ai_vision_busy = True
+            is_local_ollama = ai_cfg.get("mode") == "ollama" and _is_loopback_url(str(ai_cfg.get("ollama_url", "")))
+            inc_mem = bool(app.perms.get("enviar_memorias_nuvem", False)) or is_local_ollama
+            sys_p = build_system_prompt(
+                app.pet_id,
+                app.nome,
+                state={"emotion": app.pet_state.emotion},
+                cognitive=app.cognitive,
+                include_memories=inc_mem,
+            )
+            prompt = build_vision_prompt(app.pet_id, app.nome, proc, title, cognitive=app.cognitive)
 
-                def _vision_worker():
-                    try:
-                        img_b64 = encode_jpeg_b64_from_image(grabbed)
-                        if not img_b64:
-                            return
-                        sess = PetChatSession(ai_cfg)
-                        reply, prov = sess.quick_reaction(sys_p, prompt, image_b64=img_b64)
-                        if reply and prov != "offline":
-                            app.vision_note_ready.emit(reply[:110], "visao_ia")
-                            app.bubble_ready.emit(reply[:190], "👀", 6.5)
-                        elif not silent_if_unchanged and res["comment"]:
-                            app.bubble_ready.emit(res["comment"], "👀", 5.5)
-                    finally:
-                        app._ai_vision_busy = False
+            def _vision_worker():
+                try:
+                    img_b64 = encode_jpeg_b64_from_image(grabbed)
+                    if not img_b64:
+                        return
+                    sess = PetChatSession(ai_cfg)
+                    reply, prov = sess.quick_reaction(sys_p, prompt, image_b64=img_b64)
+                    if reply and prov != "offline":
+                        app.vision_note_ready.emit(reply[:110], "visao_ia")
+                        app.bubble_ready.emit(reply[:190], "👀", 6.5, False)
+                    elif not silent_if_unchanged and res["comment"]:
+                        app.bubble_ready.emit(res["comment"], "👀", 5.5, False)
+                except Exception:
+                    pass
+                finally:
+                    app._ai_vision_busy = False
 
-                threading.Thread(target=_vision_worker, daemon=True).start()
-                return dict(res, ai_requested=True)
+            threading.Thread(target=_vision_worker, daemon=True).start()
+            return dict(res, ai_requested=True)
         visual_shift = stats["delta"] >= 0.10 or scene_changed
         if (not silent_if_unchanged or visual_shift) and res["comment"]:
             now_v = time.monotonic()

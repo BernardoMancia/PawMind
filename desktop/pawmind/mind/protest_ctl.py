@@ -101,16 +101,22 @@ class ProtestController:
         body = self.body
         _ex, ey = body.extents()
         top = body.y - ey
+        prev_tilt = getattr(sign, "tilt", 0.0)
         if isinstance(sign, FlagThing):
             sx, sy = body.x + 30 - 10 + sign.width() / 2, top + 24 - sign.height() / 2
+            new_tilt = prev_tilt
         else:
-            sign.tilt = 7.0 * math.sin(now * 6.0) if pr.stage == 2 else 0.0
+            new_tilt = 7.0 * math.sin(now * 6.0) if pr.stage == 2 else 0.0
+            sign.tilt = new_tilt
             sx, sy = body.x, top + 8 - sign.height() / 2
         if screens:
             rect = screen_for_point(body.x, body.y, screens)
             sx, sy = clamp_point_to_screen(sx, sy, sign.width() / 2.0 + 6.0, sign.height() / 2.0 + 6.0, rect)
-        sign.place(sx, sy)
-        sign.update()
+        moved = abs(getattr(sign, "x", -1e9) - sx) > 0.5 or abs(getattr(sign, "y", -1e9) - sy) > 0.5
+        if moved:
+            sign.place(sx, sy)
+        if moved or abs(new_tilt - prev_tilt) > 0.15:
+            sign.update()
 
     def set_visible(self, visible, asleep):
         self.visivel = visible and not asleep

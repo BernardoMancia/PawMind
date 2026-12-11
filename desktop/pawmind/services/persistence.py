@@ -32,26 +32,31 @@ class PersistenceService:
             (app.paths.routine, copy.deepcopy(app.routine), None, True, None),
             (app.paths.plus_prefs, copy.deepcopy(app.plus_prefs), None, True, None),
         ]
+        def _snap_owner(path_dst, data_dict, owner_obj):
+            if owner_obj is not None:
+                owner_obj.dirty = False
+            tasks.append((path_dst, copy.deepcopy(data_dict), owner_obj, True, None))
+
         if getattr(app.progression, "dirty", True):
-            tasks.append((app.progression.path, copy.deepcopy(app.progression.to_dict()), app.progression, True, None))
+            _snap_owner(app.progression.path, app.progression.to_dict(), app.progression)
         if getattr(app.cognitive, "dirty", True):
-            tasks.append((app.cognitive.path, copy.deepcopy(app.cognitive.to_dict()), app.cognitive, True, None))
+            _snap_owner(app.cognitive.path, app.cognitive.to_dict(), app.cognitive)
         if hasattr(app, "inventory") and getattr(app.inventory, "dirty", False):
-            tasks.append((app.inventory.path, copy.deepcopy(app.inventory.to_dict()), app.inventory, True, None))
+            _snap_owner(app.inventory.path, app.inventory.to_dict(), app.inventory)
         if hasattr(app, "shop") and getattr(app.shop, "dirty", False):
-            tasks.append((app.shop.path, copy.deepcopy(app.shop.to_dict()), app.shop, True, None))
+            _snap_owner(app.shop.path, app.shop.to_dict(), app.shop)
         if hasattr(app, "self_identity") and getattr(app.self_identity, "dirty", False):
-            tasks.append((app.self_identity.path, copy.deepcopy(app.self_identity.to_dict()), app.self_identity, True, None))
+            _snap_owner(app.self_identity.path, app.self_identity.to_dict(), app.self_identity)
         if hasattr(app, "meme_engine") and getattr(app.meme_engine, "dirty", False):
-            tasks.append((app.meme_engine.path, copy.deepcopy(app.meme_engine.to_dict()), app.meme_engine, True, None))
+            _snap_owner(app.meme_engine.path, app.meme_engine.to_dict(), app.meme_engine)
         if hasattr(app, "module_forge") and getattr(app.module_forge, "dirty", False):
-            tasks.append((app.module_forge.index_path, {"version": 1, "modules": copy.deepcopy(app.module_forge.modules)}, app.module_forge, True, None))
+            _snap_owner(app.module_forge.index_path, {"version": 1, "modules": app.module_forge.modules}, app.module_forge)
         if hasattr(app, "pet_computer_svc"):
             pcs = app.pet_computer_svc
             if pcs.daily_reports.dirty:
-                tasks.append((pcs.daily_reports.path, copy.deepcopy(pcs.daily_reports.to_dict()), pcs.daily_reports, True, None))
+                _snap_owner(pcs.daily_reports.path, pcs.daily_reports.to_dict(), pcs.daily_reports)
             if pcs.news_radar.dirty:
-                tasks.append((pcs.news_radar.path, copy.deepcopy(pcs.news_radar.to_dict()), pcs.news_radar, True, None))
+                _snap_owner(pcs.news_radar.path, pcs.news_radar.to_dict(), pcs.news_radar)
         return tasks
 
     def _schedule_plus_flush(self):
@@ -86,8 +91,6 @@ class PersistenceService:
                             return
                         try:
                             write_json(dst, data, indent=indent, keep_backup=keep_bak)
-                            if owner is not None:
-                                owner.dirty = False
                         except Exception as err:
                             if owner is not None:
                                 owner.dirty = True
@@ -258,6 +261,7 @@ class PersistenceService:
             if hasattr(app, "duo") and app.duo.active and app.duo.buddy_id and app.duo.brain is not None and app.duo.drives is not None:
                 bp = app.paths.pet(app.duo.buddy_id)
                 if getattr(app.duo.brain, "dirty", True) and hasattr(app.duo.brain, "to_state_dict"):
+                    app.duo.brain.dirty = False
                     tasks.append((str(bp.nervous), app.duo.brain.to_state_dict(), app.duo.brain, True, None))
                 tasks.append((
                     bp.drives,
@@ -281,9 +285,9 @@ class PersistenceService:
             try:
                 if brain_ref is not None and not app.wiping:
                     try:
+                        brain_ref.dirty = False
                         payload = brain_ref.to_state_dict()
                         write_json(brain_dst, payload, indent=None, keep_backup=True)
-                        brain_ref.dirty = False
                     except Exception as err:
                         brain_ref.dirty = True
                         log(f"[app] erro ao salvar cérebro assíncrono ({brain_dst}): {err}")
@@ -292,8 +296,6 @@ class PersistenceService:
                         return
                     try:
                         write_json(dst, data, indent=indent, keep_backup=keep_bak)
-                        if owner is not None:
-                            owner.dirty = False
                     except Exception as err:
                         if owner is not None:
                             owner.dirty = True
@@ -326,6 +328,15 @@ class PersistenceService:
 
     def restore_unified_bundle(self, bundle: dict):
         app = self.app
+        if self._plus_debounce_timer is not None:
+            try:
+                self._plus_debounce_timer.stop()
+            except Exception:
+                pass
+        try:
+            self.executor.submit(lambda: None).result(timeout=5.0)
+        except Exception:
+            pass
         for cid, cdef in (bundle.get("custom_pets") or {}).items():
             try:
                 save_custom_pet(app.paths.writable_pets, cid, cdef)
@@ -369,7 +380,10 @@ class PersistenceService:
             app.routine.update(bundle["routine"])
             write_json(app.paths.routine, app.routine)
         if is_current:
-            app.brain.load(str(app.state_file))
+            if hasattr(app, "neural_worker"):
+                app.neural_worker.sync_call(lambda: app.brain.load(str(app.state_file)))
+            else:
+                app.brain.load(str(app.state_file))
             app.drives.load(app.pet_paths.drives, app.prof)
             app.memory.load()
             app.conditioning.load()
@@ -377,6 +391,19 @@ class PersistenceService:
             app.sad.load(app.prof)
             app.castigo.recarregar()
             app.cognitive.load()
+            if hasattr(app, "vector_memory"):
+                from ..core.vector_memory import SemanticVectorMemory
+                app.vector_memory = SemanticVectorMemory(app.pet_paths.base / "vector_rag.db", max_entries=50000)
+                if hasattr(app, "hybrid_cortex"):
+                    app.hybrid_cortex.vector_memory = app.vector_memory
+                app.cognitive.vector_memories_count = int(app.vector_memory.stats().get("count", 0))
+            if hasattr(app, "self_identity"):
+                app.self_identity.load()
+            if hasattr(app, "meme_engine"):
+                app.meme_engine.load()
+            if hasattr(app, "module_forge"):
+                app.module_forge.load()
+                app.cognitive.forged_modules_count = len(app.module_forge.modules)
             if hasattr(app, "inventory"):
                 app.inventory.load()
             if hasattr(app, "shop"):
@@ -390,6 +417,12 @@ class PersistenceService:
             app.pet.update()
 
     def shutdown(self):
+        if self._plus_debounce_timer is not None:
+            try:
+                self._plus_debounce_timer.stop()
+            except Exception:
+                pass
+            self._plus_debounce_timer = None
         try:
             self.executor.shutdown(wait=True)
         except Exception:

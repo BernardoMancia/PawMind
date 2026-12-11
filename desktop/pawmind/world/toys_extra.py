@@ -40,6 +40,13 @@ class LaserDotWidget(QWidget):
     def place(self):
         self.move(int(self.x_pos - self.width() / 2), int(self.y_pos - self.height() / 2))
 
+    def move_to(self, x: float, y: float):
+        self.x_pos = float(x)
+        self.y_pos = float(y)
+        self.tx = float(x)
+        self.ty = float(y)
+        self.place()
+
     def spawn_at(self, x: float, y: float):
         self.x_pos = float(x)
         self.y_pos = float(y)
@@ -141,6 +148,11 @@ class MusicBoxWidget(QWidget):
     def place(self):
         self.move(int(self.x_pos - self.width() / 2), int(self.y_pos - self.height() / 2))
 
+    def move_to(self, x: float, y: float):
+        self.x_pos = float(x)
+        self.y_pos = float(y)
+        self.place()
+
     def spawn_at(self, x: float, y: float):
         self.x_pos = float(x)
         self.y_pos = float(y)
@@ -225,6 +237,13 @@ class TreatWidget(QWidget):
 
     def place(self):
         self.move(int(self.body.x - self.width() / 2), int(self.body.y - self.height() / 2))
+
+    def move_to(self, x: float, y: float):
+        self.body.x = float(x)
+        self.body.y = float(y)
+        self.body.vx = 0.0
+        self.body.vy = 0.0
+        self.place()
 
     def throw_near(self, x: float, y: float, vx: float = 160.0, vy: float = -260.0):
         self.body.x = float(x)
@@ -317,6 +336,13 @@ class YarnBallWidget(QWidget):
 
     def place(self):
         self.move(int(self.body.x - self.width() / 2), int(self.body.y - self.height() / 2))
+
+    def move_to(self, x: float, y: float):
+        self.body.x = float(x)
+        self.body.y = float(y)
+        self.body.vx = 0.0
+        self.body.vy = 0.0
+        self.place()
 
     def spawn_at(self, x: float, y: float):
         self.color = QColor(random.choice(["#ff6ec7", "#00e5ff", "#ffd54f", "#b388ff", "#69f0ae"]))
@@ -433,6 +459,11 @@ class BubbleWandWidget(QWidget):
 
     def place(self):
         self.move(int(self.x_pos - self.width() / 2), int(self.y_pos - self.height() / 2))
+
+    def move_to(self, x: float, y: float):
+        self.x_pos = float(x)
+        self.y_pos = float(y)
+        self.place()
 
     def spawn_at(self, x: float, y: float):
         self.x_pos = float(x)
@@ -560,6 +591,11 @@ class PaperPlaneWidget(QWidget):
     def place(self):
         self.move(int(self.x_pos - self.width() / 2), int(self.y_pos - self.height() / 2))
 
+    def move_to(self, x: float, y: float):
+        self.x_pos = float(x)
+        self.y_pos = float(y)
+        self.place()
+
     def spawn_at(self, x: float, y: float):
         self.x_pos = float(x)
         self.y_pos = float(y)
@@ -668,6 +704,13 @@ class RubberDuckWidget(QWidget):
     def place(self):
         self.move(int(self.body.x - self.width() / 2), int(self.body.y - self.height() / 2))
 
+    def move_to(self, x: float, y: float):
+        self.body.x = float(x)
+        self.body.y = float(y)
+        self.body.vx = 0.0
+        self.body.vy = 0.0
+        self.place()
+
     def spawn_at(self, x: float, y: float):
         self.body.x = float(x)
         self.body.y = float(y)
@@ -762,6 +805,11 @@ class DiscoBallWidget(QWidget):
     def place(self):
         self.move(int(self.x_pos - self.width() / 2), int(self.y_pos - self.height() / 2))
 
+    def move_to(self, x: float, y: float):
+        self.x_pos = float(x)
+        self.y_pos = float(y)
+        self.place()
+
     def spawn_at(self, x: float, y: float):
         self.x_pos = float(x)
         self.y_pos = float(y)
@@ -837,6 +885,11 @@ class SketchpadWidget(QWidget):
     def place(self):
         self.move(int(self.x_pos - self.width() / 2), int(self.y_pos - self.height() / 2))
 
+    def move_to(self, x: float, y: float):
+        self.x_pos = float(x)
+        self.y_pos = float(y)
+        self.place()
+
     def spawn_at(self, x: float, y: float):
         self.x_pos = float(x)
         self.y_pos = float(y)
@@ -872,13 +925,16 @@ class SketchpadWidget(QWidget):
             self._cur_stroke = [(pt.x(), pt.y())]
             col = random.choice(["#69f0ae", "#00e5ff", "#ffd54f", "#ff80ab", "#ffffff"])
             self.strokes.append((col, self._cur_stroke))
+            if len(self.strokes) > 500:
+                self.strokes = self.strokes[-500:]
             self.last_interaction = time.monotonic()
             self.update()
 
     def mouseMoveEvent(self, event):
         if self._drawing:
             pt = event.position()
-            self._cur_stroke.append((pt.x(), pt.y()))
+            if len(self._cur_stroke) < 500:
+                self._cur_stroke.append((pt.x(), pt.y()))
             self.last_interaction = time.monotonic()
             self.update()
 
@@ -901,43 +957,53 @@ class SketchpadWidget(QWidget):
         p.setBrush(QColor("#101714"))
         p.setPen(QPen(QColor("#2c4a38"), 1.0))
         p.drawRoundedRect(canvas, 6.0, 6.0)
-        if self.pixel_grid:
-            rows = len(self.pixel_grid)
-            cols = max((len(r) for r in self.pixel_grid), default=1)
+        if isinstance(self.pixel_grid, (list, tuple)) and self.pixel_grid:
+            valid_rows = [r for r in self.pixel_grid if isinstance(r, (list, tuple))]
+            rows = len(valid_rows)
+            cols = max((len(r) for r in valid_rows), default=1)
             cell = min(canvas.width() / max(1, cols), canvas.height() / max(1, rows))
             ox = canvas.x() + (canvas.width() - cell * cols) / 2.0
             oy = canvas.y() + (canvas.height() - cell * rows) / 2.0
             p.setPen(Qt.NoPen)
-            for ry, row in enumerate(self.pixel_grid):
+            for ry, row in enumerate(valid_rows):
                 for cx, hex_c in enumerate(row):
                     if not hex_c or hex_c in (".", " ", "none"):
                         continue
-                    p.setBrush(QColor(hex_c))
+                    qc = QColor(str(hex_c))
+                    if not qc.isValid():
+                        continue
+                    p.setBrush(qc)
                     p.drawRect(QRectF(ox + cx * cell, oy + ry * cell, cell + 0.5, cell + 0.5))
-        for prim in self.primitives:
+        for prim in (self.primitives if isinstance(self.primitives, (list, tuple)) else ()):
             if not isinstance(prim, dict):
                 continue
-            kind = str(prim.get("kind", ""))
-            col = QColor(str(prim.get("color", "#69f0ae")))
-            p.setPen(QPen(col, float(prim.get("width", 2.0))))
-            p.setBrush(col if prim.get("fill", False) else Qt.NoBrush)
-            if kind == "circle":
-                rx = canvas.x() + float(prim.get("x", 0.5)) * canvas.width()
-                ry = canvas.y() + float(prim.get("y", 0.5)) * canvas.height()
-                rad = float(prim.get("r", 0.15)) * min(canvas.width(), canvas.height())
-                p.drawEllipse(QPointF(rx, ry), rad, rad)
-            elif kind == "rect":
-                rx = canvas.x() + float(prim.get("x", 0.2)) * canvas.width()
-                ry = canvas.y() + float(prim.get("y", 0.2)) * canvas.height()
-                rw = float(prim.get("w", 0.3)) * canvas.width()
-                rh = float(prim.get("h", 0.3)) * canvas.height()
-                p.drawRect(QRectF(rx, ry, rw, rh))
-            elif kind == "line":
-                x1 = canvas.x() + float(prim.get("x1", 0.1)) * canvas.width()
-                y1 = canvas.y() + float(prim.get("y1", 0.1)) * canvas.height()
-                x2 = canvas.x() + float(prim.get("x2", 0.9)) * canvas.width()
-                y2 = canvas.y() + float(prim.get("y2", 0.9)) * canvas.height()
-                p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+            try:
+                kind = str(prim.get("kind", ""))
+                col = QColor(str(prim.get("color", "#69f0ae")))
+                if not col.isValid():
+                    col = QColor("#69f0ae")
+                pw = max(0.5, min(12.0, float(prim.get("width", 2.0))))
+                p.setPen(QPen(col, pw))
+                p.setBrush(col if prim.get("fill", False) else Qt.NoBrush)
+                if kind == "circle":
+                    rx = canvas.x() + max(0.0, min(1.0, float(prim.get("x", 0.5)))) * canvas.width()
+                    ry = canvas.y() + max(0.0, min(1.0, float(prim.get("y", 0.5)))) * canvas.height()
+                    rad = max(0.01, min(0.5, float(prim.get("r", 0.15)))) * min(canvas.width(), canvas.height())
+                    p.drawEllipse(QPointF(rx, ry), rad, rad)
+                elif kind == "rect":
+                    rx = canvas.x() + max(0.0, min(1.0, float(prim.get("x", 0.2)))) * canvas.width()
+                    ry = canvas.y() + max(0.0, min(1.0, float(prim.get("y", 0.2)))) * canvas.height()
+                    rw = max(0.01, min(1.0, float(prim.get("w", 0.3)))) * canvas.width()
+                    rh = max(0.01, min(1.0, float(prim.get("h", 0.3)))) * canvas.height()
+                    p.drawRect(QRectF(rx, ry, rw, rh))
+                elif kind == "line":
+                    x1 = canvas.x() + max(0.0, min(1.0, float(prim.get("x1", 0.1)))) * canvas.width()
+                    y1 = canvas.y() + max(0.0, min(1.0, float(prim.get("y1", 0.1)))) * canvas.height()
+                    x2 = canvas.x() + max(0.0, min(1.0, float(prim.get("x2", 0.9)))) * canvas.width()
+                    y2 = canvas.y() + max(0.0, min(1.0, float(prim.get("y2", 0.9)))) * canvas.height()
+                    p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+            except (TypeError, ValueError):
+                continue
         for col_hex, pts in self.strokes:
             if len(pts) < 2:
                 continue
@@ -972,6 +1038,11 @@ class TrampolineWidget(QWidget):
 
     def place(self):
         self.move(int(self.x_pos - self.width() / 2), int(self.y_pos - self.height() / 2))
+
+    def move_to(self, x: float, y: float):
+        self.x_pos = float(x)
+        self.y_pos = float(y)
+        self.place()
 
     def spawn_at(self, x: float, y: float):
         self.x_pos = float(x)
@@ -1061,6 +1132,13 @@ class MagicDiceWidget(QWidget):
 
     def place(self):
         self.move(int(self.body.x - self.width() / 2), int(self.body.y - self.height() / 2))
+
+    def move_to(self, x: float, y: float):
+        self.body.x = float(x)
+        self.body.y = float(y)
+        self.body.vx = 0.0
+        self.body.vy = 0.0
+        self.place()
 
     def spawn_at(self, x: float, y: float):
         self.body.x = float(x)

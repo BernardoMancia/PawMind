@@ -62,6 +62,9 @@ class TimelineRecorder:
 
     def observe(self, activity, idle_seconds, events, session_seconds, typing):
         now = time.monotonic()
+        if not self.coletando():
+            self.last = now
+            return
         dt = min(5.0, max(0.0, now - self.last))
         self.last = now
 
@@ -91,6 +94,8 @@ class TimelineRecorder:
 
 
     def flush(self):
+        if not self.coletando():
+            return
         if self.seconds < MIN_SECONDS or not self.activity:
             return
         s = self.seconds
@@ -127,7 +132,7 @@ class TimelineRecorder:
 
 def count_rows(path):
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
             return max(0, sum(1 for _ in f) - 1)
-    except OSError:
+    except (OSError, UnicodeError):
         return 0

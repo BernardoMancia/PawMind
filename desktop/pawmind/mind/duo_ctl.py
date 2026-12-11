@@ -39,11 +39,26 @@ class _DuoBubble(QWidget):
         self._until = 0.0
         self._border = QColor("#63e56f")
 
-    def say(self, text: str, x: float, y: float, border_color: QColor, duration: float = 3.5, min_y: float = 10.0):
+    def say(
+        self,
+        text: str,
+        x: float,
+        y: float,
+        border_color: QColor,
+        duration: float = 3.5,
+        min_y: float = 10.0,
+        bounds: tuple[float, float, float, float] | None = None,
+    ):
         self._text = text
         self._border = border_color
         self._until = time.monotonic() + duration
-        self.move(int(x - self.width() / 2), max(int(min_y), int(y - 108)))
+        bx = int(x - self.width() / 2)
+        by = max(int(min_y), int(y - 108))
+        if bounds is not None and len(bounds) == 4:
+            l, t, r, b = bounds
+            bx = int(min(r - self.width() - 8, max(l + 8, bx)))
+            by = int(min(b - self.height() - 8, max(t + 8, by)))
+        self.move(bx, by)
         self.show()
         self.update()
 
@@ -121,6 +136,7 @@ class DuoController:
                 self.window.body.y,
                 self.window.aparencia.moldura,
                 min_y=top + 10,
+                bounds=bounds,
             )
         return True
 
@@ -183,9 +199,11 @@ class DuoController:
             self._next_chat = now + random.uniform(14.0, 28.0)
             line = random.choice(DUO_LINES).format(other=self.primary_name)
             min_y = 10.0
+            sc_rect = None
             if screens:
-                min_y = screen_for_point(self.window.body.x, self.window.body.y, screens)[1] + 10.0
-            self.bubble.say(line, self.window.body.x, self.window.body.y, self.window.aparencia.moldura, min_y=min_y)
+                sc_rect = screen_for_point(self.window.body.x, self.window.body.y, screens)
+                min_y = sc_rect[1] + 10.0
+            self.bubble.say(line, self.window.body.x, self.window.body.y, self.window.aparencia.moldura, min_y=min_y, bounds=sc_rect)
             self.window.emit_particles("hearts", 4)
             if self.window.body.grounded:
                 self.window.body.jump((primary_body.x - self.window.body.x) * 0.4, -240.0)
@@ -206,6 +224,8 @@ class DuoController:
                     self._next_kick_sfx = now + 0.45
                     ball_body.vx = (1 if ball_body.x >= body.x else -1) * 320.0
                     ball_body.vy = -220.0
+                    ball_body.grounded = False
+                    ball_body.platform = None
                     if self.on_sfx:
                         self.on_sfx("bounce")
         body.step(dt, bounds, platforms, screens=screens, allow_step_jump=True)

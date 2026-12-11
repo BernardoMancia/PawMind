@@ -90,6 +90,8 @@ class PawOSDialog(QDialog):
         tl.addLayout(trow)
         root.addWidget(term_box)
 
+        self._signals_disconnected = False
+        self._in_health_refresh = False
         self.svc.news_updated.connect(self._refresh_news)
         self.svc.weather_updated.connect(self._refresh_weather)
         self.svc.quotes_updated.connect(self._refresh_markets)
@@ -231,7 +233,7 @@ class PawOSDialog(QDialog):
     def _make_report(self):
         rep = self.svc.generate_daily_report()
         self.txt_report.setPlainText(rep["text"])
-        self._append_terminal("Relatório Diário salvo na Cápsula de Memórias! (+10 PawCoins)")
+        self._append_terminal("Relatório Diário salvo na Cápsula de Memórias!")
 
     def _open_selected_news(self):
         it = self.news_list.currentItem()
@@ -269,10 +271,18 @@ class PawOSDialog(QDialog):
             self.news_list.addItem(it)
 
     def _refresh_health(self, *_args):
-        h = self.svc.health or self.svc.check_health_now(announce_alerts=False)
-        self.lbl_health.setText(f"Status: {h.get('status', 'ok').upper()} — {h.get('summary', '')}")
-        alerts = h.get("alerts") or []
-        self.lbl_health_alerts.setText("Alertas: " + " | ".join(alerts) if alerts else "Sem alertas críticos no momento.")
+        if self._in_health_refresh:
+            return
+        self._in_health_refresh = True
+        try:
+            h = self.svc.health
+            if not h:
+                h = self.svc.check_health_now(announce_alerts=False)
+            self.lbl_health.setText(f"Status: {h.get('status', 'ok').upper()} — {h.get('summary', '')}")
+            alerts = h.get("alerts") or []
+            self.lbl_health_alerts.setText("Alertas: " + " | ".join(alerts) if alerts else "Sem alertas críticos no momento.")
+        finally:
+            self._in_health_refresh = False
 
     def _refresh_weather(self, *_args):
         w = self.svc.weather
@@ -293,7 +303,10 @@ class PawOSDialog(QDialog):
         done = sum(1 for t in tasks if isinstance(t, dict) and t.get("done"))
         self.lbl_focus.setText(f"Pomodoro: {st}  |  Água hoje: {water} copo(s)  |  Tarefas: {done}/{len(tasks)}")
 
-    def closeEvent(self, event):
+    def _disconnect_signals(self):
+        if self._signals_disconnected:
+            return
+        self._signals_disconnected = True
         for sig, slot in (
             (self.svc.news_updated, self._refresh_news),
             (self.svc.weather_updated, self._refresh_weather),
@@ -306,6 +319,13 @@ class PawOSDialog(QDialog):
                 sig.disconnect(slot)
             except Exception:
                 pass
+
+    def done(self, result):
+        self._disconnect_signals()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._disconnect_signals()
         super().closeEvent(event)
 
     def _refresh_studio(self):

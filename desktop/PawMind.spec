@@ -26,6 +26,10 @@ datas = [
 ]
 if version_file.is_file():
     datas.append((str(version_file), "."))
+for legal_name in ("LICENSE", "NOTICE.md"):
+    legal_file = repo_root / legal_name
+    if legal_file.is_file():
+        datas.append((str(legal_file), "."))
 
 icon_path = spec_dir / "assets" / "comum" / "pawmind.ico"
 

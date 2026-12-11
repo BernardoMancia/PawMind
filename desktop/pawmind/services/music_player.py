@@ -51,13 +51,35 @@ class PetMusicPlayer:
         self.current_output = ""
         self.current_kind = "none"
         self._stop_ev = threading.Event()
+        self._lock = threading.Lock()
+        self._play_gen = 0
         self._thread: threading.Thread | None = None
         self._qt_player = None
         self._qt_out = None
+        self._tracks_cache: list[Path] = []
+        self._tracks_cache_folder: str = ""
+        self._tracks_cache_ts: float = -1e9
         self._offscreen = os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen"
 
     def set_music_folder(self, folder: str):
         self.music_folder = str(folder or "")
+        self.refresh_library()
+
+    def refresh_library(self) -> list[Path]:
+        files = scan_music_folder(self.music_folder)
+        self._tracks_cache = files
+        self._tracks_cache_folder = self.music_folder
+        self._tracks_cache_ts = time.monotonic()
+        return list(files)
+
+    def _get_cached_tracks(self) -> list[Path]:
+        now = time.monotonic()
+        if (
+            self._tracks_cache_folder == self.music_folder
+            and (now - self._tracks_cache_ts) < 60.0
+        ):
+            return list(self._tracks_cache)
+        return self.refresh_library()
 
     def set_volume(self, volume: float):
         self.volume = max(0.05, min(1.0, float(volume)))
@@ -68,7 +90,7 @@ class PetMusicPlayer:
                 pass
 
     def list_local_tracks(self) -> list[str]:
-        return [str(p) for p in scan_music_folder(self.music_folder)]
+        return [str(p) for p in self._get_cached_tracks()]
 
     def _notify(self, active: bool):
         self.playing = bool(active)
@@ -78,13 +100,29 @@ class PetMusicPlayer:
             except Exception:
                 pass
 
-    def stop(self):
-        self._stop_ev.set()
-        if self._qt_player is not None:
+    def _release_qt_player(self):
+        player = self._qt_player
+        out = self._qt_out
+        self._qt_player = None
+        self._qt_out = None
+        if player is not None:
             try:
-                self._qt_player.stop()
+                player.stop()
+                player.setAudioOutput(None)
+                player.deleteLater()
             except Exception:
                 pass
+        if out is not None:
+            try:
+                out.deleteLater()
+            except Exception:
+                pass
+
+    def stop(self):
+        with self._lock:
+            self._play_gen += 1
+        self._stop_ev.set()
+        self._release_qt_player()
         t = self._thread
         if t is not None and t.is_alive() and threading.current_thread() is not t:
             t.join(timeout=1.5)
@@ -123,11 +161,14 @@ class PetMusicPlayer:
                 "notes": track["notes"],
             }
         self._stop_ev.clear()
+        with self._lock:
+            self._play_gen += 1
+            gen = self._play_gen
         pcm = track["pcm_i16"]
         sr = int(track["sample_rate"])
         self._thread = threading.Thread(
             target=self._play_pcm_worker,
-            args=(pcm, sr, route),
+            args=(pcm, sr, route, gen),
             name="PawMindMusicSynth",
             daemon=True,
         )
@@ -143,17 +184,20 @@ class PetMusicPlayer:
         }
 
     def play_local_file(self, path: str | Path | None = None) -> dict:
-        files = scan_music_folder(self.music_folder)
+        files = self._get_cached_tracks()
         target: Path | None = None
         if path:
             cand = Path(path)
-            if cand.is_file():
+            if cand.is_file() and cand.suffix.lower() in SUPPORTED_AUDIO_EXTS:
                 target = cand
         elif files:
             target = random.choice(files)
         if target is None:
             return {"ok": False, "message": "Nenhuma música encontrada na pasta configurada."}
         self.stop()
+        with self._lock:
+            self._play_gen += 1
+            gen = self._play_gen
         snap = self._audio_snapshot_fn() if callable(self._audio_snapshot_fn) else None
         route = resolve_active_audio_output(
             snap,
@@ -175,16 +219,35 @@ class PetMusicPlayer:
                 dev = QMediaDevices.defaultAudioOutput()
             self._qt_out = QAudioOutput(dev)
             self._qt_out.setVolume(self.volume)
-            self._qt_player = QMediaPlayer()
-            self._qt_player.setAudioOutput(self._qt_out)
-            self._qt_player.setSource(QUrl.fromLocalFile(str(target)))
-            self._qt_player.play()
+            player = QMediaPlayer()
+            self._qt_player = player
+            player.setAudioOutput(self._qt_out)
+
+            def _on_status(st, my_gen=gen):
+                if st in (QMediaPlayer.EndOfMedia, QMediaPlayer.InvalidMedia):
+                    with self._lock:
+                        still_mine = (self._play_gen == my_gen)
+                    if still_mine:
+                        self._notify(False)
+
+            def _on_state(st, my_gen=gen):
+                if st == QMediaPlayer.StoppedState:
+                    with self._lock:
+                        still_mine = (self._play_gen == my_gen)
+                    if still_mine and self.playing:
+                        self._notify(False)
+
+            player.mediaStatusChanged.connect(_on_status)
+            player.playbackStateChanged.connect(_on_state)
+            player.setSource(QUrl.fromLocalFile(str(target)))
+            player.play()
             self._notify(True)
             return {"ok": True, "title": target.stem, "path": str(target), "output": route["name"]}
         except Exception as err:
+            self._release_qt_player()
             return {"ok": False, "message": f"Erro ao tocar música: {err}"}
 
-    def _play_pcm_worker(self, pcm_i16: np.ndarray, sample_rate: int, route):
+    def _play_pcm_worker(self, pcm_i16: np.ndarray, sample_rate: int, route, gen: int = 0):
         self._notify(True)
         try:
             arr = np.clip(pcm_i16.astype(np.float32) * self.volume, -32768.0, 32767.0).astype(np.int16)
@@ -242,7 +305,10 @@ class PetMusicPlayer:
         except Exception:
             pass
         finally:
-            self._notify(False)
+            with self._lock:
+                still_mine = (gen == 0 or self._play_gen == gen)
+            if still_mine:
+                self._notify(False)
 
     def status(self) -> dict:
         return {
@@ -252,7 +318,7 @@ class PetMusicPlayer:
             "kind": self.current_kind,
             "output": self.current_output,
             "music_folder": self.music_folder,
-            "local_tracks_count": len(scan_music_folder(self.music_folder)),
+            "local_tracks_count": len(self._get_cached_tracks()),
             "styles": {k: v["nome"] for k, v in MUSIC_STYLES.items()},
             "volume": round(self.volume, 2),
         }

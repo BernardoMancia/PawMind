@@ -44,13 +44,40 @@ _IGNORED_ZORDER_CLASSES = {
 }
 
 
+_USER32 = None
+_DWMAPI = None
+if sys.platform == "win32":
+    try:
+        _USER32 = ctypes.WinDLL("user32", use_last_error=True)
+        _USER32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, c_int, c_int, c_int, c_int, wintypes.UINT]
+        _USER32.SetWindowPos.restype = wintypes.BOOL
+        if ctypes.sizeof(ctypes.c_void_p) == 8 and hasattr(_USER32, "GetWindowLongPtrW"):
+            _USER32.GetWindowLongPtrW.argtypes = [wintypes.HWND, c_int]
+            _USER32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        else:
+            _USER32.GetWindowLongW.argtypes = [wintypes.HWND, c_int]
+            _USER32.GetWindowLongW.restype = ctypes.c_long
+        _USER32.GetForegroundWindow.argtypes = []
+        _USER32.GetForegroundWindow.restype = wintypes.HWND
+        _USER32.IsZoomed.argtypes = [wintypes.HWND]
+        _USER32.IsZoomed.restype = wintypes.BOOL
+        _USER32.GetAsyncKeyState.argtypes = [c_int]
+        _USER32.GetAsyncKeyState.restype = ctypes.c_short
+    except Exception:
+        _USER32 = None
+    try:
+        _DWMAPI = ctypes.WinDLL("dwmapi", use_last_error=True)
+        _DWMAPI.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        _DWMAPI.DwmGetWindowAttribute.restype = ctypes.c_long
+    except Exception:
+        _DWMAPI = None
+
+
 def _ctypes_set_window_pos(hwnd: int, insert_after: int, flags: int) -> bool:
-    user32 = ctypes.windll.user32
-    fn = user32.SetWindowPos
-    fn.argtypes = [wintypes.HWND, wintypes.HWND, c_int, c_int, c_int, c_int, wintypes.UINT]
-    fn.restype = wintypes.BOOL
+    if _USER32 is None:
+        return False
     target = wintypes.HWND(insert_after & ((1 << (ctypes.sizeof(ctypes.c_void_p) * 8)) - 1))
-    return bool(fn(wintypes.HWND(int(hwnd)), target, 0, 0, 0, 0, int(flags)))
+    return bool(_USER32.SetWindowPos(wintypes.HWND(int(hwnd)), target, 0, 0, 0, 0, int(flags)))
 
 
 def _get_exstyle(hwnd: int) -> int:
@@ -60,26 +87,22 @@ def _get_exstyle(hwnd: int) -> int:
 
         return int(win32gui.GetWindowLong(int(hwnd), win32con.GWL_EXSTYLE))
     except Exception:
+        if _USER32 is None:
+            return 0
         try:
-            user32 = ctypes.windll.user32
-            if ctypes.sizeof(ctypes.c_void_p) == 8 and hasattr(user32, "GetWindowLongPtrW"):
-                fn = user32.GetWindowLongPtrW
-                fn.argtypes = [wintypes.HWND, c_int]
-                fn.restype = ctypes.c_ssize_t
-            else:
-                fn = user32.GetWindowLongW
-                fn.argtypes = [wintypes.HWND, c_int]
-                fn.restype = ctypes.c_long
-            return int(fn(wintypes.HWND(int(hwnd)), GWL_EXSTYLE))
+            if ctypes.sizeof(ctypes.c_void_p) == 8 and hasattr(_USER32, "GetWindowLongPtrW"):
+                return int(_USER32.GetWindowLongPtrW(wintypes.HWND(int(hwnd)), GWL_EXSTYLE))
+            return int(_USER32.GetWindowLongW(wintypes.HWND(int(hwnd)), GWL_EXSTYLE))
         except Exception:
             return 0
 
 
 def _is_cloaked(hwnd: int) -> bool:
+    if _DWMAPI is None:
+        return False
     try:
         cloaked = ctypes.c_int(0)
-        dwmapi = ctypes.windll.dwmapi
-        if dwmapi.DwmGetWindowAttribute(wintypes.HWND(int(hwnd)), 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
+        if _DWMAPI.DwmGetWindowAttribute(wintypes.HWND(int(hwnd)), 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0:
             return cloaked.value != 0
     except Exception:
         pass
@@ -99,7 +122,7 @@ def get_foreground_hwnd() -> int:
         return int(win32gui.GetForegroundWindow() or 0)
     except Exception:
         try:
-            return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+            return int(_USER32.GetForegroundWindow() or 0) if _USER32 is not None else 0
         except Exception:
             return 0
 
@@ -193,7 +216,7 @@ def ensure_always_on_top(
     if sys.platform != "win32" or not hwnd:
         return False
     target = int(hwnd)
-    if is_window_topmost(target) and not has_obstructing_window_above(target, exclude_hwnds):
+    if not force and is_window_topmost(target) and not has_obstructing_window_above(target, exclude_hwnds):
         return True
     return set_always_on_top(target, exclude_hwnds=exclude_hwnds, reassert_if_behind=True)
 
@@ -225,13 +248,12 @@ def get_active_normal_window(exclude_hwnds: set[int] | None = None, infos: list[
         import win32gui
         import win32process
 
-        user32 = ctypes.windll.user32
         hwnd = win32gui.GetForegroundWindow()
         if not hwnd or int(hwnd) in excl:
             return None
         if not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd) or _is_cloaked(hwnd):
             return None
-        if user32.IsZoomed(hwnd):
+        if _USER32 is not None and _USER32.IsZoomed(hwnd):
             return None
         if win32gui.GetClassName(hwnd) in _SHELL_CLASSES:
             return None
@@ -261,11 +283,10 @@ def is_window_still_valid(
     try:
         import win32gui
 
-        user32 = ctypes.windll.user32
         target = int(hwnd)
         if not win32gui.IsWindow(target) or not win32gui.IsWindowVisible(target) or win32gui.IsIconic(target):
             return None
-        if _is_cloaked(target) or user32.IsZoomed(target):
+        if _is_cloaked(target) or (_USER32 is not None and _USER32.IsZoomed(target)):
             return None
         if require_foreground:
             fg = int(win32gui.GetForegroundWindow() or 0)
@@ -284,10 +305,10 @@ def nudge_cursor_safe(dx: int, dy: int) -> bool:
     try:
         if sessao_bloqueada():
             return False
-        user32 = ctypes.windll.user32
-        for vk in (0x01, 0x02, 0x04):
-            if user32.GetAsyncKeyState(vk) & 0x8000:
-                return False
+        if _USER32 is not None:
+            for vk in (0x01, 0x02, 0x04):
+                if _USER32.GetAsyncKeyState(vk) & 0x8000:
+                    return False
         import win32api
         import win32gui
         import win32process

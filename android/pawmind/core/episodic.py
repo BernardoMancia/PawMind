@@ -33,24 +33,37 @@ def _estatistica_valida(par):
     if type(n) not in (int, float) or type(media) not in (int, float):
         raise ValueError("estatística com tipo errado")
     n, media = float(n), float(media)
-    if not (math.isfinite(n) and math.isfinite(media)) or n < 0 or not -1.0 <= media <= 1.0:
+    if not (math.isfinite(n) and math.isfinite(media)) or n < 0:
         raise ValueError("estatística inválida")
-    return [n, media]
+    return [n, max(-1.0, min(1.0, media))]
 
 
 def _tabela_valida(bruta, por_contexto):
     if not isinstance(bruta, dict):
         return {}
     out = {}
-    try:
-        if por_contexto:
-            for ctx, acoes in bruta.items():
-                if isinstance(ctx, str) and isinstance(acoes, dict):
-                    out[ctx] = {a: _estatistica_valida(v) for a, v in acoes.items() if isinstance(a, str)}
-        else:
-            out = {a: _estatistica_valida(v) for a, v in bruta.items() if isinstance(a, str)}
-    except (TypeError, ValueError):
-        return {}
+    if por_contexto:
+        for ctx, acoes in bruta.items():
+            if not (isinstance(ctx, str) and isinstance(acoes, dict)):
+                continue
+            sub = {}
+            for a, v in acoes.items():
+                if not isinstance(a, str):
+                    continue
+                try:
+                    sub[a] = _estatistica_valida(v)
+                except (TypeError, ValueError):
+                    continue
+            if sub:
+                out[ctx] = sub
+    else:
+        for a, v in bruta.items():
+            if not isinstance(a, str):
+                continue
+            try:
+                out[a] = _estatistica_valida(v)
+            except (TypeError, ValueError):
+                continue
     return out
 
 
@@ -130,7 +143,7 @@ class EpisodicMemory:
         record["resultado"], record["valencia"] = result, round(valence, 3)
         for stats in (self.table.setdefault(record["contexto"], {}).setdefault(record["acao"], [1, antigo]),
                       self.totals.setdefault(record["acao"], [1, antigo])):
-            stats[1] += (valence - antigo) / max(stats[0], 1)
+            stats[1] = max(-1.0, min(1.0, stats[1] + (valence - antigo) / max(stats[0], 1.0)))
         if self.episodes_path.exists():
             linhas = []
             for line in read_lines(self.episodes_path):

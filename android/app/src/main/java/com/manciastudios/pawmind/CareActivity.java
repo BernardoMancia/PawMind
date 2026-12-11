@@ -7,16 +7,20 @@ import android.widget.*;
 import org.json.*;
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class CareActivity extends Activity {
     private AlertDialog colorDialog;
     private TextView state;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Runnable refresh = new Runnable() { public void run() { render(); ui.postDelayed(this, 1500); } };
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private volatile JSONObject cachedCare;
+    private final Runnable refresh = new Runnable() { public void run() { renderAsync(); ui.postDelayed(this, 1500); } };
     private String id() { return MemoryActivity.petId(this); }
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
-    private JSONObject care() {
+    private JSONObject readCareSync() {
         try {
             String raw = PetService.running ? PetService.liveSnapshot : "";
             if (raw.isEmpty()) {
@@ -28,15 +32,7 @@ public class CareActivity extends Activity {
     }
 
     private Set<String> unlockedAccessories() {
-        HashSet<String> set = new HashSet<>(Arrays.asList("oculos", "gravata", "elmo_viking", "laco", "barba", "faixa", "jetpack"));
-        try {
-            File pf = new File(MemoryActivity.directory(this), "progression.json");
-            if (pf.isFile()) {
-                JSONArray arr = new JSONObject(MemoryActivity.read(pf)).optJSONArray("unlocked_accessories");
-                if (arr != null) for (int i = 0; i < arr.length(); i++) set.add(arr.optString(i));
-            }
-        } catch (Exception ignored) {}
-        return set;
+        return new HashSet<>(Arrays.asList(Characters.ALL_ACCESSORIES));
     }
 
     private void act(String action) {
@@ -89,18 +85,24 @@ public class CareActivity extends Activity {
         consent.setOnCheckedChangeListener((b, on) -> getSharedPreferences("local-functions", 0).edit().putBoolean("enabled", on).apply());
         suggestions.addView(consent);
         Design.button(suggestions, "Sugerir cuidado", "secondary", () -> {
-            try {
-                JSONObject data = care();
-                if (data == null) { toast("Solte o pet para gerar seu estado."); return; }
-                LocalFunctions.Suggestion s = LocalFunctions.request(new LocalFunctions.Rules(), data, consent.isChecked());
-                new AlertDialog.Builder(this).setTitle("Sugestão local • regras").setMessage(s.text).setPositiveButton("Entendi", null).show();
-            } catch (Exception e) { toast(e.getMessage()); }
+            io.execute(() -> {
+                JSONObject data = readCareSync();
+                cachedCare = data;
+                ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    try {
+                        if (data == null) { toast("Solte o pet para gerar seu estado."); return; }
+                        LocalFunctions.Suggestion s = LocalFunctions.request(new LocalFunctions.Rules(), data, consent.isChecked());
+                        new AlertDialog.Builder(this).setTitle("Sugestão local • regras").setMessage(s.text).setPositiveButton("Entendi", null).show();
+                    } catch (Exception e) { toast(e.getMessage()); }
+                });
+            });
         });
 
-        l.addView(Design.text(this, "Fome, saúde e clima são fictícios. Combine quantos acessórios desbloqueados quiser!", 14, Design.MUTED));
+        l.addView(Design.text(this, "Fome, saúde e clima são fictícios. Combine quantos acessórios quiser!", 14, Design.MUTED));
         setContentView(scroll);
         Design.install(this, scroll);
-        render();
+        renderAsync();
     }
 
     private void openLayeredPicker() {
@@ -172,10 +174,24 @@ public class CareActivity extends Activity {
         }
     }
 
-    @Override protected void onDestroy() { if (colorDialog != null) colorDialog.dismiss(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        io.shutdownNow();
+        if (colorDialog != null) colorDialog.dismiss();
+        super.onDestroy();
+    }
 
-    private void render() {
-        JSONObject c = care();
+    private void renderAsync() {
+        io.execute(() -> {
+            JSONObject c = readCareSync();
+            cachedCare = c;
+            ui.post(() -> {
+                if (!isFinishing() && !isDestroyed()) renderState(c);
+            });
+        });
+    }
+
+    private void renderState(JSONObject c) {
         state.setText(Characters.name(this, id()) + (c == null ? "\nSolte o pet para iniciar os cuidados."
                 : "\nFome: " + Math.round(c.optDouble("hunger") * 100) + "%"
                 + "\nSaúde: " + Math.round((1 - c.optDouble("illness")) * 100) + "%"

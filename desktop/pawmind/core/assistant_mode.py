@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 import random
 import time
@@ -86,7 +87,9 @@ class AssistantDirector:
         self.save_nudge_min: int = 45
         self.break_nudge_min: int = 90
         self.work_streak_s: float = 0.0
+        self._idle_sec: float = 0.0
         self.nudges_today: int = 0
+        self.nudges_date: str = date.today().isoformat()
         now = time.monotonic()
         self._last_tick_mono: float = now
         self._last_hydrate_mono: float = now
@@ -104,7 +107,10 @@ class AssistantDirector:
         self.hydrate_interval_min = max(15, min(240, int(data.get("hydrate_interval_min", 75) or 75)))
         self.save_nudge_min = max(10, min(180, int(data.get("save_nudge_min", 45) or 45)))
         self.break_nudge_min = max(20, min(240, int(data.get("break_nudge_min", 90) or 90)))
-        self.nudges_today = max(0, int(data.get("nudges_today", 0) or 0))
+        today = date.today().isoformat()
+        saved_date = str(data.get("nudges_date", "") or "")
+        self.nudges_date = today
+        self.nudges_today = max(0, int(data.get("nudges_today", 0) or 0)) if saved_date == today else 0
 
     def load(self):
         if self.path is None:
@@ -126,6 +132,7 @@ class AssistantDirector:
             "save_nudge_min": int(self.save_nudge_min),
             "break_nudge_min": int(self.break_nudge_min),
             "nudges_today": int(self.nudges_today),
+            "nudges_date": str(self.nudges_date),
         }
 
     def set_enabled(self, enabled: bool):
@@ -168,12 +175,21 @@ class AssistantDirector:
         if not self.enabled or asleep or fullscreen:
             return None
 
+        today = date.today().isoformat()
+        if self.nudges_date != today:
+            self.nudges_date = today
+            self.nudges_today = 0
+
         act = str(activity or "IDLE").upper()
         if act in _WORK_ACTIVITIES:
+            self._idle_sec = 0.0
             self.work_streak_s += dt
-        elif act == "IDLE" and dt >= 120.0:
-            self.work_streak_s = max(0.0, self.work_streak_s - dt * 1.5)
+        elif act == "IDLE":
+            self._idle_sec += dt
+            decay_rate = 1.5 if self._idle_sec >= 120.0 else 0.25
+            self.work_streak_s = max(0.0, self.work_streak_s - dt * decay_rate)
         else:
+            self._idle_sec = 0.0
             self.work_streak_s = max(0.0, self.work_streak_s - dt * 0.25)
 
         if self.work_streak_s >= self.break_nudge_min * 60.0 and (now_mono - self._last_break_mono) >= self.break_nudge_min * 60.0:

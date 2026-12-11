@@ -63,8 +63,10 @@ _SPRITE_EMOTION_MAP = {
 }
 
 _MISSING_PATHS: set[str] = set()
+_MISSING_SPRITE_DIRS: set[str] = set()
+_SPRITE_MISS_CACHE: set[tuple[str, str, bool, bool]] = set()
 _MASK_CACHE: dict[tuple[str, str, int], np.ndarray] = {}
-_PIXMAP_CACHE: OrderedDict[tuple[str, str, str, int], QPixmap] = OrderedDict()
+_PIXMAP_CACHE: OrderedDict[tuple[str, str, int], QPixmap] = OrderedDict()
 _RIG_CACHE: OrderedDict[tuple[str, str], dict[str, QPixmap]] = OrderedDict()
 _SPRITE_CACHE: OrderedDict[tuple[str, int], QPixmap] = OrderedDict()
 _MAX_CACHE = 24
@@ -76,6 +78,8 @@ def clear_cache():
     _SPRITE_CACHE.clear()
     _MASK_CACHE.clear()
     _MISSING_PATHS.clear()
+    _MISSING_SPRITE_DIRS.clear()
+    _SPRITE_MISS_CACHE.clear()
 
 
 def cache_memory_bytes() -> int:
@@ -193,14 +197,24 @@ def load_sprite_pack_frame(
     if sprites_dir is None:
         return None
     folder = Path(sprites_dir)
+    folder_key = str(folder)
+    if folder_key in _MISSING_SPRITE_DIRS:
+        return None
+    emo_key = str(emotion or "observando").lower()
+    blink_low = bool(blink < 0.5)
+    spk = bool(speaking)
+    miss_key = (folder_key, emo_key, blink_low, spk)
+    if miss_key in _SPRITE_MISS_CACHE:
+        return None
     if not folder.is_dir():
+        _MISSING_SPRITE_DIRS.add(folder_key)
         return None
     candidates: list[str] = []
-    if speaking:
+    if spk:
         candidates.append("talking")
-    if blink < 0.5:
+    if blink_low:
         candidates.append("blink")
-    candidates.extend(_SPRITE_EMOTION_MAP.get(str(emotion or "observando").lower(), ("idle",)))
+    candidates.extend(_SPRITE_EMOTION_MAP.get(emo_key, ("idle",)))
     if "idle" not in candidates:
         candidates.append("idle")
 
@@ -214,6 +228,8 @@ def load_sprite_pack_frame(
         if chosen is not None:
             break
     if chosen is None:
+        if len(_SPRITE_MISS_CACHE) < 256:
+            _SPRITE_MISS_CACHE.add(miss_key)
         return None
 
     key = (str(chosen), int(size))
@@ -242,8 +258,7 @@ def load_pet_art(
     if not standalone:
         return None
     folder = Path(art_dir) if art_dir is not None else Paths().art
-    col_hex = frame_color.name().lower() if isinstance(frame_color, QColor) else "#000000"
-    cache_key = (str(folder), aid, col_hex, int(size))
+    cache_key = (str(folder), aid, int(size))
     if cache_key in _PIXMAP_CACHE:
         _PIXMAP_CACHE.move_to_end(cache_key)
         return _PIXMAP_CACHE[cache_key]

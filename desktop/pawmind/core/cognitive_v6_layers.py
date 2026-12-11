@@ -232,10 +232,13 @@ class WorkingMemoryBuffer:
         gaba_hz: float = 0.0,
         now: float | None = None,
     ):
-        dt = max(0.5, min(600.0, float(dt_s)))
-        retention = 1.0 + min(0.65, float(ach_hz) / 55.0) + min(0.35, float(glut_hz) / 70.0)
-        prune_push = 1.0 + min(0.55, float(gaba_hz) / 60.0)
-        tau_s = (260.0 * retention) / prune_push
+        dt = _sf(dt_s, 10.0, 0.5, 600.0)
+        ach = _sf(ach_hz, 0.0, 0.0, 200.0)
+        glut = _sf(glut_hz, 0.0, 0.0, 200.0)
+        gaba = _sf(gaba_hz, 0.0, 0.0, 200.0)
+        retention = 1.0 + min(0.65, ach / 55.0) + min(0.35, glut / 70.0)
+        prune_push = 1.0 + min(0.55, gaba / 60.0)
+        tau_s = (260.0 * retention) / max(0.5, prune_push)
         factor = math.exp(-dt / max(45.0, tau_s))
         kept = []
         for item in self.slots:
@@ -353,7 +356,7 @@ class GoalStackEngine:
 
     def advance_goal(self, kind: str, delta: float = 1.0, now: float | None = None) -> list[dict]:
         k = str(kind or "").strip().lower()
-        d = max(0.0, min(10.0, float(delta)))
+        d = _sf(delta, 0.0, 0.0, 10.0)
         if not k or d <= 0.0:
             return []
         ts = round(float(now if now is not None else time.time()), 1)
@@ -459,12 +462,12 @@ class OwnerMentalModel:
         now: float | None = None,
     ) -> dict:
         act = str(activity or "livre").strip().lower()
-        t_rate = max(0.0, min(1.0, float(typing_rate)))
-        idle = max(0.0, float(idle_s))
-        sent = max(-1.0, min(1.0, float(chat_sentiment)))
-        dism = max(0.0, min(1.0, float(dismiss_recent)))
-        car = max(0.0, min(1.0, float(caress_recent)))
-        att = max(0.1, min(1.0, float(attention_receptivity)))
+        t_rate = _sf(typing_rate, 0.0, 0.0, 1.0)
+        idle = _sf(idle_s, 0.0, 0.0, 86400.0 * 30.0)
+        sent = _sf(chat_sentiment, 0.0, -1.0, 1.0)
+        dism = _sf(dismiss_recent, 0.0, 0.0, 1.0)
+        car = _sf(caress_recent, 0.0, 0.0, 1.0)
+        att = _sf(attention_receptivity, 0.65, 0.1, 1.0)
 
         scores = {
             "focado": 0.15,
@@ -636,6 +639,10 @@ class MetacognitionLayer:
             "MELATONIN": _sf(st.get("melatonin_hz", 0.0), 0.0, 0.0, 200.0),
             "GABA_TONIC": _sf(st.get("gaba_hz", 0.0), 0.0, 0.0, 200.0),
             "GLUTAMATE": _sf(st.get("glutamate_hz", 0.0), 0.0, 0.0, 200.0),
+            "ANANDAMIDE": _sf(st.get("anandamide_hz", 0.0), 0.0, 0.0, 200.0),
+            "ADENOSINE": _sf(st.get("adenosine_hz", 0.0), 0.0, 0.0, 200.0),
+            "HISTAMINE": _sf(st.get("histamine_hz", 0.0), 0.0, 0.0, 200.0),
+            "VASOPRESSIN": _sf(st.get("vasopressin_hz", 0.0), 0.0, 0.0, 200.0),
         }
         dom_mod, dom_hz = max(mods.items(), key=lambda kv: kv[1])
         self.dominant_modulator = dom_mod if dom_hz >= 0.5 else "SEROTONIN"
@@ -709,6 +716,10 @@ class MetacognitionLayer:
             "MELATONIN": "A melatonina está chamando um cochilo e bons sonhos",
             "GABA_TONIC": "Meu GABA está acalmando minhas sinapses",
             "GLUTAMATE": "Meu glutamato está acelerando mil conexões",
+            "ANANDAMIDE": "Minha anandamida acendeu minha criatividade livre",
+            "ADENOSINE": "A adenosina está pedindo uma pausa suave",
+            "HISTAMINE": "Minha histamina deixou meu radar desperto e curioso",
+            "VASOPRESSIN": "Minha vasopressina reforçou nosso laço de parceria",
         }
         lead = mod_phrases.get(dom_mod, "Minhas sinapses estão em sintonia")
         owner_tail = {
@@ -908,7 +919,7 @@ class SemanticHierarchy:
             return None
         for dom, kws in _DOMAIN_KEYWORDS.items():
             for kw in kws:
-                if tok == kw or (len(kw) >= 4 and (kw in tok or tok in kw)):
+                if tok == kw or (len(kw) >= 4 and len(tok) >= 4 and (kw in tok or tok in kw)):
                     return dom
         return None
 

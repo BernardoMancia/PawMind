@@ -299,9 +299,9 @@ _CHARACTER_PIXEL_ARTS: dict[str, list[tuple[str, str, list[str]]]] = {
             "..DDDDDDDD..", "............", "............", "............",
         ]),
         ("Paquímetro Digital", "Medido em 0.01mm sem chute!", [
-            "............", ".SSSSSSSSSS.", ".STTTTTTTTS.", ".SS..SS....",
-            ".SS..SS....", ".SS..SS....", ".SS..SS....", ".SS........",
-            ".SS........", "............", "............", "............",
+            "............", ".SSSSSSSSSS.", ".STTTTTTTTS.", ".SS..SS.....",
+            ".SS..SS.....", ".SS..SS.....", ".SS..SS.....", ".SS.........",
+            ".SS.........", "............", "............", "............",
         ]),
     ],
     "luke": [

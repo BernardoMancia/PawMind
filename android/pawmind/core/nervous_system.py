@@ -1382,7 +1382,7 @@ class LIFBrain(Brain):
         self._applied_learned = np.zeros_like(self.learned)
         self._applied_inter = np.zeros_like(self.inter_learned)
         self.consolidation_count = 0
-        self.neurogenesis_factor = 1.0
+        self.neurogenesis_factor = 0.65
         self.dirty = False
 
         self._n_synapses_cache = int(np.count_nonzero(self.csr_data))
@@ -1431,6 +1431,7 @@ class LIFBrain(Brain):
         self.kind = kind
 
         self.time_ms = 0.0
+        self._step_counter = 0
         self.recording = False
         self.raster = deque(maxlen=RASTER_BINS)
         self._bin = np.zeros(self.N, dtype=bool)
@@ -1481,21 +1482,22 @@ class LIFBrain(Brain):
         return self.pools[self._pool_index[name]]
 
     def stimulate(self, intensities):
-        self.s_prob.fill(0.0)
-        for k, name in enumerate(self.sensory_names):
-            raw = intensities.get(name, 0.0)
-            try:
-                level = float(raw)
-            except (TypeError, ValueError):
-                level = 0.0
-            if not math.isfinite(level):
-                level = 0.0
-            level = 0.0 if level < 0 else 1.0 if level > 1 else level
-            self._levels[k] = level
-            if level > 0.0:
-                p = self.pool(name)
-                sl = slice(p["start"], p["start"] + p["n"])
-                self.s_prob[sl] = self.s_rate[sl] * np.float32(level * 0.001)
+        with self._lock:
+            self.s_prob.fill(0.0)
+            for k, name in enumerate(self.sensory_names):
+                raw = intensities.get(name, 0.0)
+                try:
+                    level = float(raw)
+                except (TypeError, ValueError):
+                    level = 0.0
+                if not math.isfinite(level):
+                    level = 0.0
+                level = 0.0 if level < 0 else 1.0 if level > 1 else level
+                self._levels[k] = level
+                if level > 0.0:
+                    p = self.pool(name)
+                    sl = slice(p["start"], p["start"] + p["n"])
+                    self.s_prob[sl] = self.s_rate[sl] * np.float32(level * 0.001)
 
     def _propagate_active(self, active):
         Ns = self.Ns
@@ -1565,8 +1567,12 @@ class LIFBrain(Brain):
         if in_ref.any():
             v[in_ref] = 0.0
             self.ref[in_ref] -= 1
+        if not np.isfinite(v).all():
+            np.nan_to_num(v, copy=False, nan=0.0, posinf=2.0, neginf=-0.5)
         np.maximum(v, np.float32(-0.5), out=v)
 
+        if not np.isfinite(self.a).all():
+            np.nan_to_num(self.a, copy=False, nan=0.0, posinf=5.0, neginf=0.0)
         np.add(np.float32(1.0), self.a, out=self._thresh)
         fired = v >= self._thresh
         self.a *= self.adapt_decay
@@ -1604,8 +1610,14 @@ class LIFBrain(Brain):
         self._snap_nm = {name: round(self._safe_rate(name), 2) for name in NEUROMODULATORS}
 
     def step(self, dt_ms):
+        try:
+            dt_val = float(dt_ms)
+        except (TypeError, ValueError):
+            dt_val = 1.0
+        if not math.isfinite(dt_val) or dt_val <= 0.0:
+            dt_val = 1.0
         with self._lock:
-            n = int(max(1, min(400, round(dt_ms))))
+            n = int(max(1, min(400, round(dt_val))))
             rng = self.rng
             has_sens = bool(np.any(self.s_prob > 0.0))
             if n >= 4:
@@ -1621,9 +1633,10 @@ class LIFBrain(Brain):
                     noise_batch[i] if noise_batch is not None else None,
                     sens_batch[i] if sens_batch is not None else no_sens_row,
                 )
+                self._step_counter += 1
                 if self.recording:
                     self._bin |= self.spikes > 0
-                    if (self.time_ms + i + 1) % RASTER_BIN_MS == 0:
+                    if self._step_counter % RASTER_BIN_MS == 0:
                         self.raster.append(self._bin)
                         self._bin = np.zeros(self.N, dtype=bool)
 
@@ -1645,11 +1658,12 @@ class LIFBrain(Brain):
         return dict(self._snap_nm)
 
     def efficacy(self):
-        out = {}
-        for name in self.sensory_names:
-            p = self.pool(name)
-            out[name] = float(self.p[p["start"]:p["start"] + p["n"]].mean())
-        return out
+        with self._lock:
+            out = {}
+            for name in self.sensory_names:
+                p = self.pool(name)
+                out[name] = float(self.p[p["start"]:p["start"] + p["n"]].mean())
+            return out
 
     def reset_habituation(self):
         with self._lock:
@@ -1673,7 +1687,7 @@ class LIFBrain(Brain):
             rt_val = float(rate)
         except (TypeError, ValueError):
             return
-        if not (math.isfinite(r_val) and math.isfinite(dt_val) and math.isfinite(rt_val)) or dt_val <= 0.0:
+        if not (math.isfinite(r_val) and math.isfinite(dt_val) and math.isfinite(rt_val)) or dt_val <= 0.0 or rt_val <= 0.0:
             return
         k = 1.0 - math.exp(-dt_val / ELIGIBILITY_TAU)
         k_fast = 1.0 - math.exp(-dt_val / STDP_FAST_TAU)
@@ -1726,7 +1740,7 @@ class LIFBrain(Brain):
         mela_damp = max(0.75, 1.0 - min(0.20, mela_hz / 75.0))
         aden_damp = max(0.72, 1.0 - min(0.22, aden_hz / 75.0))
 
-        ng_scale = max(0.60, min(1.15, float(getattr(self, "neurogenesis_factor", 1.0))))
+        ng_scale = max(0.60, min(1.00, float(getattr(self, "neurogenesis_factor", 0.65))))
         eff_rate = (
             rt_val * dopa_gain * nora_gain * ach_gain * glut_gain * anan_gain * hist_gain
             * vaso_gain * oxy_gain * endo_gain * sero_buffer * cort_mod * gaba_damp
@@ -1756,6 +1770,7 @@ class LIFBrain(Brain):
             weak = ~strong
             self.learned[strong] = np.clip(self.learned[strong] * eff_boost, LEARN_MIN, LEARN_MAX)
             self.learned[weak] *= 0.65
+            self.learned[np.abs(self.learned) < 1e-6] = 0.0
 
             inter_strong = np.abs(self.inter_learned) >= (prune_thresh * 0.6)
             self.inter_learned[inter_strong] = np.clip(
@@ -1764,6 +1779,7 @@ class LIFBrain(Brain):
                 INTER_LEARN_MAX,
             )
             self.inter_learned[~inter_strong] *= 0.65
+            self.inter_learned[np.abs(self.inter_learned) < 1e-6] = 0.0
             np.fill_diagonal(self.inter_learned, 0.0)
 
             mean_abs = float(np.abs(self.learned).mean())
@@ -1847,23 +1863,29 @@ class LIFBrain(Brain):
             self._synapses_dirty = True
 
     def learned_summary(self, top=8):
-        pairs = [
-            (c, post, float(self.learned[i, j]))
-            for i, c in enumerate(self.sensory_names)
-            for j, post in enumerate(self.plastic_posts)
-            if abs(self.learned[i, j]) > 1e-4
-        ]
-        for i, pre in enumerate(self.inter_plastic_pools):
-            for j, post in enumerate(self.inter_plastic_pools):
-                if i != j and abs(self.inter_learned[i, j]) > 1e-4:
-                    pairs.append((pre, post, float(self.inter_learned[i, j])))
-        return sorted(pairs, key=lambda x: -abs(x[2]))[:top]
+        with self._lock:
+            pairs = [
+                (c, post, float(self.learned[i, j]))
+                for i, c in enumerate(self.sensory_names)
+                for j, post in enumerate(self.plastic_posts)
+                if abs(self.learned[i, j]) > 1e-4
+            ]
+            for i, pre in enumerate(self.inter_plastic_pools):
+                for j, post in enumerate(self.inter_plastic_pools):
+                    if i != j and abs(self.inter_learned[i, j]) > 1e-4:
+                        pairs.append((pre, post, float(self.inter_learned[i, j])))
+            return sorted(pairs, key=lambda x: -abs(x[2]))[:top]
 
     def brain_stats(self):
-        rates = self.pool_rates()
-        n_inter = sum(p["n"] for p in self.pools if p["group"] == "inter")
-        n_motor = sum(p["n"] for p in self.pools if p["group"] == "motor")
-        active_plastic = int((np.abs(self.learned) > 1e-4).sum() + (np.abs(self.inter_learned) > 1e-4).sum())
+        with self._lock:
+            rates = self.pool_rates()
+            n_inter = sum(p["n"] for p in self.pools if p["group"] == "inter")
+            n_motor = sum(p["n"] for p in self.pools if p["group"] == "motor")
+            active_plastic = int((np.abs(self.learned) > 1e-4).sum() + (np.abs(self.inter_learned) > 1e-4).sum())
+            n_syn = int(self.n_synapses)
+            ram_mb = round(self.csr_ram_mb, 2)
+            cons = int(self.consolidation_count)
+            ng_f = round(float(self.neurogenesis_factor), 3)
         return {
             "version": 7,
             "scale_profile": self.scale_profile,
@@ -1872,12 +1894,12 @@ class LIFBrain(Brain):
             "inter": int(n_inter),
             "motor": int(n_motor),
             "pools": len(self.pools),
-            "synapses": int(self.n_synapses),
+            "synapses": n_syn,
             "plastic_pathways": int(len(self._sens_plastic_edges) + len(self._inter_plastic_edges)),
             "active_plastic": active_plastic,
-            "consolidations": int(self.consolidation_count),
-            "neurogenesis_factor": round(float(self.neurogenesis_factor), 3),
-            "csr_ram_mb": round(self.csr_ram_mb, 2),
+            "consolidations": cons,
+            "neurogenesis_factor": ng_f,
+            "csr_ram_mb": ram_mb,
             "neuromodulators_count": len(NEUROMODULATORS),
             "dopamine_hz": round(rates.get("DOPAMINE", 0.0), 2),
             "serotonin_hz": round(rates.get("SEROTONIN", 0.0), 2),
@@ -1917,8 +1939,14 @@ class LIFBrain(Brain):
         }
 
     def set_neurogenesis_factor(self, value: float) -> float:
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            return self.neurogenesis_factor
+        if not math.isfinite(v):
+            return self.neurogenesis_factor
         with self._lock:
-            self.neurogenesis_factor = max(0.60, min(1.00, float(value)))
+            self.neurogenesis_factor = max(0.60, min(1.00, v))
             return self.neurogenesis_factor
 
     def export_runtime_state(self) -> dict:
@@ -1942,39 +1970,73 @@ class LIFBrain(Brain):
             return False
         with self._lock:
             if "learned" in state and np.shape(state["learned"]) == self.learned.shape:
-                self.learned[:] = np.clip(state["learned"], LEARN_MIN, LEARN_MAX)
+                arr = np.nan_to_num(np.asarray(state["learned"], dtype=np.float64), nan=0.0, posinf=LEARN_MAX, neginf=LEARN_MIN)
+                self.learned[:] = np.clip(arr, LEARN_MIN, LEARN_MAX)
             if "inter_learned" in state and np.shape(state["inter_learned"]) == self.inter_learned.shape:
-                self.inter_learned[:] = np.clip(state["inter_learned"], INTER_LEARN_MIN, INTER_LEARN_MAX)
+                arr = np.nan_to_num(np.asarray(state["inter_learned"], dtype=np.float64), nan=0.0, posinf=INTER_LEARN_MAX, neginf=INTER_LEARN_MIN)
+                self.inter_learned[:] = np.clip(arr, INTER_LEARN_MIN, INTER_LEARN_MAX)
             if "eligibility" in state and np.shape(state["eligibility"]) == self.eligibility.shape:
-                self.eligibility[:] = state["eligibility"]
+                self.eligibility[:] = np.nan_to_num(np.asarray(state["eligibility"], dtype=np.float64), nan=0.0, posinf=1.0, neginf=0.0)
             if "inter_eligibility" in state and np.shape(state["inter_eligibility"]) == self.inter_eligibility.shape:
-                self.inter_eligibility[:] = state["inter_eligibility"]
+                self.inter_eligibility[:] = np.nan_to_num(np.asarray(state["inter_eligibility"], dtype=np.float64), nan=0.0, posinf=1.0, neginf=0.0)
             if "inter_elig_fast" in state and np.shape(state["inter_elig_fast"]) == self.inter_elig_fast.shape:
-                self.inter_elig_fast[:] = state["inter_elig_fast"]
+                self.inter_elig_fast[:] = np.nan_to_num(np.asarray(state["inter_elig_fast"], dtype=np.float64), nan=0.0, posinf=1.0, neginf=0.0)
             if "inter_elig_slow" in state and np.shape(state["inter_elig_slow"]) == self.inter_elig_slow.shape:
-                self.inter_elig_slow[:] = state["inter_elig_slow"]
+                self.inter_elig_slow[:] = np.nan_to_num(np.asarray(state["inter_elig_slow"], dtype=np.float64), nan=0.0, posinf=1.0, neginf=0.0)
             if "p" in state:
-                p_arr = np.asarray(state["p"], dtype=np.float32)
+                p_arr = np.nan_to_num(np.asarray(state["p"], dtype=np.float32), nan=1.0, posinf=1.0, neginf=0.0)
                 if p_arr.shape == self.p.shape:
                     self.p[:] = np.clip(p_arr, 0.0, 1.0)
                 elif p_arr.ndim == 1 and p_arr.size > 0:
-                    self.p[:] = np.interp(np.linspace(0.0, 1.0, self.p.size), np.linspace(0.0, 1.0, p_arr.size), p_arr).astype(np.float32)
+                    self.p[:] = np.clip(
+                        np.interp(np.linspace(0.0, 1.0, self.p.size), np.linspace(0.0, 1.0, p_arr.size), p_arr),
+                        0.0,
+                        1.0,
+                    ).astype(np.float32)
             if "pool_rate" in state and np.shape(state["pool_rate"]) == self.pool_rate.shape:
-                self.pool_rate[:] = state["pool_rate"]
+                pr_arr = np.nan_to_num(np.asarray(state["pool_rate"], dtype=np.float64), nan=0.0, posinf=200.0, neginf=0.0)
+                self.pool_rate[:] = np.clip(pr_arr, 0.0, 500.0)
             if "consolidation_count" in state:
-                self.consolidation_count = max(0, int(state["consolidation_count"]))
+                try:
+                    self.consolidation_count = max(0, int(state["consolidation_count"]))
+                except (TypeError, ValueError):
+                    pass
             if "neurogenesis_factor" in state:
-                self.neurogenesis_factor = max(0.60, min(1.00, float(state["neurogenesis_factor"])))
+                try:
+                    ng = float(state["neurogenesis_factor"])
+                    if math.isfinite(ng):
+                        self.neurogenesis_factor = max(0.60, min(1.00, ng))
+                except (TypeError, ValueError):
+                    pass
             if "time_ms" in state:
-                self.time_ms = max(0.0, float(state["time_ms"]))
+                try:
+                    tm = float(state["time_ms"])
+                    if math.isfinite(tm):
+                        self.time_ms = max(0.0, tm)
+                except (TypeError, ValueError):
+                    pass
             self._apply_learning(full=True)
             self._refresh_read_snapshots()
             return True
 
+    def set_recording(self, enabled: bool):
+        with self._lock:
+            self.recording = bool(enabled)
+            if not self.recording:
+                self.raster.clear()
+                self._bin.fill(False)
+
+    def clear_raster(self):
+        with self._lock:
+            self.raster.clear()
+            self._bin.fill(False)
+
     def snapshot(self):
+        with self._lock:
+            trace_copy = self.trace.copy()
         return {
             "pos": self.pos,
-            "trace": self.trace,
+            "trace": trace_copy,
             "kind": self.kind,
             "pools": self.pools,
             "motor": self.motor_activity(),
@@ -2007,6 +2069,7 @@ class LIFBrain(Brain):
                 },
                 "learned_version": LEARNED_VERSION,
                 "consolidation_count": int(self.consolidation_count),
+                "neurogenesis_factor": round(float(self.neurogenesis_factor), 5),
                 "learned": {
                     c: {post: round(float(self.learned[i, j]), 6) for j, post in enumerate(self.plastic_posts)}
                     for i, c in enumerate(self.sensory_names)
@@ -2022,8 +2085,10 @@ class LIFBrain(Brain):
             }
 
     def save(self, path):
-        write_json(path, self.to_state_dict(), keep_backup=True)
-        self.dirty = False
+        with self._lock:
+            snap = self.to_state_dict()
+            self.dirty = False
+        write_json(path, snap, keep_backup=True)
 
     def load(self, path):
         with self._lock:
@@ -2090,6 +2155,12 @@ class LIFBrain(Brain):
             self.inter_learned[:] = inter_learned
             raw_cons = data.get("consolidation_count")
             self.consolidation_count = max(0, int(raw_cons)) if raw_cons is not None else 0
+            raw_ng = data.get("neurogenesis_factor")
+            if raw_ng is not None:
+                try:
+                    self.neurogenesis_factor = float(valor_real(raw_ng, 0.25, 2.0))
+                except (TypeError, ValueError):
+                    pass
             self._apply_learning(full=True)
             for name, valores in recuperado.items():
                 p = self.pool(name)
@@ -2100,6 +2171,32 @@ class LIFBrain(Brain):
         except Exception as error:
             log(f"[nervous] estado ilegível ({error}); começando do zero")
             return False
+
+
+_PROFILE_STATIC_SUMMARY: dict[str, dict] = {
+    "android_low": {"neurons": 5125, "synapses": 1_148_066, "pools": 152, "csr_ram_mb": 15.6},
+    "android": {"neurons": 5125, "synapses": 1_148_066, "pools": 152, "csr_ram_mb": 15.6},
+    "android_8gb": {"neurons": 8194, "synapses": 3_313_793, "pools": 152, "csr_ram_mb": 43.0},
+    "pc": {"neurons": 7000, "synapses": 2_238_446, "pools": 152, "csr_ram_mb": 29.8},
+}
+
+
+def brain_stats_for_profile(scale_profile: str = "android") -> dict:
+    prof = str(scale_profile or "android").strip().lower()
+    base = _PROFILE_STATIC_SUMMARY.get(prof, _PROFILE_STATIC_SUMMARY["android"])
+    return {
+        "version": 7,
+        "scale_profile": prof,
+        "neurons": int(base["neurons"]),
+        "pools": int(base["pools"]),
+        "synapses": int(base["synapses"]),
+        "csr_ram_mb": float(base["csr_ram_mb"]),
+        "neuromodulators_count": len(NEUROMODULATORS),
+        "plastic_pathways": 1848,
+        "active_plastic": 0,
+        "consolidations": 0,
+        "neurogenesis_factor": 0.65,
+    }
 
 
 def _run(brain, intensities, seconds):

@@ -3,10 +3,11 @@ package com.manciastudios.pawmind;
 import android.app.ActivityManager;
 import android.content.ComponentCallbacks2;
 import android.content.Context;
+import android.os.Build;
 
 public final class DeviceRamGuard {
     public static final long STRICT_MAX_RAM_MB = 8192L;
-    public static final long HIGH_PROFILE_THRESHOLD_MB = 5600L;
+    public static final long HIGH_PROFILE_THRESHOLD_MB = 7200L;
 
     private DeviceRamGuard() {}
 
@@ -38,8 +39,16 @@ public final class DeviceRamGuard {
         }
     }
 
+    public static boolean is64Bit() {
+        try {
+            return Build.SUPPORTED_64_BIT_ABIS != null && Build.SUPPORTED_64_BIT_ABIS.length > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static String selectProfile(Context ctx) {
-        if (isLowMemory(ctx)) return "android_low";
+        if (isLowMemory(ctx) || !is64Bit()) return "android_low";
         long eff = effectiveRamMb(ctx);
         return eff >= HIGH_PROFILE_THRESHOLD_MB ? "android_8gb" : "android_low";
     }

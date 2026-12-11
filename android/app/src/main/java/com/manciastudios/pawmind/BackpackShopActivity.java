@@ -116,15 +116,16 @@ public class BackpackShopActivity extends Activity {
             Design.iconButton(card, "work", active ? "Ativo ✓" : "Aplicar Tema", active ? "secondary" : "primary", () -> equipTheme(pair[0]));
         }
         String[][] extras = {
-                {"guarda_chuva", "Guarda-Chuva Climático", "Abre guarda-chuva estiloso na chuva."},
-                {"cachecol", "Cachecol de Inverno", "Cachecol animado em dias frios."},
-                {"efeito_estelar", "Partículas Estelares", "Estrelas douradas nas vitórias e brinquedos."}
+                {"guarda_chuva", "Guarda-Chuva Climático", "Abre guarda-chuva estiloso na chuva.", "has_umbrella"},
+                {"cachecol", "Cachecol de Inverno", "Cachecol animado em dias frios.", "has_scarf"},
+                {"efeito_estelar", "Partículas Estelares", "Estrelas douradas nas vitórias e brinquedos.", "has_stars"}
         };
         for (String[] ex : extras) {
+            boolean active = shop.optBoolean(ex[3], true);
             LinearLayout card = Design.card(this, themesBox);
-            card.addView(Design.text(this, ex[1] + " (Livre)", 15, Design.TEXT));
+            card.addView(Design.text(this, ex[1] + (active ? " [Ativo]" : " [Desativado]"), 15, Design.TEXT));
             card.addView(Design.text(this, ex[2], 12, Design.MUTED));
-            Design.iconButton(card, "sparkles", "Alternar Ativo/Desativado", "secondary", () -> toggleExtra(ex[0]));
+            Design.iconButton(card, "sparkles", active ? "Desativar" : "Ativar", active ? "secondary" : "primary", () -> toggleExtra(ex[0]));
         }
         Design.styleTree(backpackBox);
         Design.styleTree(themesBox);
@@ -192,7 +193,7 @@ public class BackpackShopActivity extends Activity {
         worker.execute(() -> {
             try {
                 String raw = PythonBridge.module(this)
-                        .callAttr("shop_api", memDir(), "buy", new JSONObject().put("item", id).toString()).toString();
+                        .callAttr("shop_api", memDir(), "toggle_extra", new JSONObject().put("item", id).toString()).toString();
                 JSONObject res = new JSONObject(raw);
                 ui.post(() -> {
                     if (isDestroyed()) return;

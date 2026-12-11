@@ -19,18 +19,22 @@ class BrickGameWindow(QWidget):
     COLS = 8
     ROWS = 4
 
-    def __init__(self, aparencia=PADRAO, pet_name="PawMind", best_score=0, on_sfx=None):
+    def __init__(self, aparencia=PADRAO, pet_name="PawMind", best_score=0, on_sfx=None, pet_id=None, hd_art=False, art_dir=None):
         super().__init__(
             None,
             Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint,
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_DeleteOnClose)
         self.setFixedSize(560, 440)
         self.setMouseTracking(True)
         self.aparencia = aparencia
         self.pet_name = pet_name
         self.best_score = int(best_score)
         self.on_sfx = on_sfx
+        self.pet_id = pet_id
+        self.hd_art = bool(hd_art)
+        self.art_dir = art_dir
 
         self.level = 1
         self.score = 0
@@ -215,7 +219,17 @@ class BrickGameWindow(QWidget):
         p.translate(self.paddle_x, self.paddle_y)
         p.scale(0.68, 0.56)
         emo = "feliz" if self.state == "WON" else ("bravo" if self.state == "OVER" else "curioso")
-        draw_face(p, dict(EYE_SHAPES[emo]), (0.0, -0.4), 1.0, emo, aparencia=self.aparencia)
+        draw_face(
+            p,
+            dict(EYE_SHAPES[emo]),
+            (0.0, -0.4),
+            1.0,
+            emo,
+            aparencia=self.aparencia,
+            pet_id=self.pet_id,
+            hd_art=self.hd_art,
+            art_dir=self.art_dir,
+        )
         p.restore()
 
         if self.state in ("READY", "WON", "OVER"):

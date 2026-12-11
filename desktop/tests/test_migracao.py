@@ -266,8 +266,10 @@ def test_pets_nao_compartilham_memoria(tmp_path, monkeypatch):
 
 
 def test_nenhum_caminho_de_memoria_montado_fora_de_paths():
+    arquivos = list((ROOT / "pawmind").rglob("*.py"))
+    assert len(arquivos) > 0
     fora = []
-    for arquivo in (ROOT / "pestinha").rglob("*.py"):
+    for arquivo in arquivos:
         if arquivo.name in ("paths.py", "migracao.py"):
             continue
         for n, linha in enumerate(arquivo.read_text(encoding="utf-8").splitlines(), 1):

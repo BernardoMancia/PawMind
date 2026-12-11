@@ -101,15 +101,15 @@ public class BrainTricksActivity extends Activity {
                 JSONObject cs = new JSONObject(PythonBridge.module(this).callAttr("cognitive_summary_api", mem.getAbsolutePath(), petId).toString());
                 JSONObject bs = cs.optJSONObject("brain_stats");
                 StringBuilder s = new StringBuilder();
-                s.append("QI: ").append(cs.optInt("iq", 90)).append("/360 (").append(cs.optString("stage")).append(")\n");
+                s.append("QI: ").append(cs.optInt("iq", 90)).append("/600 (").append(cs.optString("stage")).append(")\n");
                 s.append("DNA: ").append(cs.optString("dna", "-")).append(" • Ciclos: ").append(cs.optInt("evolution_cycles", 0)).append("\n");
                 s.append("Traço dominante: ").append(cs.optString("dominant_trait")).append(" • Humor favorito: ").append(cs.optString("preferred_style")).append("\n");
                 if (bs != null) {
-                    s.append("Neurônios: ").append(bs.optInt("neurons", 4266))
-                            .append(" • Núcleos: ").append(bs.optInt("pools", 130))
-                            .append(" • Sinapses: ").append(bs.optInt("synapses", 1075663))
-                            .append(" • CSR: ").append(bs.optDouble("csr_ram_mb", 12.2)).append(" MB\n");
-                    s.append("Vias plásticas STDP 10-fatores: ").append(bs.optInt("plastic_pathways", 1200)).append("\n");
+                    s.append("Neurônios: ").append(bs.optInt("neurons", 5125))
+                            .append(" • Núcleos: ").append(bs.optInt("pools", 152))
+                            .append(" • Sinapses: ").append(bs.optInt("synapses", 1148066))
+                            .append(" • CSR: ").append(bs.optDouble("csr_ram_mb", 15.6)).append(" MB\n");
+                    s.append("Vias plásticas STDP 14-fatores: ").append(bs.optInt("plastic_pathways", 1848)).append("\n");
                     s.append("DA: ").append(bs.optDouble("dopamine_hz", 0)).append(" • 5HT: ")
                             .append(bs.optDouble("serotonin_hz", 0)).append(" • NE: ")
                             .append(bs.optDouble("noradren_hz", 0)).append(" • ACh: ")
@@ -120,6 +120,10 @@ public class BrainTricksActivity extends Activity {
                             .append(bs.optDouble("melatonin_hz", 0)).append(" • GABA: ")
                             .append(bs.optDouble("gaba_hz", 0)).append(" • GLU: ")
                             .append(bs.optDouble("glutamate_hz", 0)).append(" Hz\n");
+                    s.append("ANA: ").append(bs.optDouble("anandamide_hz", 0)).append(" • ADE: ")
+                            .append(bs.optDouble("adenosine_hz", 0)).append(" • HIS: ")
+                            .append(bs.optDouble("histamine_hz", 0)).append(" • VAS: ")
+                            .append(bs.optDouble("vasopressin_hz", 0)).append(" Hz\n");
                 }
                 s.append("Rotina: ").append(cs.optString("routine_summary")).append(" • Sono: ").append(cs.optInt("sleep_consolidations"))
                         .append(" • Sonhos: ").append(cs.optInt("dreams_count", 0));
@@ -200,7 +204,7 @@ public class BrainTricksActivity extends Activity {
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     statsView.setText(s.toString());
-                    cognitionView.setText(c6.length() > 0 ? c6.toString().trim() : "Camadas cognitivas v6 ativas.");
+                    cognitionView.setText(c6.length() > 0 ? c6.toString().trim() : "Camadas cognitivas v7 ativas.");
                     traitsView.setText(trb.toString().trim());
                     tricksView.setText(tkb.length() > 0 ? tkb.toString().trim() : "Nenhum truque ainda.");
                     factsView.setText(fb.length() > 0 ? fb.toString().trim() : "Nenhum fato memorizado ainda.");
@@ -299,10 +303,19 @@ public class BrainTricksActivity extends Activity {
     }
 
     private void triggerFreeExpression() {
+        String petId = MemoryActivity.petId(this);
+        String petName = Characters.name(this, petId);
+        String ownerName = Characters.ownerName(this);
+        String curEmotion = PetService.emotion != null ? PetService.emotion : "curioso";
         io.execute(() -> {
             try {
                 File dir = MemoryActivity.directory(this);
-                String raw = PythonBridge.module(this).callAttr("free_expression_api", dir.getAbsolutePath(), "trigger", "{}").toString();
+                JSONObject payload = new JSONObject();
+                payload.put("pet_id", petId);
+                payload.put("pet_name", petName);
+                payload.put("owner_name", ownerName);
+                payload.put("emotion", curEmotion);
+                String raw = PythonBridge.module(this).callAttr("free_expression_api", dir.getAbsolutePath(), "trigger", payload.toString()).toString();
                 JSONObject res = new JSONObject(raw);
                 JSONObject intent = res.optJSONObject("intent");
                 String txt = intent != null ? intent.optString("text", "Expressão livre enviada!") : "Expressão livre enviada!";

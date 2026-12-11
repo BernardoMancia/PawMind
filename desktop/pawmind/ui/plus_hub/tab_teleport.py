@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import json
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+import shiboken6
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -26,6 +26,7 @@ from ...core.lan_sync import (
     sync_bundle_with_peer,
 )
 from ...core.unified_backup import validate_bundle
+from ...store import write_json
 from .widgets import QrCodeWidget
 
 
@@ -118,17 +119,24 @@ class TeleportBackupTabMixin:
         if role == "sync":
             mode = "sync"
         bundle_snap = self.app.build_unified_bundle(scope="full") if role in ("send", "sync") or mode == "sync" else None
-        self._lan_server = LanSyncServer(
+        srv = LanSyncServer(
             device_name="PawMind PC",
             mode=mode,
             role=role,
-            on_receive=lambda bundle, m: self.lan_received.emit(bundle, m),
-            on_pulled=lambda m: self.lan_pulled.emit(m),
-            on_synced=lambda bundle: self.lan_received.emit(bundle, "sync"),
+            on_receive=lambda bundle, m: self.lan_received.emit(bundle, m) if shiboken6.isValid(self) else None,
+            on_pulled=lambda m: self.lan_pulled.emit(m) if shiboken6.isValid(self) else None,
+            on_synced=lambda bundle: self.lan_received.emit(bundle, "sync") if shiboken6.isValid(self) else None,
             bundle_provider=(lambda snap=bundle_snap: snap) if bundle_snap is not None else None,
             timeout_seconds=300,
         )
-        info = self._lan_server.start()
+        try:
+            info = srv.start()
+        except Exception as exc:
+            self._lan_server = None
+            QMessageBox.warning(self, "Teletransporte & Sync", f"Não foi possível iniciar o servidor LAN:\n{exc}")
+            self.lbl_lan_info.setText(f"Falha ao iniciar servidor LAN: {exc}")
+            return
+        self._lan_server = srv
         self.qr_widget.set_text(info["uri"])
         if role == "sync":
             acao = "Escaneie o QR no Android para sincronizar nos dois lados (mesclagem sem perdas)"
@@ -146,7 +154,7 @@ class TeleportBackupTabMixin:
         if mode == "teleport":
             self.app.pet.start_portal("out", 1.1)
             self.lbl_lan_info.setText("Pet teletransportado para o Android! Recolhendo no PC...")
-            QTimer.singleShot(950, lambda: self.app.apply_perms(dict(self.app.perms, ativo=False)))
+            self.app.schedule_teleport_hide(950)
         else:
             self.lbl_lan_info.setText("Pet copiado para o Android com sucesso (mantido ativo no PC)!")
         self.qr_widget.set_text("")
@@ -164,9 +172,11 @@ class TeleportBackupTabMixin:
         def worker():
             try:
                 data = sync_bundle_with_peer(parsed["host"], parsed["port"], parsed["pin"], local_bundle)
-                self.lan_received.emit(data["bundle"], "sync")
+                if shiboken6.isValid(self):
+                    self.lan_received.emit(data["bundle"], "sync")
             except Exception as exc:
-                self.lan_status.emit(f"Erro ao sincronizar: {exc}")
+                if shiboken6.isValid(self):
+                    self.lan_status.emit(f"Erro ao sincronizar: {exc}")
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -176,21 +186,35 @@ class TeleportBackupTabMixin:
         except Exception as exc:
             QMessageBox.warning(self, "Teletransporte", str(exc))
             return
-        mode = self.cmb_lan_mode.currentData()
+        mode = str(self.cmb_lan_mode.currentData() or "teleport")
         bundle = self.app.build_unified_bundle(scope="full")
+        self.lbl_lan_info.setText(f"Enviando pet para {parsed['host']} ({mode})...")
 
         def worker():
             try:
                 resp = send_bundle_to_peer(parsed["host"], parsed["port"], parsed["pin"], bundle, mode=mode)
-                self.lan_status.emit(f"Enviado com sucesso ({resp.get('mode')}) para {parsed['host']}!")
+                eff_mode = str(resp.get("mode") or mode)
+                if shiboken6.isValid(self):
+                    self.lan_push_done.emit(True, eff_mode, f"Enviado com sucesso ({eff_mode}) para {parsed['host']}!")
             except Exception as exc:
-                self.lan_status.emit(f"Erro ao enviar: {exc}")
+                if shiboken6.isValid(self):
+                    self.lan_push_done.emit(False, mode, f"Erro ao enviar: {exc}")
 
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_lan_push_done(self, ok: bool, mode: str, msg: str):
+        self.lbl_lan_info.setText(msg)
+        if not ok:
+            return
         if mode == "teleport":
             self.app.pet.start_portal("out", 1.2)
             self.app.sound.play("portal")
             self.app.record_plus_event("teleport", detail="Teletransportou pet para Android")
-        threading.Thread(target=worker, daemon=True).start()
+            self.app.schedule_teleport_hide(950)
+        else:
+            self.app.sound.play("portal")
+            self.app.record_plus_event("teleport", detail="Enviou cópia do pet para Android")
+        self.refresh_all()
 
     def _lan_pull_from_peer(self):
         try:
@@ -202,9 +226,11 @@ class TeleportBackupTabMixin:
         def worker():
             try:
                 data = pull_bundle_from_peer(parsed["host"], parsed["port"], parsed["pin"])
-                self.lan_received.emit(data["bundle"], data.get("mode", "teleport"))
+                if shiboken6.isValid(self):
+                    self.lan_received.emit(data["bundle"], data.get("mode", "teleport"))
             except Exception as exc:
-                self.lan_status.emit(f"Erro ao receber: {exc}")
+                if shiboken6.isValid(self):
+                    self.lan_status.emit(f"Erro ao receber: {exc}")
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -225,9 +251,12 @@ class TeleportBackupTabMixin:
         )
         if not path_str:
             return
-        bundle = self.app.build_unified_bundle(scope="full")
-        Path(path_str).write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
-        QMessageBox.information(self, "Backup Unificado", f"Backup v2 salvo em:\n{path_str}")
+        try:
+            bundle = self.app.build_unified_bundle(scope="full")
+            write_json(Path(path_str), bundle)
+            QMessageBox.information(self, "Backup Unificado", f"Backup v2 salvo em:\n{path_str}")
+        except Exception as exc:
+            QMessageBox.warning(self, "Erro ao exportar", str(exc))
 
     def _import_unified(self):
         path_str, _ = QFileDialog.getOpenFileName(self, "Restaurar Backup Unificado", "", "JSON (*.json)")

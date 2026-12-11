@@ -60,12 +60,12 @@ public class EmotionDebugActivity extends Activity {
         reasonsCard.addView(reasonsView);
 
         LinearLayout vitalsCard = Design.card(this, l);
-        Design.label(vitalsCard, "NECESSIDADES, PROTESTOS & 10 NEUROMODULADORES (LIF v6)");
+        Design.label(vitalsCard, "NECESSIDADES, PROTESTOS & 14 NEUROMODULADORES (LIF v7)");
         vitalsView = Design.text(this, "", 13, Design.textColor(this));
         vitalsCard.addView(vitalsView);
 
         LinearLayout cogCard = Design.card(this, l);
-        Design.label(cogCard, "COGNIÇÃO v6 — AUTOCONSCIÊNCIA, TEORIA DA MENTE & SONHOS");
+        Design.label(cogCard, "COGNIÇÃO v7 — AUTOCONSCIÊNCIA, TEORIA DA MENTE & SONHOS");
         cognitionView = Design.text(this, "", 13, Design.textColor(this));
         cogCard.addView(cognitionView);
 
@@ -182,11 +182,15 @@ public class EmotionDebugActivity extends Activity {
                             .append("Cortisol: ").append(v.optDouble("cortisol_hz", 0)).append(" Hz  •  ")
                             .append("Melatonina: ").append(v.optDouble("melatonin_hz", 0)).append(" Hz\n")
                             .append("GABA: ").append(v.optDouble("gaba_hz", 0)).append(" Hz  •  ")
-                            .append("Glutamato: ").append(v.optDouble("glutamate_hz", 0)).append(" Hz");
+                            .append("Glutamato: ").append(v.optDouble("glutamate_hz", 0)).append(" Hz\n")
+                            .append("Anandamida: ").append(v.optDouble("anandamide_hz", 0)).append(" Hz  •  ")
+                            .append("Adenosina: ").append(v.optDouble("adenosine_hz", 0)).append(" Hz\n")
+                            .append("Histamina: ").append(v.optDouble("histamine_hz", 0)).append(" Hz  •  ")
+                            .append("Vasopressina: ").append(v.optDouble("vasopressin_hz", 0)).append(" Hz");
                 }
                 JSONObject bs = r.optJSONObject("brain_scale");
                 if (bs != null && bs.optInt("synapses", 0) > 0) {
-                    vb.append("\n\nRede LIF v6: ").append(bs.optInt("neurons", 0))
+                    vb.append("\n\nRede LIF v7: ").append(bs.optInt("neurons", 0))
                             .append(" neurônios • ").append(bs.optInt("synapses", 0)).append(" sinapses");
                 }
 
@@ -218,7 +222,7 @@ public class EmotionDebugActivity extends Activity {
                                 .append(ld.optString("story", ""));
                     }
                 }
-                if (cb.length() == 0) cb.append("Camadas cognitivas v6 em observação.");
+                if (cb.length() == 0) cb.append("Camadas cognitivas v7 em observação.");
 
                 StringBuilder sb = new StringBuilder();
                 JSONArray motors = r.optJSONArray("motor_contributions");

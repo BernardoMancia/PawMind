@@ -59,22 +59,28 @@ def apply_emotion_dsp(
     emotion: str = "observando",
     delivery: str = "normal",
     pet_id: str = "",
+    engine_applied_prosody: bool = False,
+    engine_applied_rate: bool = False,
 ) -> tuple[np.ndarray, int]:
-    arr = np.asarray(pcm_i16, dtype=np.float32)
-    if arr.size == 0:
+    raw_arr = np.asarray(pcm_i16)
+    if raw_arr.size == 0:
         return np.zeros(0, dtype=np.int16), int(sample_rate)
+    if np.issubdtype(raw_arr.dtype, np.integer):
+        arr = raw_arr.astype(np.float32) / 32768.0
+    else:
+        arr = np.nan_to_num(raw_arr.astype(np.float32), nan=0.0, posinf=1.0, neginf=-1.0)
+        peak = float(np.max(np.abs(arr)))
+        if peak > 2.0:
+            arr = arr / 32768.0
     if arr.ndim > 1:
         arr = arr.mean(axis=1)
-    peak = float(np.max(np.abs(arr)))
-    if peak > 1.0:
-        arr = arr / 32768.0
     sr = max(8000, int(sample_rate))
     prof = EMOTION_VOICE_PROFILES.get(str(emotion or "observando").lower(), EMOTION_VOICE_PROFILES["observando"])
     mode = str(delivery or "normal").strip().lower()
     char_pitch, char_rate = CHARACTER_VOICE_SIGNATURES.get(str(pet_id or "").strip().lower(), (1.0, 1.0))
 
-    pitch = float(prof["pitch"]) * char_pitch
-    rate = float(prof["rate"]) * char_rate
+    pitch = float(prof["pitch"]) * char_pitch if not engine_applied_prosody else char_pitch
+    rate = float(prof["rate"]) * char_rate if not (engine_applied_prosody or engine_applied_rate) else char_rate
     gain = float(prof["gain"])
     dsp = str(prof["dsp"])
 
@@ -128,7 +134,7 @@ def apply_emotion_dsp(
     elif dsp == "warm":
         arr = np.tanh(arr * 1.12) * 0.95
 
-    arr = arr * gain
+    arr = np.nan_to_num(arr * gain, nan=0.0, posinf=0.94, neginf=-0.94)
     m = float(np.max(np.abs(arr))) if arr.size else 0.0
     if m > 0.94:
         arr = arr * (0.94 / m)
@@ -143,13 +149,16 @@ def _parse_wav_bytes(data: bytes) -> tuple[np.ndarray, int]:
         sw = wf.getsampwidth()
         raw = wf.readframes(wf.getnframes())
     if sw == 2:
-        pcm = np.frombuffer(raw, dtype=np.int16)
+        aligned = len(raw) - (len(raw) % max(2, ch * 2))
+        pcm = np.frombuffer(raw[:aligned], dtype=np.int16)
     elif sw == 1:
-        pcm = ((np.frombuffer(raw, dtype=np.uint8).astype(np.int16) - 128) * 256).astype(np.int16)
+        aligned = len(raw) - (len(raw) % max(1, ch))
+        pcm = ((np.frombuffer(raw[:aligned], dtype=np.uint8).astype(np.int16) - 128) * 256).astype(np.int16)
     else:
         pcm = np.zeros(0, dtype=np.int16)
     if ch > 1 and pcm.size >= ch:
-        pcm = pcm.reshape(-1, ch).mean(axis=1).astype(np.int16)
+        trim = (pcm.size // ch) * ch
+        pcm = pcm[:trim].reshape(-1, ch).mean(axis=1).astype(np.int16)
     return pcm, sr
 
 
@@ -204,8 +213,14 @@ def synthesize_sapi5_pcm(text: str, *, emotion: str = "observando") -> tuple[np.
         import win32com.client
     except Exception:
         return None
-    pythoncom.CoInitialize()
+    com_inited = False
+    voice = voices = stream = fmt = None
     try:
+        try:
+            pythoncom.CoInitialize()
+            com_inited = True
+        except Exception:
+            com_inited = False
         voice = win32com.client.Dispatch("SAPI.SpVoice")
         voices = voice.GetVoices()
         for i in range(voices.Count):
@@ -226,18 +241,40 @@ def synthesize_sapi5_pcm(text: str, *, emotion: str = "observando") -> tuple[np.
         raw_bytes = bytes(stream.GetData())
         if not raw_bytes:
             return None
-        pcm = np.frombuffer(raw_bytes, dtype=np.int16).copy()
+        aligned = len(raw_bytes) - (len(raw_bytes) % 2)
+        if aligned <= 0:
+            return None
+        pcm = np.frombuffer(raw_bytes[:aligned], dtype=np.int16).copy()
         return pcm, 22050
     except Exception:
         return None
     finally:
-        try:
-            pythoncom.CoUninitialize()
-        except Exception:
-            pass
+        voice = None
+        voices = None
+        stream = None
+        fmt = None
+        if com_inited:
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
 
 
+_PIPER_LOCK = threading.Lock()
 _PIPER_VOICE_CACHE: dict[str, object] = {}
+_PIPER_PROBE_CACHE: tuple[float, bool] = (0.0, False)
+
+
+def _has_piper_onnx_cached(ttl_s: float = 15.0) -> bool:
+    global _PIPER_PROBE_CACHE
+    now = time.monotonic()
+    ts, val = _PIPER_PROBE_CACHE
+    if (now - ts) < ttl_s:
+        return val
+    vdir = default_voices_dir()
+    ready = bool(vdir.is_dir() and any(vdir.glob("*.onnx")))
+    _PIPER_PROBE_CACHE = (now, ready)
+    return ready
 
 
 def synthesize_piper_pcm(text: str, voice_model: Path | None = None) -> tuple[np.ndarray, int] | None:
@@ -260,10 +297,13 @@ def synthesize_piper_pcm(text: str, voice_model: Path | None = None) -> tuple[np
         return None
     try:
         key = str(Path(model_path).resolve())
-        voice = _PIPER_VOICE_CACHE.get(key)
-        if voice is None:
-            voice = PiperVoice.load(key)
-            _PIPER_VOICE_CACHE[key] = voice
+        with _PIPER_LOCK:
+            voice = _PIPER_VOICE_CACHE.get(key)
+            if voice is None:
+                if len(_PIPER_VOICE_CACHE) >= 4:
+                    _PIPER_VOICE_CACHE.clear()
+                voice = PiperVoice.load(key)
+                _PIPER_VOICE_CACHE[key] = voice
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wf:
             if hasattr(voice, "synthesize_wav"):
@@ -301,13 +341,23 @@ def synthesize_edge_tts_pcm(text: str, *, emotion: str = "observando", voice_nam
                 chunks.extend(chunk["data"])
         return bytes(chunks)
 
+    loop = asyncio.new_event_loop()
     try:
-        mp3_bytes = asyncio.run(_fetch())
+        mp3_bytes = loop.run_until_complete(asyncio.wait_for(_fetch(), timeout=12.0))
         if not mp3_bytes:
             return None
         return _decode_mp3_bytes_to_pcm(mp3_bytes)
     except Exception:
         return None
+    finally:
+        try:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except Exception:
+            pass
+        try:
+            loop.close()
+        except Exception:
+            pass
 
 
 class PetVoiceEngine:
@@ -356,15 +406,15 @@ class PetVoiceEngine:
     def stop(self):
         self._stop_ev.set()
         self._interrupt_ev.set()
-        self.volume_guard.emergency_restore()
         try:
             self._queue.put_nowait(None)
         except Exception:
             pass
         t = self._thread
         if t is not None and t.is_alive():
-            t.join(timeout=1.5)
+            t.join(timeout=2.0)
         self._thread = None
+        self.volume_guard.emergency_restore()
 
     def configure(
         self,
@@ -409,7 +459,15 @@ class PetVoiceEngine:
             res = _synthesize_fallback_chirp(clean, emotion=emotion)
             used = "synth"
         pcm, sr = res
-        pcm_fx, sr_fx = apply_emotion_dsp(pcm, sr, emotion=emotion, delivery=delivery, pet_id=self.pet_id)
+        pcm_fx, sr_fx = apply_emotion_dsp(
+            pcm,
+            sr,
+            emotion=emotion,
+            delivery=delivery,
+            pet_id=self.pet_id,
+            engine_applied_prosody=(used == "edge-tts"),
+            engine_applied_rate=(used == "sapi5"),
+        )
         return pcm_fx, sr_fx, used
 
     def speak(
@@ -583,7 +641,7 @@ class PetVoiceEngine:
             preferred_name=self.preferred_output,
             allow_qt=False,
         )
-        piper_avail = bool(default_voices_dir().is_dir() and list(default_voices_dir().glob("*.onnx")))
+        piper_avail = _has_piper_onnx_cached()
         return {
             "enabled": self.enabled,
             "speaking": self.speaking,

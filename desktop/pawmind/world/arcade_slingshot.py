@@ -23,6 +23,7 @@ class SlingshotGameWindow(QWidget):
             Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint,
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_DeleteOnClose)
         self.setFixedSize(int(FIELD_W), int(FIELD_H))
         if screen_rect is not None and len(screen_rect) == 4:
             sl, st, sr, sb = screen_rect

@@ -3,16 +3,16 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pestinha"
+name = "pawmind"
 dynamic = ["version"]
-description = "Pestinha+: pets de tela para Windows com rede neural LIF v4, portal QR criptografado e sincronização PC-Android."
+description = "PawMind: assistente pessoal e companheiro furry neural para Windows e Android com Super Cérebro LIF v7 e portal QR criptografado."
 requires-python = ">=3.11"
-readme = "README.md"
+readme = "../README.md"
 license = "GPL-3.0-or-later"
 license-files = ["../LICENSE"]
 
 [tool.setuptools.dynamic]
-version = { attr = "pestinha.__version__" }
+version = { attr = "pawmind.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

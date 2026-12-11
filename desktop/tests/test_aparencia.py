@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 from pawmind import config
 from pawmind.body.desenho_rosto import (
-    BODY_H, EYE, FRAME, PADRAO, SCREEN, SHELL, SHINE, aparencia_de, draw_face,
+    EYE, FRAME, PADRAO, SCREEN, SHELL, SHINE, aparencia_de, draw_face,
 )
 from pawmind.body.pet import CX, CY, WIN
 from pawmind.core.emotion import EYE_SHAPES
@@ -88,3 +88,45 @@ def test_aparencia_chega_na_janela_do_pet(tmp_path, monkeypatch):
             timer.stop()
         assert bool(app.pet.aparencia.acessorios) is tem_acessorio
         app.pet.grab()
+
+
+def test_fone_gamer_alinha_nas_orelhas_furry():
+    QApplication.instance() or QApplication([])
+    from pawmind.body.furry_face import rig_for_pet
+
+    accent = "#ff00ff"
+    for pid in ("palacio", "dokkie", "delphy", "luke"):
+        rig = rig_for_pet(pid)
+        ap_data = dict(config.load_pet(PATHS, pid)["aparencia"])
+        ac = dict(ap_data.get("acessorios") or {})
+        ac["fone_gamer"] = accent
+        ap_data["acessorios"] = ac
+        a = aparencia_de(ap_data)
+
+        img = QImage(WIN, WIN, QImage.Format_ARGB32)
+        img.fill(0)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.translate(CX, CY)
+        draw_face(
+            p,
+            dict(EYE_SHAPES["feliz"]),
+            (0.0, 0.0),
+            1.0,
+            "feliz",
+            aparencia=a,
+            pet_id=pid,
+            hd_art=True,
+            art_dir=PATHS.assets / "art",
+            now_t=0.0,
+        )
+        p.end()
+
+        hits = pixels_de(img, accent, tolerancia=55)
+        assert len(hits) >= 20, pid
+        ys = [y - CY for _x, y in hits]
+        xs = [abs(x - CX) for x, _y in hits]
+        ear_y = rig["ear_y"]
+        assert min(ys) < ear_y, (pid, min(ys), ear_y)
+        assert max(ys) < -36.0, (pid, max(ys))
+        assert max(xs) < 42.0, (pid, max(xs))

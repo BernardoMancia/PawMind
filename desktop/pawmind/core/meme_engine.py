@@ -213,11 +213,51 @@ def _format_owner_fields(text: str, owner_name: str) -> str:
     )
 
 
+_SCAN_CACHE_TTL_S = 20.0
+_SCAN_CACHE: dict[tuple[str, str, str], tuple[float, list[dict]]] = {}
+MAX_CUSTOM_MEMES = 1500
+MAX_CUSTOM_PLAYS = 600
+
+
+def _meme_sig(m: dict) -> str:
+    mid = str(m.get("id") or "").strip()
+    if mid:
+        return mid
+    return f"{m.get('template', '')}:{m.get('title', '')}:{m.get('top', '')}:{m.get('bottom', '')}"
+
+
+def _safe_int_meme(val, default: int = 0) -> int:
+    try:
+        if isinstance(val, bool) or val is None:
+            return default
+        return int(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_float_meme(val, default: float = 0.0) -> float:
+    try:
+        if isinstance(val, bool) or val is None:
+            return default
+        f = float(val)
+        return f if f == f and abs(f) != float("inf") else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def scan_user_memes(
     memes_dir: Path | str | None,
     extra_folder: str = "",
     bundled_dir: Path | str | None = None,
+    *,
+    force_refresh: bool = False,
 ) -> list[dict]:
+    cache_key = (str(memes_dir or ""), str(extra_folder or ""), str(bundled_dir or ""))
+    now = time.monotonic()
+    if not force_refresh:
+        cached = _SCAN_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _SCAN_CACHE_TTL_S:
+            return list(cached[1])
     folders: list[Path] = []
     if bundled_dir:
         folders.append(Path(bundled_dir))
@@ -249,7 +289,12 @@ def scan_user_memes(
                 "tags": tokens[:12],
             })
             if len(results) >= 1200:
-                return results
+                break
+        if len(results) >= 1200:
+            break
+    if len(_SCAN_CACHE) > 24:
+        _SCAN_CACHE.clear()
+    _SCAN_CACHE[cache_key] = (now, list(results))
     return results
 
 
@@ -286,20 +331,20 @@ class MemeEngine:
         if not isinstance(data, dict):
             return
         self.extra_folder = str(data.get("extra_folder", "") or "")
-        self.total_sent = max(0, int(data.get("total_sent", 0) or 0))
-        self.likes = max(0, int(data.get("likes", 0) or 0))
-        self.dislikes = max(0, int(data.get("dislikes", 0) or 0))
+        self.total_sent = max(0, _safe_int_meme(data.get("total_sent", 0), 0))
+        self.likes = max(0, _safe_int_meme(data.get("likes", 0), 0))
+        self.dislikes = max(0, _safe_int_meme(data.get("dislikes", 0), 0))
         sc = data.get("template_scores")
         if isinstance(sc, dict):
             for k in MEME_TEMPLATES:
                 if k in sc:
-                    self.template_scores[k] = max(-2.0, min(2.0, float(sc[k])))
+                    self.template_scores[k] = max(-2.0, min(2.0, _safe_float_meme(sc[k], 0.0)))
         cm = data.get("custom_memes")
         if isinstance(cm, list):
-            self.custom_memes = [dict(x) for x in cm if isinstance(x, dict) and (x.get("top") or x.get("title") or x.get("image_path"))][:5000]
+            self.custom_memes = [dict(x) for x in cm if isinstance(x, dict) and (x.get("top") or x.get("title") or x.get("image_path"))][-MAX_CUSTOM_MEMES:]
         cp = data.get("custom_plays")
         if isinstance(cp, list):
-            self.custom_plays = [dict(x) for x in cp if isinstance(x, dict) and x.get("question") and x.get("options")][:2000]
+            self.custom_plays = [dict(x) for x in cp if isinstance(x, dict) and x.get("question") and x.get("options")][-MAX_CUSTOM_PLAYS:]
         self.dirty = False
 
     def save(self):
@@ -317,8 +362,8 @@ class MemeEngine:
             "likes": self.likes,
             "dislikes": self.dislikes,
             "template_scores": {k: round(float(v), 3) for k, v in self.template_scores.items()},
-            "custom_memes": self.custom_memes[-5000:],
-            "custom_plays": self.custom_plays[-2000:],
+            "custom_memes": self.custom_memes[-MAX_CUSTOM_MEMES:],
+            "custom_plays": self.custom_plays[-MAX_CUSTOM_PLAYS:],
         }
 
     def base_catalog_count(self) -> int:
@@ -377,10 +422,11 @@ class MemeEngine:
         }
 
     def record_feedback(self, template: str, liked: bool):
-        tpl = str(template or "classic_meme")
-        delta = 0.28 if liked else -0.32
-        cur = float(self.template_scores.get(tpl, 0.0))
-        self.template_scores[tpl] = max(-2.0, min(2.0, cur + delta))
+        tpl = str(template or "classic_meme").strip().lower()
+        if tpl in MEME_TEMPLATES:
+            delta = 0.28 if liked else -0.32
+            cur = float(self.template_scores.get(tpl, 0.0))
+            self.template_scores[tpl] = max(-2.0, min(2.0, cur + delta))
         if liked:
             self.likes += 1
         else:
@@ -478,8 +524,8 @@ class MemeEngine:
             "created_at": round(time.time(), 2),
         }
         self.custom_memes.append(entry)
-        if len(self.custom_memes) > 5000:
-            self.custom_memes = self.custom_memes[-5000:]
+        if len(self.custom_memes) > MAX_CUSTOM_MEMES:
+            self.custom_memes = self.custom_memes[-MAX_CUSTOM_MEMES:]
         self.dirty = True
         if self.path is not None:
             self.save()
@@ -510,7 +556,7 @@ class MemeEngine:
         rng=None,
     ) -> dict:
         existing_sigs = {
-            f"{m.get('template', '')}:{m.get('top', '')}"
+            f"{m.get('template', '')}:{m.get('title', '')}:{m.get('top', '')}:{m.get('bottom', '')}"
             for m in (get_character_meme_catalog(self.pet_id) + self.custom_memes)
         }
         fresh = invent_character_meme(
@@ -525,8 +571,8 @@ class MemeEngine:
         )
         if save_to_catalog:
             self.custom_memes.append(dict(fresh))
-            if len(self.custom_memes) > 5000:
-                self.custom_memes = self.custom_memes[-5000:]
+            if len(self.custom_memes) > MAX_CUSTOM_MEMES:
+                self.custom_memes = self.custom_memes[-MAX_CUSTOM_MEMES:]
             self.dirty = True
             if self.path is not None:
                 self.save()
@@ -599,8 +645,8 @@ class MemeEngine:
         if play is None:
             return None
         self.custom_plays.append(play)
-        if len(self.custom_plays) > 2000:
-            self.custom_plays = self.custom_plays[-2000:]
+        if len(self.custom_plays) > MAX_CUSTOM_PLAYS:
+            self.custom_plays = self.custom_plays[-MAX_CUSTOM_PLAYS:]
         self.dirty = True
         if self.path is not None:
             self.save()
@@ -610,8 +656,8 @@ class MemeEngine:
         play = invent_character_play(self.pet_id, owner_name=owner_name, rng=rng)
         if save_to_catalog:
             self.custom_plays.append(dict(play))
-            if len(self.custom_plays) > 2000:
-                self.custom_plays = self.custom_plays[-2000:]
+            if len(self.custom_plays) > MAX_CUSTOM_PLAYS:
+                self.custom_plays = self.custom_plays[-MAX_CUSTOM_PLAYS:]
             self.dirty = True
             if self.path is not None:
                 self.save()
@@ -677,8 +723,8 @@ class MemeEngine:
                 pet_name=pet_name,
             )
 
-        disk_gallery = scan_user_memes(self.memes_dir, self.extra_folder, bundled_dir=self.bundled_memes_dir)
-        if disk_gallery and r.random() < 0.28:
+        gallery = self.image_pack_entries()
+        if gallery and r.random() < 0.28:
             res = self.pick_play_image(
                 emotion=emotion,
                 topic_hint=topic_hint or activity,
@@ -689,8 +735,17 @@ class MemeEngine:
             if res is not None:
                 return res[0]
 
-        fresh = [m for m in pool if f"{m['template']}:{m.get('top', m.get('title', ''))}" not in self.recent_signatures]
+        fresh = [m for m in pool if _meme_sig(m) not in self.recent_signatures]
         cand = fresh or pool
+        if not cand:
+            return self.build_spec(
+                template="classic_meme",
+                title=f"Meme de {pet_name}",
+                top="CRIATIVIDADE ATIVADA",
+                bottom=f"Pensando em algo legal pra você{', ' + owner_name if owner_name else ''}!",
+                emotion=emotion,
+                pet_name=pet_name,
+            )
         em_low = str(emotion or "").strip().lower()
         hint_low = str(topic_hint or "").strip().lower()
         weights = []
@@ -704,12 +759,12 @@ class MemeEngine:
                 w *= 1.35
             weights.append(w)
         chosen = r.choices(cand, weights=weights, k=1)[0]
-        sig = f"{chosen['template']}:{chosen.get('top', chosen.get('title', ''))}"
-        self.recent_signatures.append(sig)
+        self.recent_signatures.append(_meme_sig(chosen))
         return self._entry_to_spec(chosen, pet_name=pet_name, owner_name=owner_name, emotion=emotion)
 
     def set_gallery_folder(self, folder: str):
-        self.extra_folder = str(folder or "")
+        self.extra_folder = str(folder or "").strip()
+        _SCAN_CACHE.clear()
         self.dirty = True
 
     def generate_contextual_meme(
@@ -747,9 +802,9 @@ class MemeEngine:
         pool = self._full_meme_pool()
         matches = [m for m in pool if m.get("template") == tpl]
         if matches:
-            fresh = [m for m in matches if f"{m['template']}:{m.get('top', m.get('title', ''))}" not in self.recent_signatures]
+            fresh = [m for m in matches if _meme_sig(m) not in self.recent_signatures]
             chosen = r.choice(fresh or matches)
-            self.recent_signatures.append(f"{chosen['template']}:{chosen.get('top', chosen.get('title', ''))}")
+            self.recent_signatures.append(_meme_sig(chosen))
             return self._entry_to_spec(chosen, pet_name=pet_name, owner_name=owner_name, emotion=emotion)
         if tpl == "pixel_art_canvas":
             return self.generate_procedural(

@@ -330,7 +330,6 @@ public class PetComputerActivity extends Activity {
                                 try { LocalAssistant.schedule(this, "Foco concluído! Hora de uma pausa.", System.currentTimeMillis() + mins * 60000L, "focus"); } catch (Exception ignored) {}
                                 if (PetService.running) {
                                     startService(new Intent(this, PetService.class).setAction("focus_start"));
-                                    startService(new Intent(this, PetService.class).setAction("work"));
                                 }
                             }
                             else if ("take".equals(op) && PetService.running) {

@@ -266,8 +266,12 @@ class JetpackFlight:
         asleep: bool = False,
         blocked: bool = False,
     ) -> dict | None:
-        step_dt = max(0.001, min(0.1, float(dt)))
-        self._phase += step_dt * 14.0
+        try:
+            dt_f = float(dt)
+        except (TypeError, ValueError):
+            dt_f = 0.016
+        step_dt = max(0.001, min(0.1, dt_f if math.isfinite(dt_f) else 0.016))
+        self._phase = (self._phase + step_dt * 14.0) % (math.tau * 20.0)
         preset = MOBILITY_PRESETS[normalize_mobility_mode(mobility_mode)]
 
         if not equipped or asleep or (blocked and not self._manual_flight) or body.held:
@@ -393,9 +397,12 @@ class JetpackFlight:
                 "inspirado", "travesso", "orgulhoso", "apaixonado",
             )
             mood_boost = 1.45 if emotion in playful_jp else 0.95
-            neural_boost = 1.0 + min(0.8, (max(0.0, wander_hz) + max(0.0, cheer_hz)) / 12.0) + max(0.0, drive) * 0.4
+            w_hz = float(wander_hz) if math.isfinite(float(wander_hz)) else 0.0
+            c_hz = float(cheer_hz) if math.isfinite(float(cheer_hz)) else 0.0
+            d_val = float(drive) if math.isfinite(float(drive)) else 0.0
+            neural_boost = 1.0 + min(0.8, (max(0.0, w_hz) + max(0.0, c_hz)) / 12.0) + max(0.0, d_val) * 0.4
             prob = preset["jetpack_rate"] * mood_boost * neural_boost * step_dt
-            if random.random() < min(0.35, prob):
+            if math.isfinite(prob) and random.random() < min(0.35, max(0.0, prob)):
                 return self.trigger_flight(
                     now,
                     body,

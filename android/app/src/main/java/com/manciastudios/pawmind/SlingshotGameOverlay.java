@@ -96,12 +96,18 @@ final class SlingshotGameOverlay {
         }
     }
 
+    void resized() {
+        if (closed || view == null) return;
+        view.requestLayout();
+        view.invalidate();
+    }
+
     void close() {
         if (closed) return;
         closed = true;
         ui.removeCallbacks(loop);
         if (view != null) {
-            try { if (view.isAttachedToWindow()) wm.removeView(view); } catch (Throwable ignored) {}
+            try { wm.removeView(view); } catch (Throwable ignored) {}
             view = null;
         }
         if (listener != null) listener.onClosed(bestScore);

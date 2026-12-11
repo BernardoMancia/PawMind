@@ -49,9 +49,29 @@ BRAIN_FILES = (
 
 FORMAT_V2 = "pawmind"
 VERSION_V2 = 2
+FORMAT_V2_ALIASES = frozenset({"pawmind", "pestinha-plus"})
 FORMAT_LEGACY = "pestinha-android"
 MAX_BUNDLE_BYTES = 12 * 1024 * 1024
 MAX_SINGLE_FILE_BYTES = 4 * 1024 * 1024
+
+
+def _safe_int(val, default: int = 0) -> int:
+    try:
+        if isinstance(val, bool) or val is None:
+            return default
+        return int(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_float(val, default: float = 0.0) -> float:
+    try:
+        if isinstance(val, bool) or val is None:
+            return default
+        f = float(val)
+        return f if f == f and abs(f) != float("inf") else default
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def _read_text_safe(path: Path) -> str | None:
@@ -239,7 +259,7 @@ def validate_bundle(raw: dict | str, expected_pet_id: str | None = None, expecte
             "custom_pets": {},
         }
 
-    if fmt != FORMAT_V2 or ver != VERSION_V2:
+    if fmt not in FORMAT_V2_ALIASES or ver != VERSION_V2:
         raise ValueError(f"Formato ou versão de backup não suportado: {fmt!r} v{ver!r}")
 
     pet_id = str(data.get("pet_id", ""))
@@ -317,84 +337,126 @@ def _merge_progression_dicts(a: dict, b: dict) -> dict:
     return merged.to_dict()
 
 
-def _merge_cognitive_dicts(a: dict, b: dict, pet_id: str) -> dict:
+def _merge_cognitive_dicts(a: dict, b: dict, pet_id: str, prefer_b: bool = False) -> dict:
     from .cognitive_brain import CognitiveBrain
     ca = CognitiveBrain(raw=a if isinstance(a, dict) else {}, pet_id=pet_id)
     cb = CognitiveBrain(raw=b if isinstance(b, dict) else {}, pet_id=pet_id)
-    out = CognitiveBrain(raw=ca.to_dict(), pet_id=pet_id)
+    base, other = (cb, ca) if prefer_b else (ca, cb)
+    out = CognitiveBrain(raw=base.to_dict(), pet_id=pet_id)
     for k in out.traits:
         out.traits[k] = round((ca.traits[k] + cb.traits[k]) * 0.5, 2)
     for k in out.habit_scores:
         out.habit_scores[k] = round(max(ca.habit_scores[k], cb.habit_scores[k]), 2)
-    for slot, cats in list(cb.routine_grid.items())[:24]:
+    for slot, cats in list(other.routine_grid.items())[:168]:
         dst = out.routine_grid.setdefault(slot, {})
-        for cat, cnt in list(cats.items())[:16]:
-            dst[cat] = max(int(dst.get(cat, 0)), int(cnt))
-    for k, rec in cb.bandit.items():
-        if k not in out.bandit or rec.get("n", 0) > out.bandit[k].get("n", 0):
+        for cat, cnt in list(cats.items())[:24]:
+            dst[cat] = max(_safe_int(dst.get(cat, 0)), _safe_int(cnt))
+    for k, rec in other.bandit.items():
+        if isinstance(rec, dict) and (k not in out.bandit or _safe_int(rec.get("n", 0)) > _safe_int(out.bandit[k].get("n", 0))):
             out.bandit[k] = dict(rec)
-    for k, tr in list(cb.tricks.items())[:40]:
+    if hasattr(out, "contextual_bandit") and hasattr(other, "contextual_bandit"):
+        for ck, arms in list(other.contextual_bandit.items())[:120]:
+            if not isinstance(arms, dict):
+                continue
+            dst_arms = out.contextual_bandit.setdefault(ck, {})
+            for ak, rec in list(arms.items())[:40]:
+                if isinstance(rec, dict) and (ak not in dst_arms or _safe_int(rec.get("n", 0)) > _safe_int(dst_arms[ak].get("n", 0))):
+                    dst_arms[ak] = dict(rec)
+    if hasattr(out, "anim_affinity") and hasattr(other, "anim_affinity"):
+        for ak, av in list(other.anim_affinity.items())[:32]:
+            if not isinstance(av, dict):
+                continue
+            cur = out.anim_affinity.get(ak)
+            if not isinstance(cur, dict) or _safe_float(av.get("n", 0.0)) > _safe_float(cur.get("n", 0.0)):
+                out.anim_affinity[ak] = {
+                    "n": _safe_float(av.get("n", 0.0)),
+                    "mean": _safe_float(av.get("mean", 0.0)),
+                }
+    if hasattr(out, "attention_profile") and hasattr(other, "attention_profile"):
+        for ak, av in list(other.attention_profile.items())[:24]:
+            if not isinstance(av, dict):
+                continue
+            cur = out.attention_profile.get(ak)
+            if not isinstance(cur, dict):
+                out.attention_profile[ak] = {
+                    "pos": _safe_float(av.get("pos", 0.0)),
+                    "neg": _safe_float(av.get("neg", 0.0)),
+                }
+            else:
+                cur["pos"] = max(_safe_float(cur.get("pos", 0.0)), _safe_float(av.get("pos", 0.0)))
+                cur["neg"] = max(_safe_float(cur.get("neg", 0.0)), _safe_float(av.get("neg", 0.0)))
+    for k, tr in list(other.tricks.items())[:120]:
+        if not isinstance(tr, dict):
+            continue
         if k not in out.tricks:
-            if len(out.tricks) < 40:
+            if len(out.tricks) < 120:
                 out.tricks[k] = dict(tr)
         else:
-            out.tricks[k]["uses"] = max(int(out.tricks[k].get("uses", 0)), int(tr.get("uses", 0)))
-    for k, v in list(cb.owner_facts.items())[:40]:
-        if len(out.owner_facts) < 40:
+            out.tricks[k]["uses"] = max(_safe_int(out.tricks[k].get("uses", 0)), _safe_int(tr.get("uses", 0)))
+    for k, v in list(other.owner_facts.items())[:120]:
+        if len(out.owner_facts) < 120:
             out.owner_facts.setdefault(k, v)
     out.sleep_consolidations = max(ca.sleep_consolidations, cb.sleep_consolidations)
     out.evolution_cycles = max(ca.evolution_cycles, cb.evolution_cycles)
     out.age_minutes = max(ca.age_minutes, cb.age_minutes)
     out.cognitive_xp = max(ca.cognitive_xp, cb.cognitive_xp)
-    for w, cnt in cb.learned_slang.items():
-        out.learned_slang[w] = max(int(out.learned_slang.get(w, 0)), int(cnt))
-    if len(out.learned_slang) > 80:
-        top_slang = sorted(out.learned_slang.items(), key=lambda kv: kv[1], reverse=True)[:80]
+    if hasattr(out, "forged_modules_count"):
+        out.forged_modules_count = max(_safe_int(getattr(ca, "forged_modules_count", 0)), _safe_int(getattr(cb, "forged_modules_count", 0)))
+    if hasattr(out, "vector_memories_count"):
+        out.vector_memories_count = max(_safe_int(getattr(ca, "vector_memories_count", 0)), _safe_int(getattr(cb, "vector_memories_count", 0)))
+    for w, cnt in other.learned_slang.items():
+        out.learned_slang[w] = max(_safe_int(out.learned_slang.get(w, 0)), _safe_int(cnt))
+    if len(out.learned_slang) > 120:
+        top_slang = sorted(out.learned_slang.items(), key=lambda kv: kv[1], reverse=True)[:120]
         out.learned_slang = dict(top_slang)
     tracks = out.media_memory.setdefault("tracks", {})
-    for tk, tv in (cb.media_memory.get("tracks") or {}).items():
+    for tk, tv in (other.media_memory.get("tracks") or {}).items():
+        if not isinstance(tv, dict):
+            continue
         if tk not in tracks:
             tracks[tk] = dict(tv)
         else:
-            tracks[tk]["plays"] = max(int(tracks[tk].get("plays", 0)), int(tv.get("plays", 0)))
-            tracks[tk]["last_at"] = max(float(tracks[tk].get("last_at", 0.0)), float(tv.get("last_at", 0.0)))
-    if len(tracks) > 60:
-        top_tracks = sorted(tracks.items(), key=lambda kv: (kv[1].get("plays", 0), kv[1].get("last_at", 0.0)), reverse=True)[:60]
+            tracks[tk]["plays"] = max(_safe_int(tracks[tk].get("plays", 0)), _safe_int(tv.get("plays", 0)))
+            tracks[tk]["last_at"] = max(_safe_float(tracks[tk].get("last_at", 0.0)), _safe_float(tv.get("last_at", 0.0)))
+    if len(tracks) > 160:
+        top_tracks = sorted(tracks.items(), key=lambda kv: (_safe_int(kv[1].get("plays", 0)), _safe_float(kv[1].get("last_at", 0.0))), reverse=True)[:160]
         out.media_memory["tracks"] = dict(top_tracks)
     vids = out.media_memory.setdefault("videos", {})
-    for vk, vc in (cb.media_memory.get("videos") or {}).items():
-        vids[vk] = max(int(vids.get(vk, 0)), int(vc))
-    if len(vids) > 60:
-        out.media_memory["videos"] = dict(sorted(vids.items(), key=lambda kv: kv[1], reverse=True)[:60])
+    for vk, vc in (other.media_memory.get("videos") or {}).items():
+        vids[vk] = max(_safe_int(vids.get(vk, 0)), _safe_int(vc))
+    if len(vids) > 160:
+        out.media_memory["videos"] = dict(sorted(vids.items(), key=lambda kv: kv[1], reverse=True)[:160])
     for num_key in ("whatsapp_audios", "telegram_audios", "total_music_plays"):
         out.media_memory[num_key] = max(
-            int(ca.media_memory.get(num_key, 0)),
-            int(cb.media_memory.get(num_key, 0)),
+            _safe_int(ca.media_memory.get(num_key, 0)),
+            _safe_int(cb.media_memory.get(num_key, 0)),
         )
-    if hasattr(out, "transition_matrix") and hasattr(cb, "transition_matrix"):
-        for src, dsts in list(cb.transition_matrix.items())[:24]:
+    if hasattr(out, "transition_matrix") and hasattr(other, "transition_matrix"):
+        for src, dsts in list(other.transition_matrix.items())[:64]:
+            if not isinstance(dsts, dict):
+                continue
             row = out.transition_matrix.setdefault(src, {})
-            for dst, cnt in list(dsts.items())[:24]:
-                row[dst] = max(int(row.get(dst, 0)), int(cnt))
-    if hasattr(out, "concept_graph") and hasattr(cb, "concept_graph"):
-        for nk, ninfo in cb.concept_graph.items():
+            for dst, cnt in list(dsts.items())[:64]:
+                row[dst] = max(_safe_int(row.get(dst, 0)), _safe_int(cnt))
+    if hasattr(out, "concept_graph") and hasattr(other, "concept_graph"):
+        for nk, ninfo in other.concept_graph.items():
             if not isinstance(ninfo, dict):
                 continue
             dst = out.concept_graph.get(nk)
             if not isinstance(dst, dict):
                 out.concept_graph[nk] = {
-                    "w": round(float(ninfo.get("w", 0.0)), 3),
-                    "last": float(ninfo.get("last", 0.0)),
-                    "edges": dict(ninfo.get("edges") or {}),
+                    "w": round(_safe_float(ninfo.get("w", 0.0)), 3),
+                    "last": _safe_float(ninfo.get("last", 0.0)),
+                    "edges": {ek: round(_safe_float(ev), 3) for ek, ev in (ninfo.get("edges") or {}).items()},
                 }
             else:
-                dst["w"] = round(max(float(dst.get("w", 0.0)), float(ninfo.get("w", 0.0))), 3)
-                dst["last"] = max(float(dst.get("last", 0.0)), float(ninfo.get("last", 0.0)))
+                dst["w"] = round(max(_safe_float(dst.get("w", 0.0)), _safe_float(ninfo.get("w", 0.0))), 3)
+                dst["last"] = max(_safe_float(dst.get("last", 0.0)), _safe_float(ninfo.get("last", 0.0)))
                 de = dst.setdefault("edges", {})
                 for ek, ev in (ninfo.get("edges") or {}).items():
-                    de[ek] = round(max(float(de.get(ek, 0.0)), float(ev)), 3)
-        if len(out.concept_graph) > 80:
-            ranked = sorted(out.concept_graph.items(), key=lambda kv: -float((kv[1] or {}).get("w", 0.0)))[:80]
+                    de[ek] = round(max(_safe_float(de.get(ek, 0.0)), _safe_float(ev)), 3)
+        if len(out.concept_graph) > 120:
+            ranked = sorted(out.concept_graph.items(), key=lambda kv: -_safe_float((kv[1] or {}).get("w", 0.0)))[:120]
             keep = {k for k, _ in ranked}
             out.concept_graph = {
                 k: {
@@ -405,68 +467,190 @@ def _merge_cognitive_dicts(a: dict, b: dict, pet_id: str) -> dict:
                 for k, v in ranked
             }
         out.semantic_hierarchy.rebuild(out.concept_graph)
-    if hasattr(out, "poll_history") and hasattr(cb, "poll_history"):
-        seen_p = {(p.get("t"), p.get("kind"), p.get("choice")) for p in out.poll_history}
-        for p in cb.poll_history:
+    if hasattr(out, "poll_history") and hasattr(other, "poll_history"):
+        seen_p = {(p.get("t"), p.get("kind"), p.get("choice")) for p in out.poll_history if isinstance(p, dict)}
+        for p in other.poll_history:
+            if not isinstance(p, dict):
+                continue
             sig = (p.get("t"), p.get("kind"), p.get("choice"))
             if sig not in seen_p:
                 seen_p.add(sig)
                 out.poll_history.append(dict(p))
-        out.poll_history.sort(key=lambda r: float(r.get("t", 0.0)))
+        out.poll_history.sort(key=lambda r: _safe_float(r.get("t", 0.0)))
         out.poll_history = out.poll_history[-60:]
-    if hasattr(out, "working_memory") and hasattr(cb, "working_memory"):
-        for item in cb.working_memory.slots:
+    if hasattr(out, "working_memory") and hasattr(other, "working_memory"):
+        for item in other.working_memory.slots:
+            if not isinstance(item, dict):
+                continue
             out.working_memory.push(
                 item.get("kind", "ctx"),
                 item.get("key", ""),
                 item.get("summary", ""),
-                salience=float(item.get("salience", 0.5)),
-                now=float(item.get("ts", 0.0)),
+                salience=_safe_float(item.get("salience", 0.5), 0.5),
+                now=_safe_float(item.get("ts", 0.0)),
             )
-    if hasattr(out, "goal_stack") and hasattr(cb, "goal_stack"):
-        out.goal_stack.total_completed = max(out.goal_stack.total_completed, cb.goal_stack.total_completed)
-        seen_c = {(g.get("id"), g.get("completed_at")) for g in out.goal_stack.completed}
-        for g in cb.goal_stack.completed:
+    if hasattr(out, "goal_stack") and hasattr(other, "goal_stack"):
+        out.goal_stack.total_completed = max(out.goal_stack.total_completed, other.goal_stack.total_completed)
+        seen_c = {(g.get("id"), g.get("completed_at")) for g in out.goal_stack.completed if isinstance(g, dict)}
+        for g in other.goal_stack.completed:
+            if not isinstance(g, dict):
+                continue
             sig = (g.get("id"), g.get("completed_at"))
             if sig not in seen_c:
                 seen_c.add(sig)
                 out.goal_stack.completed.append(dict(g))
-        out.goal_stack.completed.sort(key=lambda r: float(r.get("completed_at", 0.0)))
+        out.goal_stack.completed.sort(key=lambda r: _safe_float(r.get("completed_at", 0.0)))
         out.goal_stack.completed = out.goal_stack.completed[-out.goal_stack.MAX_COMPLETED:]
-        by_id = {g["id"]: g for g in out.goal_stack.active}
-        for g in cb.goal_stack.active:
+        by_id = {g.get("id"): g for g in out.goal_stack.active if isinstance(g, dict) and g.get("id")}
+        for g in other.goal_stack.active:
+            if not isinstance(g, dict):
+                continue
             gid = g.get("id")
-            if gid in by_id:
-                by_id[gid]["progress"] = max(float(by_id[gid].get("progress", 0.0)), float(g.get("progress", 0.0)))
-            elif len(out.goal_stack.active) < out.goal_stack.MAX_ACTIVE:
+            if gid and gid in by_id:
+                by_id[gid]["progress"] = max(_safe_float(by_id[gid].get("progress", 0.0)), _safe_float(g.get("progress", 0.0)))
+            elif gid and len(out.goal_stack.active) < out.goal_stack.MAX_ACTIVE:
                 out.goal_stack.active.append(dict(g))
-    if hasattr(out, "owner_model") and hasattr(cb, "owner_model"):
-        if cb.owner_model.updated_at > out.owner_model.updated_at:
-            out.owner_model.from_dict(cb.owner_model.to_dict())
-        for k, cnt in cb.owner_model.state_counts.items():
-            out.owner_model.state_counts[k] = max(int(out.owner_model.state_counts.get(k, 0)), int(cnt))
-    if hasattr(out, "metacognition") and hasattr(cb, "metacognition"):
-        if cb.metacognition.updated_at > out.metacognition.updated_at:
-            out.metacognition.from_dict(cb.metacognition.to_dict())
-        out.metacognition.insight_count = max(out.metacognition.insight_count, cb.metacognition.insight_count)
-    if hasattr(out, "dream_engine") and hasattr(cb, "dream_engine"):
-        out.dream_engine.total_dreams = max(out.dream_engine.total_dreams, cb.dream_engine.total_dreams)
-        seen_d = {(d.get("title"), d.get("ts")) for d in out.dream_engine.dreams}
-        for d in cb.dream_engine.dreams:
+    if hasattr(out, "owner_model") and hasattr(other, "owner_model"):
+        if other.owner_model.updated_at > out.owner_model.updated_at:
+            out.owner_model.from_dict(other.owner_model.to_dict())
+        for k, cnt in other.owner_model.state_counts.items():
+            out.owner_model.state_counts[k] = max(_safe_int(out.owner_model.state_counts.get(k, 0)), _safe_int(cnt))
+    if hasattr(out, "metacognition") and hasattr(other, "metacognition"):
+        if other.metacognition.updated_at > out.metacognition.updated_at:
+            out.metacognition.from_dict(other.metacognition.to_dict())
+        out.metacognition.insight_count = max(out.metacognition.insight_count, other.metacognition.insight_count)
+    if hasattr(out, "dream_engine") and hasattr(other, "dream_engine"):
+        out.dream_engine.total_dreams = max(out.dream_engine.total_dreams, other.dream_engine.total_dreams)
+        seen_d = {(d.get("title"), d.get("ts")) for d in out.dream_engine.dreams if isinstance(d, dict)}
+        for d in other.dream_engine.dreams:
+            if not isinstance(d, dict):
+                continue
             sig = (d.get("title"), d.get("ts"))
             if sig not in seen_d:
                 seen_d.add(sig)
                 out.dream_engine.dreams.append(dict(d))
-        out.dream_engine.dreams.sort(key=lambda r: float(r.get("ts", 0.0)))
+        out.dream_engine.dreams.sort(key=lambda r: _safe_float(r.get("ts", 0.0)))
         out.dream_engine.dreams = out.dream_engine.dreams[-out.dream_engine.MAX_DREAMS:]
-    seen_mem = {m.get("text") for m in out.life_memories}
-    for m in cb.life_memories:
-        if m.get("text") and m["text"] not in seen_mem:
+    if hasattr(out, "skill_tree") and hasattr(other, "skill_tree"):
+        for sk, sval in other.skill_tree.xp.items():
+            if sk in out.skill_tree.xp:
+                out.skill_tree.xp[sk] = max(_safe_int(out.skill_tree.xp.get(sk, 0)), _safe_int(sval))
+    if hasattr(out, "autobiography") and hasattr(other, "autobiography"):
+        seen_ab = {(m.get("tag") or m.get("kind"), m.get("title"), m.get("ts")) for m in out.autobiography.milestones if isinstance(m, dict)}
+        for m in other.autobiography.milestones:
+            if not isinstance(m, dict):
+                continue
+            sig = (m.get("tag") or m.get("kind"), m.get("title"), m.get("ts"))
+            if sig not in seen_ab:
+                seen_ab.add(sig)
+                out.autobiography.milestones.append(dict(m))
+        out.autobiography.milestones.sort(key=lambda r: _safe_float(r.get("ts", 0.0)))
+        max_ab = int(getattr(out.autobiography, "MAX_ITEMS", 200))
+        out.autobiography.milestones = out.autobiography.milestones[-max_ab:]
+    if hasattr(out, "homeostasis_plasticity") and hasattr(other, "homeostasis_plasticity"):
+        out.homeostasis_plasticity.growth_steps = max(
+            _safe_int(getattr(out.homeostasis_plasticity, "growth_steps", 0)),
+            _safe_int(getattr(other.homeostasis_plasticity, "growth_steps", 0)),
+        )
+        out.homeostasis_plasticity.stability_index = round(
+            (_safe_float(getattr(out.homeostasis_plasticity, "stability_index", 1.0), 1.0)
+             + _safe_float(getattr(other.homeostasis_plasticity, "stability_index", 1.0), 1.0)) * 0.5,
+            4,
+        )
+        out.homeostasis_plasticity.neurogenesis_factor = round(
+            max(
+                _safe_float(getattr(out.homeostasis_plasticity, "neurogenesis_factor", 0.65), 0.65),
+                _safe_float(getattr(other.homeostasis_plasticity, "neurogenesis_factor", 0.65), 0.65),
+            ),
+            4,
+        )
+    seen_mem = {m.get("text") for m in out.life_memories if isinstance(m, dict)}
+    for m in other.life_memories:
+        if isinstance(m, dict) and m.get("text") and m["text"] not in seen_mem:
             seen_mem.add(m["text"])
             out.life_memories.append(dict(m))
-    out.life_memories.sort(key=lambda item: float(item.get("t", 0.0)))
+    out.life_memories.sort(key=lambda item: _safe_float(item.get("t", 0.0)))
     out.life_memories = out.life_memories[-120:]
     return out.to_dict()
+
+
+def _merge_self_identity_dicts(older: dict, newer: dict) -> dict:
+    a = older if isinstance(older, dict) else {}
+    b = newer if isinstance(newer, dict) else {}
+    out = dict(b or a)
+    aff_a = a.get("affinities") if isinstance(a.get("affinities"), dict) else {}
+    aff_b = b.get("affinities") if isinstance(b.get("affinities"), dict) else {}
+    merged_aff: dict[str, dict[str, float]] = {}
+    for dom in set(aff_a.keys()) | set(aff_b.keys()):
+        da = aff_a.get(dom) if isinstance(aff_a.get(dom), dict) else {}
+        db = aff_b.get(dom) if isinstance(aff_b.get(dom), dict) else {}
+        dm: dict[str, float] = {}
+        for item in set(da.keys()) | set(db.keys()):
+            if item in da and item in db:
+                dm[item] = round(max(-1.0, min(1.0, _safe_float(da[item]) * 0.4 + _safe_float(db[item]) * 0.6)), 4)
+            elif item in db:
+                dm[item] = round(max(-1.0, min(1.0, _safe_float(db[item]))), 4)
+            else:
+                dm[item] = round(max(-1.0, min(1.0, _safe_float(da[item]))), 4)
+        if dm:
+            merged_aff[dom] = dm
+    if merged_aff:
+        out["affinities"] = merged_aff
+    seen_op: dict[str, dict] = {}
+    for src in (a, b):
+        ops = src.get("opinions_log")
+        if isinstance(ops, list):
+            for op in ops:
+                if isinstance(op, dict):
+                    key = f"{op.get('domain', '')}|{op.get('item', '')}|{op.get('reason', '')}"
+                    seen_op[key] = dict(op)
+    if seen_op:
+        out["opinions_log"] = list(seen_op.values())[-80:]
+    out["exposure_count"] = max(_safe_int(a.get("exposure_count", 0)), _safe_int(b.get("exposure_count", 0)))
+    return out
+
+
+def _merge_meme_state_dicts(older: dict, newer: dict) -> dict:
+    a = older if isinstance(older, dict) else {}
+    b = newer if isinstance(newer, dict) else {}
+    out = dict(b or a)
+    out["total_sent"] = max(_safe_int(a.get("total_sent", 0)), _safe_int(b.get("total_sent", 0)))
+    out["likes"] = max(_safe_int(a.get("likes", 0)), _safe_int(b.get("likes", 0)))
+    out["dislikes"] = max(_safe_int(a.get("dislikes", 0)), _safe_int(b.get("dislikes", 0)))
+    ts_a = a.get("template_scores") if isinstance(a.get("template_scores"), dict) else {}
+    ts_b = b.get("template_scores") if isinstance(b.get("template_scores"), dict) else {}
+    if ts_a or ts_b:
+        merged_ts: dict[str, float] = {}
+        for k in set(ts_a.keys()) | set(ts_b.keys()):
+            if k in ts_a and k in ts_b:
+                merged_ts[k] = round(_safe_float(ts_a[k]) * 0.4 + _safe_float(ts_b[k]) * 0.6, 4)
+            elif k in ts_b:
+                merged_ts[k] = round(_safe_float(ts_b[k]), 4)
+            else:
+                merged_ts[k] = round(_safe_float(ts_a[k]), 4)
+        out["template_scores"] = merged_ts
+    seen_cm: dict[str, dict] = {}
+    for src in (a, b):
+        cm = src.get("custom_memes")
+        if isinstance(cm, list):
+            for item in cm:
+                if isinstance(item, dict):
+                    key = str(item.get("id") or f"{item.get('title','')}|{item.get('top','')}|{item.get('bottom','')}")
+                    seen_cm[key] = dict(item)
+    if seen_cm:
+        out["custom_memes"] = list(seen_cm.values())[-1500:]
+    seen_cp: dict[str, dict] = {}
+    for src in (a, b):
+        cp = src.get("custom_plays")
+        if isinstance(cp, list):
+            for item in cp:
+                if isinstance(item, dict):
+                    key = str(item.get("id") or item.get("question", ""))
+                    if key:
+                        seen_cp[key] = dict(item)
+    if seen_cp:
+        out["custom_plays"] = list(seen_cp.values())[-600:]
+    return out
 
 
 def merge_unified_bundles(local_bundle: dict, remote_bundle: dict) -> dict:
@@ -495,8 +679,18 @@ def merge_unified_bundles(local_bundle: dict, remote_bundle: dict) -> dict:
 
     cog_a = json.loads(loc["brain_files"]["cognitive_v3.json"]) if "cognitive_v3.json" in loc.get("brain_files", {}) else {}
     cog_b = json.loads(rem["brain_files"]["cognitive_v3.json"]) if "cognitive_v3.json" in rem.get("brain_files", {}) else {}
-    merged_cog = _merge_cognitive_dicts(cog_a, cog_b, pet_id)
+    merged_cog = _merge_cognitive_dicts(cog_a, cog_b, pet_id, prefer_b=(newer is rem))
     files["cognitive_v3.json"] = json.dumps(merged_cog, ensure_ascii=False, allow_nan=False)
+
+    if "self_identity.json" in loc.get("brain_files", {}) or "self_identity.json" in rem.get("brain_files", {}):
+        si_old = json.loads(older["brain_files"]["self_identity.json"]) if "self_identity.json" in older.get("brain_files", {}) else {}
+        si_new = json.loads(newer["brain_files"]["self_identity.json"]) if "self_identity.json" in newer.get("brain_files", {}) else {}
+        files["self_identity.json"] = json.dumps(_merge_self_identity_dicts(si_old, si_new), ensure_ascii=False, allow_nan=False)
+
+    if "meme_state.json" in loc.get("brain_files", {}) or "meme_state.json" in rem.get("brain_files", {}):
+        ms_old = json.loads(older["brain_files"]["meme_state.json"]) if "meme_state.json" in older.get("brain_files", {}) else {}
+        ms_new = json.loads(newer["brain_files"]["meme_state.json"]) if "meme_state.json" in newer.get("brain_files", {}) else {}
+        files["meme_state.json"] = json.dumps(_merge_meme_state_dicts(ms_old, ms_new), ensure_ascii=False, allow_nan=False)
 
     if "inventory.json" in loc.get("brain_files", {}) or "inventory.json" in rem.get("brain_files", {}):
         from .inventory import merge_inventory_dicts
@@ -513,12 +707,14 @@ def merge_unified_bundles(local_bundle: dict, remote_bundle: dict) -> dict:
     if "daily_reports.json" in loc.get("brain_files", {}) or "daily_reports.json" in rem.get("brain_files", {}):
         dr_a = json.loads(loc["brain_files"]["daily_reports.json"]) if "daily_reports.json" in loc.get("brain_files", {}) else {}
         dr_b = json.loads(rem["brain_files"]["daily_reports.json"]) if "daily_reports.json" in rem.get("brain_files", {}) else {}
+        rep_a = dr_a.get("reports") if isinstance(dr_a.get("reports"), list) else []
+        rep_b = dr_b.get("reports") if isinstance(dr_b.get("reports"), list) else []
         by_date: dict[str, dict] = {}
-        for row in (dr_a.get("reports") or []) + (dr_b.get("reports") or []):
+        for row in rep_a + rep_b:
             if isinstance(row, dict) and row.get("date"):
                 day = str(row["date"])
                 prev = by_date.get(day)
-                if prev is None or float(row.get("created_at", 0.0)) >= float(prev.get("created_at", 0.0)):
+                if prev is None or _safe_float(row.get("created_at", 0.0)) >= _safe_float(prev.get("created_at", 0.0)):
                     by_date[day] = dict(row)
         merged_dr = {"version": 1, "reports": [by_date[d] for d in sorted(by_date.keys())[-30:]]}
         files["daily_reports.json"] = json.dumps(merged_dr, ensure_ascii=False, allow_nan=False)
@@ -527,11 +723,11 @@ def merge_unified_bundles(local_bundle: dict, remote_bundle: dict) -> dict:
     merged_routine = dict(older.get("routine") or {})
     for rk, rv in (newer.get("routine") or {}).items():
         if rk == "water_today":
-            merged_routine[rk] = max(int(merged_routine.get(rk, 0) or 0), int(rv or 0))
+            merged_routine[rk] = max(_safe_int(merged_routine.get(rk, 0)), _safe_int(rv))
         elif rk == "arcade_records" and isinstance(rv, dict):
             ar = dict(merged_routine.get(rk) or {}) if isinstance(merged_routine.get(rk), dict) else {}
             for ak, av in rv.items():
-                ar[ak] = max(int(ar.get(ak, 0) or 0), int(av or 0))
+                ar[ak] = max(_safe_int(ar.get(ak, 0)), _safe_int(av))
             merged_routine[rk] = ar
         else:
             merged_routine[rk] = rv
@@ -556,6 +752,10 @@ def merge_unified_bundles(local_bundle: dict, remote_bundle: dict) -> dict:
 
 def apply_brain_files_atomic(dest_dir: Path, brain_files: dict[str, str], merge: bool = False) -> None:
     dest_dir = Path(dest_dir)
+    allowed = set(BRAIN_FILES)
+    for name in brain_files:
+        if name not in allowed or Path(name).name != name:
+            raise ValueError(f"Arquivo não permitido em apply_brain_files_atomic: {name!r}")
     with _dir_lock(dest_dir):
         parent = dest_dir.parent
         parent.mkdir(parents=True, exist_ok=True)
@@ -566,9 +766,11 @@ def apply_brain_files_atomic(dest_dir: Path, brain_files: dict[str, str], merge:
         stage.mkdir(parents=True, exist_ok=False)
 
         try:
-            if merge and dest_dir.is_dir():
+            if dest_dir.is_dir():
                 for existing in dest_dir.iterdir():
-                    if existing.is_file():
+                    if existing.is_dir() and not existing.name.startswith("."):
+                        shutil.copytree(existing, stage / existing.name, dirs_exist_ok=True)
+                    elif existing.is_file() and (merge or existing.name not in allowed):
                         shutil.copy2(existing, stage / existing.name)
             for name, content in brain_files.items():
                 target = stage / name
@@ -578,8 +780,36 @@ def apply_brain_files_atomic(dest_dir: Path, brain_files: dict[str, str], merge:
                     os.fsync(f.fileno())
 
             had_dest = dest_dir.exists()
+            swapped = False
             if had_dest:
-                dest_dir.rename(backup_prev)
+                for attempt in range(3):
+                    try:
+                        dest_dir.rename(backup_prev)
+                        swapped = True
+                        break
+                    except PermissionError:
+                        if attempt < 2:
+                            time.sleep(0.05)
+                if not swapped:
+                    dest_dir.mkdir(parents=True, exist_ok=True)
+                    if not merge:
+                        for stale in allowed:
+                            if stale not in brain_files:
+                                sp = dest_dir / stale
+                                if sp.is_file():
+                                    try:
+                                        sp.unlink()
+                                    except OSError:
+                                        pass
+                    for name, content in brain_files.items():
+                        tmp_f = dest_dir / f".{name}.{stamp}.tmp"
+                        with open(tmp_f, "w", encoding="utf-8", newline="") as f:
+                            f.write(content)
+                            f.flush()
+                            os.fsync(f.fileno())
+                        os.replace(tmp_f, dest_dir / name)
+                    shutil.rmtree(stage, ignore_errors=True)
+                    return
             try:
                 stage.rename(dest_dir)
             except Exception:

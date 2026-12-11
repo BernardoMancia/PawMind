@@ -27,7 +27,7 @@ def perceptual_level(peak: float, sensitivity: float = 1.0) -> float:
 class AudioAnalyzer:
     def __init__(self, sensitivity: float = 1.0, enabled_ids: list[str] | set[str] | None = None):
         self.sensitivity = max(0.25, min(3.0, float(sensitivity)))
-        self.enabled_ids: set[str] | None = set(enabled_ids) if enabled_ids else None
+        self.enabled_ids: set[str] | None = set(enabled_ids) if enabled_ids is not None else None
         self.level = 0.0
         self.raw_peak = 0.0
         self.beat = 0.0
@@ -48,7 +48,7 @@ class AudioAnalyzer:
         self.sensitivity = max(0.25, min(3.0, float(sensitivity)))
 
     def set_enabled_ids(self, ids: list[str] | set[str] | None):
-        self.enabled_ids = set(ids) if ids else None
+        self.enabled_ids = set(ids) if ids is not None else None
 
     def reset(self):
         self.level = 0.0

@@ -40,8 +40,10 @@ def _titles_by_pid_and_proc(
                 if not pid:
                     return True
                 p_int = int(pid)
-                proc = nome_processo_pid(p_int)
                 pid_hit = target_pids is None or p_int in target_pids
+                if not pid_hit and not wanted_procs:
+                    return True
+                proc = nome_processo_pid(p_int)
                 proc_hit = bool(wanted_procs and proc in wanted_procs)
                 if not pid_hit and not proc_hit:
                     return True
@@ -112,7 +114,7 @@ def _poll_sessions_with_enumerator(ep: c_void_p) -> list[dict]:
                         if vtbl(sc, 0, c_long, (POINTER(GUID), byref(_IID_ASC2)), (POINTER(c_void_p), byref(sc2))) == 0 and sc2.value:
                             vtbl(sc2, 14, c_long, (POINTER(c_ulong), byref(pid)))
                         p_int = int(pid.value)
-                        if not p_int:
+                        if not p_int or p_int == os.getpid():
                             continue
                         prev = by_pid.get(p_int)
                         if prev is None or val > prev["peak"]:
@@ -206,7 +208,7 @@ async def _poll_gsmtc_winrt_once(mgr) -> dict:
         pb = chosen.get_playback_info()
         status_str = _playback_status_name(pb.playback_status) if pb is not None else "None"
         app_id = str(getattr(chosen, "source_app_user_model_id", "") or "")
-        mp = await chosen.try_get_media_properties_async()
+        mp = await asyncio.wait_for(chosen.try_get_media_properties_async(), timeout=3.0)
         title = str(getattr(mp, "title", "") or "") if mp is not None else ""
         artist = str(getattr(mp, "artist", "") or "") if mp is not None else ""
         album = str(getattr(mp, "album_title", "") or "") if mp is not None else ""
@@ -307,7 +309,10 @@ class MediaContextListener:
             while not stop_ev.is_set():
                 try:
                     if mgr is None:
-                        mgr = await wmc.GlobalSystemMediaTransportControlsSessionManager.request_async()
+                        mgr = await asyncio.wait_for(
+                            wmc.GlobalSystemMediaTransportControlsSessionManager.request_async(),
+                            timeout=5.0,
+                        )
                     if mgr is not None:
                         snap = await _poll_gsmtc_winrt_once(mgr)
                         with self._lock:

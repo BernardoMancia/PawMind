@@ -1,6 +1,6 @@
 from .. import plataforma
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, QRect, Qt, Signal
 from PySide6.QtGui import QAction, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -71,7 +71,8 @@ class SettingsDialog(QDialog):
         self.setWindowIcon(face_icon())
         self.setStyleSheet(STYLE)
         self.setMinimumWidth(460)
-        screen = QApplication.primaryScreen().availableGeometry()
+        scr = QApplication.primaryScreen()
+        screen = scr.availableGeometry() if scr is not None else QRect(0, 0, 1280, 720)
         self.resize(500, min(760, int(screen.height() * 0.85)))
         outer = QVBoxLayout(self)
         scroll = QScrollArea()
@@ -310,9 +311,9 @@ class Tray(QObject):
         sub_quick = menu.addMenu(vector_icon("fun", 18, "#63e56f"), "Atalhos Rápidos")
         for key, text, signal, icon_kind in [
             ("news", "Radar de Notícias PT-BR...", self.open_news, "news"),
-            ("backpack", "Mochila & Loja de PawCoins...", self.open_backpack, "backpack"),
+            ("backpack", "Mochila & Visual...", self.open_backpack, "backpack"),
             ("fun", "Diversão & Comédia...", self.open_fun, "fun"),
-            ("brain_v3", "Super Cérebro v5 & Evolução...", self.open_brain_v3, "brain"),
+            ("brain_v3", "Super Cérebro v7 & Evolução...", self.open_brain_v3, "brain"),
             ("teleport", "Teletransporte & Sync...", self.open_teleport, "portal"),
             ("standby", "Modo Descanso / Tela Bloqueada...", self.open_standby, "lock"),
         ]:

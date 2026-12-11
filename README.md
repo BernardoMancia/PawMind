@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versão-1.2.0-38bdf8?style=for-the-badge" alt="Versão 1.2.0" />
+  <img src="https://img.shields.io/badge/Versão-1.5.0-38bdf8?style=for-the-badge" alt="Versão 1.5.0" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Android-22c55e?style=for-the-badge" alt="Windows e Android" />
   <img src="https://img.shields.io/badge/Visual-Corpo%20Inteiro%20Furry%20Animado-f472b6?style=for-the-badge" alt="Corpo Inteiro Furry Animado" />
   <img src="https://img.shields.io/badge/Privacidade-Zero%20Memória%20no%20Git-a855f7?style=for-the-badge" alt="Zero Memória no Git" />
@@ -34,7 +34,7 @@
 
 ---
 
-## 📸 Screenshots Reais (PawMind v1.2.0 em Execução)
+## 📸 Screenshots Reais (PawMind v1.5.0 em Execução)
 
 ### 1. Mascote Furry de Corpo Inteiro na Área de Trabalho (Assistente + Jetpack)
 <p align="center">
@@ -124,8 +124,8 @@ pawmind/
 │   └── tests/                   # Testes Python + Robolectric/JUnit
 ├── tools/                       # Scripts de sincronização, auditoria, screenshots, build EXE e ZIP portátil
 ├── docs/                        # Banner, elenco e screenshots reais do app em funcionamento
-├── shared-core.txt              # Manifesto dos 44 módulos compartilhados PC <-> Android
-├── VERSION                      # Versão oficial (1.1.0)
+├── shared-core.txt              # Manifesto dos 47 módulos compartilhados PC <-> Android
+├── VERSION                      # Versão oficial (1.5.0)
 ├── CHANGELOG.md                 # Histórico de versões
 ├── PRIVACIDADE.md               # Política de privacidade local
 ├── NOTICE.md                    # Créditos e histórico de licenciamento GPL-3.0
@@ -137,7 +137,7 @@ pawmind/
 ## 🚀 Como Instalar e Executar
 
 ### Opção 1 — Pacote Portátil para Windows (Recomendado / Compatível com Smart App Control)
-1. Baixe `PawMind_v1.1.0_Portatil.zip` na aba **Releases**.
+1. Baixe `PawMind_v1.5.0_Portatil.zip` na aba **Releases**.
 2. Extraia em qualquer pasta e clique em:
    - **`Iniciar_PawMind.bat`** (salva suas memórias em `%LOCALAPPDATA%\PawMind`), ou
    - **`Iniciar_PawMind_Portatil.bat`** (modo 100% portátil: salva tudo em `dados_locais/` ao lado do app), ou
@@ -168,7 +168,7 @@ cd android
 ## 🛠️ Testes e Auditoria de Qualidade
 
 ```powershell
-# Sincronizar e validar paridade dos 44 módulos PC <-> Android
+# Sincronizar e validar paridade dos 47 módulos PC <-> Android
 .\desktop\.venv\Scripts\python.exe tools\sync_shared_core.py --check
 
 # Auditar higiene zero-memória e zero-segredos

@@ -176,14 +176,27 @@ class PetInventory:
                 if not isinstance(rec, dict):
                     continue
                 raw_lc = rec.get("last_changed")
+                try:
+                    uses_v = max(0, int(rec.get("uses", 0) or 0))
+                except (TypeError, ValueError):
+                    uses_v = 0
+                try:
+                    lc_v = float(raw_lc) if raw_lc is not None else 0.0
+                    if not (lc_v == lc_v and abs(lc_v) != float("inf")):
+                        lc_v = 0.0
+                except (TypeError, ValueError):
+                    lc_v = 0.0
                 self.items[item_id] = {
                     "owned": True,
                     "out": bool(rec.get("out", meta["default_out"])),
                     "locked": bool(rec.get("locked", False)),
-                    "uses": max(0, int(rec.get("uses", 0) or 0)),
-                    "last_changed": float(raw_lc) if raw_lc is not None else 0.0,
+                    "uses": uses_v,
+                    "last_changed": lc_v,
                 }
-        self.total_auto_actions = max(0, int(data.get("total_auto_actions", 0) or 0))
+        try:
+            self.total_auto_actions = max(0, int(data.get("total_auto_actions", 0) or 0))
+        except (TypeError, ValueError):
+            self.total_auto_actions = 0
 
     def load(self):
         if self.path is None:
@@ -237,7 +250,7 @@ class PetInventory:
             self.dirty = True
         return flag
 
-    def set_out(self, item_id: str, out: bool, now_wall: float | None = None, auto: bool = False) -> bool:
+    def set_out(self, item_id: str, out: bool, now_wall: float | None = None, auto: bool = False, now_mono: float | None = None) -> bool:
         rec = self.items.get(item_id)
         if rec is None:
             return False
@@ -251,7 +264,8 @@ class PetInventory:
             if flag:
                 rec["uses"] = int(rec.get("uses", 0)) + 1
             elif item_id == "laser":
-                self._laser_cooldown_until = time.monotonic() + LASER_COOLDOWN_S
+                mono_ref = time.monotonic() if now_mono is None else float(now_mono)
+                self._laser_cooldown_until = mono_ref + LASER_COOLDOWN_S
             if auto:
                 self.total_auto_actions += 1
             self.dirty = True

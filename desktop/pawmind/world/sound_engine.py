@@ -83,6 +83,8 @@ RECIPES: dict[str, list[tuple[float, float, str]]] = {
     "news": [(523.25, 0.05, "sine"), (659.25, 0.05, "sine"), (783.99, 0.07, "sine"), (659.25, 0.08, "sine")],
     "weather": [(392.0, 0.07, "sine"), (493.88, 0.07, "sine"), (587.33, 0.11, "sine")],
     "chime": [(659.25, 0.06, "sine"), (880.0, 0.07, "sine"), (1046.5, 0.12, "sine")],
+    "quack": [(680.0, 0.045, "square"), (510.0, 0.055, "square"), (430.0, 0.075, "triangle")],
+    "joke": [(523.25, 0.055, "square"), (659.25, 0.055, "square"), (783.99, 0.055, "square"), (1046.5, 0.11, "triangle")],
 }
 
 
@@ -132,6 +134,7 @@ class SoundEngine:
                 if not wav_bytes:
                     return False
                 import winsound
+                winsound.PlaySound(None, 0)
                 self._active_wav_buf = wav_bytes
                 winsound.PlaySound(
                     wav_bytes,
@@ -154,6 +157,7 @@ class SoundEngine:
                 if not wav_bytes:
                     return False
                 import winsound
+                winsound.PlaySound(None, 0)
                 self._active_wav_buf = wav_bytes
                 winsound.PlaySound(
                     wav_bytes,

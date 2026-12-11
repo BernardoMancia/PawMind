@@ -56,9 +56,9 @@ final class LocalAssistant {
         Notification note=new Notification.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle("PawMind • "+title)
             .setContentText("Toque para abrir seus controles.").setContentIntent(open).setAutoCancel(true)
             .setStyle(new Notification.BigTextStyle().bigText(title)).build();
+        PetService.assistantNotice(title,id==1?"focus_end":null);
         if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
         try{if(notificationsAllowed(c))c.getSystemService(NotificationManager.class).notify(id+100,note);}catch(SecurityException ignored){}
-        PetService.assistantNotice(title,id==1?"focus_end":null);
     }
     static void rearm(Context c){Hydration.ensure(c,false);JSONArray a=alarms(c);for(int i=0;i<a.length();i++){JSONObject row=a.optJSONObject(i);if(row!=null)try{arm(c,row);}catch(RuntimeException ignored){}}}
     static JSONObject focus(Context c){JSONArray a=alarms(c);for(int i=0;i<a.length();i++){JSONObject r=a.optJSONObject(i);if(r!=null&&r.optInt("id")==1)return r;}return null;}

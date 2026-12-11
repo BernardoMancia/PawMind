@@ -5,9 +5,12 @@ import android.os.*;
 import android.widget.*;
 import org.json.*;
 import java.io.File;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class ProgressionActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
     private TextView header, summary;
     private ProgressBar xpBar;
     private LinearLayout achList, journalList;
@@ -31,7 +34,7 @@ public class ProgressionActivity extends Activity {
         root.addView(xpBar, new LinearLayout.LayoutParams(-1, Design.dp(this, 8)));
 
         LinearLayout achCard = Design.card(this, root);
-        Design.label(achCard, "22 CONQUISTAS & 10 ACESSÓRIOS DESBLOQUEÁVEIS");
+        Design.label(achCard, "48 CONQUISTAS & 30 ACESSÓRIOS COMBINÁVEIS");
         achList = Design.column(this);
         achCard.addView(achList);
 
@@ -48,17 +51,23 @@ public class ProgressionActivity extends Activity {
     private void loadData() {
         String petName = Characters.name(this, MemoryActivity.petId(this));
         File memDir = MemoryActivity.directory(this);
-        new Thread(() -> {
+        io.execute(() -> {
             try {
                 String raw = PythonBridge.module(this).callAttr("progression_status", memDir.getAbsolutePath()).toString();
                 JSONObject data = new JSONObject(raw);
                 JSONObject st = data.getJSONObject("state");
                 JSONArray catalog = data.getJSONArray("catalog");
-                ui.post(() -> render(petName, st, catalog));
+                ui.post(() -> { if (!isFinishing() && !isDestroyed()) render(petName, st, catalog); });
             } catch (Exception e) {
-                ui.post(() -> header.setText("Erro ao carregar evolução: " + e.getMessage()));
+                ui.post(() -> { if (!isFinishing() && !isDestroyed()) header.setText("Erro ao carregar evolução: " + e.getMessage()); });
             }
-        }).start();
+        });
+    }
+
+    @Override protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        io.shutdownNow();
+        super.onDestroy();
     }
 
     private void render(String petName, JSONObject st, JSONArray catalog) {
@@ -71,7 +80,7 @@ public class ProgressionActivity extends Activity {
         int accCount = unlockedAcc == null ? 0 : unlockedAcc.length();
 
         header.setText(petName + " • Nível " + lvl);
-        summary.setText(xp + " XP total (" + into + "/" + span + " XP p/ Nível " + (lvl + 1) + ") • " + accCount + "/10 acessórios exclusivos liberados");
+        summary.setText(xp + " XP total (" + into + "/" + span + " XP p/ Nível " + (lvl + 1) + ") • " + accCount + " acessórios exclusivos");
         xpBar.setProgress(pct);
 
         achList.removeAllViews();

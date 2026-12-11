@@ -24,6 +24,7 @@ public class FunArcadeActivity extends Activity {
     private String lastStyle = "sarcasmo";
     private long reflexReadyAt = 0;
     private boolean reflexArmed = false;
+    private Runnable reflexTask = null;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
 
@@ -171,7 +172,8 @@ public class FunArcadeActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     comedyOut.setText("ROLETA: " + res.optString("title") + "\n" + res.optString("message"));
                     SoundEngine.play(this, "roulette");
-                    if (PetService.running && ("dance".equals(act) || "ninja".equals(act) || "drama".equals(act) || "bughunt".equals(act))) {
+                    if (PetService.running && ("dance".equals(act) || "ninja".equals(act) || "drama".equals(act)
+                            || "bughunt".equals(act) || "fireworks".equals(act) || "random_accessory".equals(act))) {
                         startService(new Intent(this, PetService.class).setAction(act));
                     }
                     loadMissions();
@@ -252,15 +254,24 @@ public class FunArcadeActivity extends Activity {
 
     private void handleReflex() {
         if (!reflexArmed) {
+            if (reflexTask != null) {
+                ui.removeCallbacks(reflexTask);
+                reflexTask = null;
+            }
             reflexArmed = true;
             long delay = 1200 + (long) (Math.random() * 2000);
             reflexReadyAt = SystemClock.uptimeMillis() + delay;
             reflexBtn.setText("AGUARDE...");
             quizOut.setText("Espere aparecer TOQUE AGORA!");
-            ui.postDelayed(() -> {
+            reflexTask = () -> {
                 if (reflexArmed && !isFinishing() && !isDestroyed()) reflexBtn.setText("TOQUE AGORA! (VERDE)");
-            }, delay);
+            };
+            ui.postDelayed(reflexTask, delay);
         } else {
+            if (reflexTask != null) {
+                ui.removeCallbacks(reflexTask);
+                reflexTask = null;
+            }
             long now = SystemClock.uptimeMillis();
             reflexArmed = false;
             reflexBtn.setText("Iniciar Desafio de Reflexo");

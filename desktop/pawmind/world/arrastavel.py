@@ -35,7 +35,8 @@ def posicao_acessivel(salva, padrao, tamanho):
             retangulo = QRect(int(x), int(y), tamanho[0], tamanho[1])
             if any(t.intersects(retangulo) for t in telas):
                 return int(x), int(y)
-        tela = QGuiApplication.primaryScreen().availableGeometry()
+        scr = QGuiApplication.primaryScreen()
+        tela = scr.availableGeometry() if scr is not None else QRect(0, 0, 1280, 720)
         return tela.x() + 20, tela.y() + 20
 
 

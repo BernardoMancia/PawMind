@@ -54,7 +54,7 @@ def has_sensitive_visible_window(
             if _rects_intersect(log_rect, screen_rect):
                 return True, proc or title
     except Exception:
-        pass
+        return True, "window_check_error"
     return False, ""
 
 
@@ -72,15 +72,23 @@ def _pick_qscreen(screen_rect=None):
     return QGuiApplication.primaryScreen()
 
 
-def capture_screen_stats(screen_rect=None, prev_sig: list[float] | None = None) -> dict:
+def capture_screen_stats_and_image(
+    screen_rect=None,
+    prev_sig: list[float] | None = None,
+    *,
+    want_image: bool = False,
+    max_width: int = 960,
+) -> tuple[dict, QImage | None]:
+    default_stats = {"brightness": 0.4, "saturation": 0.2, "delta": 0.0, "signature": []}
     sc = _pick_qscreen(screen_rect)
     if sc is None:
-        return {"brightness": 0.4, "saturation": 0.2, "delta": 0.0, "signature": []}
+        return default_stats, None
     try:
         pix = sc.grabWindow(0)
         if pix.isNull():
-            return {"brightness": 0.4, "saturation": 0.2, "delta": 0.0, "signature": []}
-        img = pix.toImage().scaled(32, 18, Qt.IgnoreAspectRatio, Qt.FastTransformation).convertToFormat(QImage.Format_RGB888)
+            return default_stats, None
+        full_img = pix.toImage()
+        img = full_img.scaled(32, 18, Qt.IgnoreAspectRatio, Qt.FastTransformation).convertToFormat(QImage.Format_RGB888)
         w, h = img.width(), img.height()
         bpl = img.bytesPerLine()
         raw = bytes(img.constBits())
@@ -99,14 +107,26 @@ def capture_screen_stats(screen_rect=None, prev_sig: list[float] | None = None) 
         delta = 0.0
         if prev_sig and len(prev_sig) == len(sig):
             delta = sum(abs(a - b) for a, b in zip(prev_sig, sig)) / max(1, len(sig))
-        return {
+        stats = {
             "brightness": round(brightness, 3),
             "saturation": round(saturation, 3),
             "delta": round(delta, 3),
             "signature": sig,
         }
+        out_img = None
+        if want_image:
+            if full_img.width() > max_width:
+                out_img = full_img.scaledToWidth(int(max_width), Qt.FastTransformation).copy()
+            else:
+                out_img = full_img.copy()
+        return stats, out_img
     except Exception:
-        return {"brightness": 0.4, "saturation": 0.2, "delta": 0.0, "signature": []}
+        return default_stats, None
+
+
+def capture_screen_stats(screen_rect=None, prev_sig: list[float] | None = None) -> dict:
+    stats, _ = capture_screen_stats_and_image(screen_rect, prev_sig=prev_sig, want_image=False)
+    return stats
 
 
 def grab_screen_image(screen_rect=None, max_width: int = 960) -> QImage | None:

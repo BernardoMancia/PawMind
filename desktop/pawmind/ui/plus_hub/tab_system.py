@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 
 from PySide6.QtWidgets import (
@@ -96,20 +97,10 @@ class SystemLockscreenTabMixin:
         self.lbl_monitors_status = QLabel()
         self.lbl_monitors_status.setWordWrap(True)
         ml.addWidget(self.lbl_monitors_status)
-        mon_row = QHBoxLayout()
-        for info in self.app.monitor_infos():
-            idx = info["index"]
-            b_walk = QPushButton(f"Andar → Tela {idx + 1}")
-            b_walk.clicked.connect(lambda _=False, i=idx: self._send_pet_screen(i, False))
-            mon_row.addWidget(b_walk)
-            b_port = QPushButton(f"Portal → Tela {idx + 1}")
-            b_port.clicked.connect(lambda _=False, i=idx: self._send_pet_screen(i, True))
-            mon_row.addWidget(b_port)
-        b_next = QPushButton("Próxima Tela")
-        b_next.setProperty("primary", True)
-        b_next.clicked.connect(lambda: self._send_pet_screen(-1, False))
-        mon_row.addWidget(b_next)
-        ml.addLayout(mon_row)
+        self._mon_btn_row = QHBoxLayout()
+        self._mon_count = -1
+        self._rebuild_monitor_buttons(self.app.monitor_infos())
+        ml.addLayout(self._mon_btn_row)
         lay.addWidget(g_mon)
 
         g_lock = QGroupBox("Tela Bloqueada do Windows (Combo Completo Nativo)")
@@ -172,6 +163,8 @@ class SystemLockscreenTabMixin:
                 )
         if hasattr(self, "lbl_monitors_status"):
             infos = self.app.monitor_infos()
+            if hasattr(self, "_mon_btn_row") and len(infos) != getattr(self, "_mon_count", -1):
+                self._rebuild_monitor_buttons(infos)
             cur = self.app.current_screen_index()
             cur_label = infos[cur]["label"] if 0 <= cur < len(infos) else "Tela 1"
             lista = "  |  ".join(
@@ -184,6 +177,27 @@ class SystemLockscreenTabMixin:
             self.chk_multi_monitor.blockSignals(True)
             self.chk_multi_monitor.setChecked(bool(self.app.perms.get("multi_monitor", True)))
             self.chk_multi_monitor.blockSignals(False)
+
+    def _rebuild_monitor_buttons(self, infos: list[dict]):
+        row = self._mon_btn_row
+        while row.count():
+            it = row.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+        for info in infos:
+            idx = info["index"]
+            b_walk = QPushButton(f"Andar → Tela {idx + 1}")
+            b_walk.clicked.connect(lambda _=False, i=idx: self._send_pet_screen(i, False))
+            row.addWidget(b_walk)
+            b_port = QPushButton(f"Portal → Tela {idx + 1}")
+            b_port.clicked.connect(lambda _=False, i=idx: self._send_pet_screen(i, True))
+            row.addWidget(b_port)
+        b_next = QPushButton("Próxima Tela")
+        b_next.setProperty("primary", True)
+        b_next.clicked.connect(lambda: self._send_pet_screen(-1, False))
+        row.addWidget(b_next)
+        self._mon_count = len(infos)
 
     def _set_perm(self, key: str, enabled: bool):
         self.app.apply_perms({**self.app.perms, key: bool(enabled)})
@@ -215,8 +229,21 @@ class SystemLockscreenTabMixin:
 
     def _toggle_autostart(self, enabled: bool):
         self.app.apply_perms({**self.app.perms, "iniciar_windows": bool(enabled)})
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+            actual = bool(enabled)
+        else:
+            actual = is_autostart_enabled()
+        if actual != bool(enabled):
+            self.app.store.update({**self.app.perms, "iniciar_windows": actual})
+            self.chk_autostart.blockSignals(True)
+            self.chk_autostart.setChecked(actual)
+            self.chk_autostart.blockSignals(False)
+            self.lbl_autostart_status.setText(
+                "Não foi possível alterar a inicialização automática no registro do Windows."
+            )
+            return
         self.lbl_autostart_status.setText(
-            "Inicialização automática com o Windows ativada." if enabled else "Inicialização automática desativada."
+            "Inicialização automática com o Windows ativada." if actual else "Inicialização automática desativada."
         )
 
     def _toggle_multi_monitor(self, enabled: bool):
@@ -238,7 +265,7 @@ class SystemLockscreenTabMixin:
         self.app.save_plus_state()
 
     def _apply_lockscreen_now(self):
-        ok, msg, _path = self.app.update_lockscreen_wallpaper(apply_os=True)
+        ok, msg, _path = self.app.update_lockscreen_wallpaper(apply_os=True, async_apply=True)
         self.lbl_lock_status.setText(msg)
         if ok:
             self.app.sound.play("achievement")

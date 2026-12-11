@@ -8,9 +8,12 @@ import android.widget.*;
 import org.json.*;
 import java.io.File;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class PetStudioActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
     private LinearLayout listBox;
     private EditText nameInput, descInput, frameInput, eyeInput, phrasesInput;
     private SeekBar curiousBar, playfulBar, calmBar;
@@ -121,16 +124,18 @@ public class PetStudioActivity extends Activity {
             String rawPayload = payload.toString();
             File dir = Characters.customDir(this);
             File memDir = MemoryActivity.directory(this);
-            new Thread(() -> {
+            io.execute(() -> {
                 try {
                     String res = PythonBridge.module(this).callAttr("create_custom_pet", dir.getAbsolutePath(), rawPayload).toString();
                     Characters.invalidateCache();
                     JSONObject obj = new JSONObject(res);
-                    PythonBridge.module(this).callAttr("progression_event", memDir.getAbsolutePath(), "pet_created", nome);
                     if (PetService.running) {
                         startService(new Intent(this, PetService.class).setAction("plus:pet_created"));
+                    } else {
+                        PythonBridge.module(this).callAttr("progression_event", memDir.getAbsolutePath(), "pet_created", nome);
                     }
                     ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
                         SoundEngine.play(this, "achievement");
                         nameInput.setText("");
                         descInput.setText("");
@@ -139,9 +144,9 @@ public class PetStudioActivity extends Activity {
                         refreshList();
                     });
                 } catch (Exception e) {
-                    ui.post(() -> Toast.makeText(this, "Erro: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                    ui.post(() -> { if (!isFinishing() && !isDestroyed()) Toast.makeText(this, "Erro: " + e.getMessage(), Toast.LENGTH_LONG).show(); });
                 }
-            }).start();
+            });
         } catch (Exception e) {
             Toast.makeText(this, "Erro: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -170,5 +175,11 @@ public class PetStudioActivity extends Activity {
         if (count == 0) {
             listBox.addView(Design.text(this, "Nenhum personagem personalizado ainda. Crie o primeiro acima!", 14, Design.MUTED));
         }
+    }
+
+    @Override protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        io.shutdownNow();
+        super.onDestroy();
     }
 }

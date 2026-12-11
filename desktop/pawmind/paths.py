@@ -78,8 +78,31 @@ def default_data_root() -> Path:
     return base
 
 
+_DEFAULT_DATA_CACHE: tuple[tuple, Path] | None = None
+
+
+def _default_data_env_key() -> tuple:
+    return (
+        _is_frozen(),
+        os.environ.get("PAWMIND_DATA_DIR", ""),
+        os.environ.get("LOCALAPPDATA", ""),
+        os.environ.get("XDG_DATA_HOME", ""),
+        str(getattr(sys, "executable", "")),
+    )
+
+
+def _cached_default_data_root() -> Path:
+    global _DEFAULT_DATA_CACHE
+    key = _default_data_env_key()
+    if _DEFAULT_DATA_CACHE is not None and _DEFAULT_DATA_CACHE[0] == key:
+        return _DEFAULT_DATA_CACHE[1]
+    res = default_data_root()
+    _DEFAULT_DATA_CACHE = (key, res)
+    return res
+
+
 BUNDLE_ROOT = default_bundle_root()
-DATA_ROOT = default_data_root()
+DATA_ROOT = _cached_default_data_root()
 ROOT = DATA_ROOT
 
 ID_DE_PET = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
@@ -239,7 +262,7 @@ class Paths:
             return Path(self.data_root)
         if self.root is not None:
             return Path(self.root)
-        return default_data_root()
+        return _cached_default_data_root()
 
     @property
     def assets(self):

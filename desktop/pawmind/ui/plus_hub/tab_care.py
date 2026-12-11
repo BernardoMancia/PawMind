@@ -52,6 +52,9 @@ class CareRoutineTabMixin:
         self.btn_pomo.setProperty("primary", True)
         self.btn_pomo.clicked.connect(self._toggle_pomodoro)
         pl.addWidget(self.btn_pomo)
+        self.btn_pomo_reset = QPushButton("Resetar")
+        self.btn_pomo_reset.clicked.connect(self._reset_pomodoro)
+        pl.addWidget(self.btn_pomo_reset)
 
         self.lbl_water = QLabel()
         pl.addWidget(self.lbl_water)
@@ -112,9 +115,21 @@ class CareRoutineTabMixin:
             self._pomo_timer.stop()
         self._update_pomo_label()
 
+    def _reset_pomodoro(self):
+        self.app.focus_timer.reset()
+        self._pomo_timer.stop()
+        self._update_pomo_label()
+
     def _update_pomo_label(self):
         ft = self.app.focus_timer
-        self.btn_pomo.setText("Parar Foco" if ft.running else "Iniciar Foco")
+        if ft.running:
+            self.btn_pomo.setText("Pausar Foco")
+        elif ft.remaining > 0 and not ft.last_completed:
+            self.btn_pomo.setText("Retomar Foco")
+        else:
+            self.btn_pomo.setText("Iniciar Foco")
+        if hasattr(self, "btn_pomo_reset"):
+            self.btn_pomo_reset.setEnabled(bool(ft.running or ft.remaining > 0 or ft.last_completed))
         self.lbl_pomo.setText(ft.label_text(self.spin_pomo.value()))
         if ft.running and not self._pomo_timer.isActive():
             self._pomo_timer.start(500)

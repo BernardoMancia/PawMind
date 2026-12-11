@@ -155,7 +155,7 @@ final class InteractiveCardOverlay {
         currentListener = null;
         if (root != null) {
             try {
-                if (root.isAttachedToWindow()) wm.removeView(root);
+                wm.removeView(root);
             } catch (Exception ignored) {}
             root = null;
         }

@@ -71,7 +71,14 @@ def write_json(path, data, indent=None, keep_backup=True):
             try:
                 os.close(fd_b)
                 shutil.copy2(path, bak_tmp)
-                os.replace(bak_tmp, bak)
+                for attempt in range(4):
+                    try:
+                        os.replace(bak_tmp, bak)
+                        break
+                    except PermissionError:
+                        if attempt >= 3:
+                            raise
+                        time.sleep(0.02 * (attempt + 1))
             except OSError:
                 try:
                     bak_tmp.unlink(missing_ok=True)
@@ -132,11 +139,12 @@ def append_line(path, line):
 
 def read_lines(path):
     path = Path(path)
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            return f.read().splitlines()
-    except OSError:
-        return []
+    with _lock_for(path):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
 
 
 def write_lines(path, lines):

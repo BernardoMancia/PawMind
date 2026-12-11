@@ -35,7 +35,7 @@ class InventoryController:
         app.ball_stored = not inv.is_out("ball")
         app.mesa.escondido = not inv.is_out("notebook")
         if inv.is_out("jetpack") and not app.has_jetpack():
-            app.toggle_jetpack(True)
+            app.toggle_jetpack(True, announce=False)
         if inv.is_out("laser") and not inv.is_locked("laser"):
             inv.set_out("laser", False, auto=True)
             app.laser_toy.hide()
@@ -44,11 +44,17 @@ class InventoryController:
             app.laser_toy.hide()
         if not inv.is_out("music_box"):
             app.music_box_toy.hide()
+        if inv.is_out("treat"):
+            inv.set_out("treat", False, auto=True)
+            inv.save()
         app.treat_toy.hide()
         for tid in EXTRA_TOY_IDS:
             w = self._extra_widget(tid)
-            if w is not None and not inv.is_out(tid):
-                w.hide()
+            if w is not None:
+                if inv.is_out(tid):
+                    w.show()
+                else:
+                    w.hide()
 
     def note_ball_activity(self, now: float | None = None):
         self._last_ball_touch = time.monotonic() if now is None else now
@@ -88,7 +94,7 @@ class InventoryController:
             msg = "Tirei meu notebook PawOS da mochila!"
         elif item_id == "jetpack":
             if not app.has_jetpack():
-                app.toggle_jetpack(True, launch=False)
+                app.toggle_jetpack(True, launch=False, announce=False)
             inv.set_out("jetpack", True, auto=auto)
             if not auto and hasattr(app, "trigger_jetpack_flight") and not app.jetpack.flying:
                 app.trigger_jetpack_flight(auto_equip=True)
@@ -230,7 +236,7 @@ class InventoryController:
                 self._recent_auto_take = None
         if item_id == "jetpack":
             if app.has_jetpack():
-                app.toggle_jetpack(False)
+                app.toggle_jetpack(False, announce=announce)
             inv.set_out("jetpack", False, auto=auto)
             app.sound.play("stow")
             app.pet.emit_particles("stars", 5)
@@ -356,7 +362,7 @@ class InventoryController:
                 laser_elapsed >= LASER_MAX_SESSION_S or self._laser_catches >= 5
             ):
                 self._finish_stow("laser", auto=True, announce=True)
-            elif not body.held and not app.asleep and not app.castigo.dentro and not app.mesa.sentado and self.mission is None:
+            elif not body.held and not app.asleep and not app.castigo.dentro and not app.mesa.sentado and not getattr(app.pet_state, "waiting_user", False) and self.mission is None:
                 if caught and now - self._last_laser_reward >= 1.8:
                     self._last_laser_reward = now
                     self._laser_catches += 1
@@ -420,7 +426,7 @@ class InventoryController:
             if abs(body.x - tramp.x_pos) < 56.0 and abs(body.y + 38.0 - tramp.y_pos) < 34.0 and body.vy >= -20.0 and (now - self._last_trampoline_bounce) > 0.7:
                 self._last_trampoline_bounce = now
                 tramp.trigger_bounce()
-                body.jump(random.uniform(-160.0, 160.0), -680.0, random.choice([-6.5, 6.5]))
+                body.jump(random.uniform(-160.0, 160.0), -680.0, random.choice([-360.0, 360.0]))
                 app.sound.play("bounce")
                 app.pet.emit_particles("stars", 6)
                 app.drives.stimulate("play", 0.45)
@@ -443,7 +449,7 @@ class InventoryController:
                 app.pet.emit_particles("hearts", 8)
                 app.record_plus_event("treat_caught", detail="Comeu petisco")
                 app.say("Nhac! Consegui pegar o petisco! Delícia!", icon="🍪", duration=4.0)
-            elif not body.held and not app.asleep and not app.castigo.dentro:
+            elif not body.held and not app.asleep and not app.castigo.dentro and not getattr(app.pet_state, "waiting_user", False):
                 if body.grounded and not body.upright():
                     body.jump(0.0, -480.0, -wrap_angle(body.angle) * 2.0)
                 else:
@@ -494,7 +500,7 @@ class InventoryController:
                         app.say("Recolhi meus bilhetes e deixei a tela limpinha!", icon="🧹", duration=3.8)
                 else:
                     self._finish_stow(item_id, auto=bool(m.get("auto")), announce=bool(m.get("announce", True)))
-            elif not body.held and not app.castigo.dentro:
+            elif not body.held and not app.castigo.dentro and not getattr(app.pet_state, "waiting_user", False):
                 if body.grounded and not body.upright():
                     body.jump(0.0, -480.0, -wrap_angle(body.angle) * 2.0)
                 else:
@@ -551,8 +557,9 @@ class InventoryController:
         if not act:
             return
         if act["action"] == "take":
-            ok, _msg = self.request_take(act["item"], auto=True, announce=True)
-            if ok and act["item"] == "jetpack" and hasattr(app, "trigger_jetpack_flight") and not app.jetpack.flying:
+            is_jp = act["item"] == "jetpack"
+            ok, _msg = self.request_take(act["item"], auto=True, announce=(not is_jp))
+            if ok and is_jp and hasattr(app, "trigger_jetpack_flight") and not app.jetpack.flying:
                 app.trigger_jetpack_flight(auto_equip=True)
         elif act["action"] == "stow":
             if act["item"] == "music_box" and hasattr(app, "music_player"):

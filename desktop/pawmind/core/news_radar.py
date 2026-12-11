@@ -5,6 +5,7 @@ import html
 import ipaddress
 import re
 import socket
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -170,13 +171,16 @@ _WS_RE = re.compile(r"\s+")
 
 
 def _is_blocked_ip(ip_obj) -> bool:
+    mapped = getattr(ip_obj, "ipv4_mapped", None)
+    eff = mapped if mapped is not None else ip_obj
     return bool(
-        ip_obj.is_private
-        or ip_obj.is_loopback
-        or ip_obj.is_link_local
-        or ip_obj.is_multicast
-        or ip_obj.is_reserved
-        or ip_obj.is_unspecified
+        not eff.is_global
+        or eff.is_private
+        or eff.is_loopback
+        or eff.is_link_local
+        or eff.is_multicast
+        or eff.is_reserved
+        or eff.is_unspecified
     )
 
 
@@ -252,8 +256,8 @@ def parse_feed_xml(raw_bytes: bytes, source_url: str, *, publisher: str = "", ca
         payload = _safe_gunzip(payload, MAX_FEED_BYTES * 2)
     if len(payload) > MAX_FEED_BYTES * 2:
         raise ValueError("Feed excede o limite de tamanho permitido.")
-    head = payload[:4096].upper()
-    if b"<!DOCTYPE" in head or b"<!ENTITY" in head:
+    upper_payload = payload.upper()
+    if b"<!DOCTYPE" in upper_payload or b"<!ENTITY" in upper_payload:
         raise ValueError("Feeds com DTD/ENTITY não são permitidos.")
     root = ET.fromstring(payload)
     items: list[dict] = []
@@ -360,6 +364,7 @@ class NewsRadarState:
         self.custom_feeds: list[str] = []
         self.interval_min: int = 20
         self.read_mode: str = "autonomous"
+        self._lock = threading.RLock()
         self.auto_announce: bool = True
         self.articles: list[dict] = []
         self.seen_keys: list[str] = []
@@ -394,7 +399,10 @@ class NewsRadarState:
                 except ValueError:
                     continue
             self.custom_feeds = out
-        self.interval_min = max(10, min(120, int(data.get("interval_min", 20) or 20)))
+        try:
+            self.interval_min = max(10, min(120, int(data.get("interval_min", 20) or 20)))
+        except (TypeError, ValueError):
+            self.interval_min = 20
         rm = str(data.get("read_mode", "autonomous") or "autonomous").strip().lower()
         self.read_mode = rm if rm in READ_MODES else "autonomous"
         self.auto_announce = bool(data.get("auto_announce", True))
@@ -404,40 +412,55 @@ class NewsRadarState:
         seen = data.get("seen_keys")
         if isinstance(seen, list):
             self.seen_keys = [str(x) for x in seen[-MAX_SEEN_KEYS:]]
-        self.last_fetch_at = float(data.get("last_fetch_at", 0.0) or 0.0)
-        self.last_announced_at = float(data.get("last_announced_at", 0.0) or 0.0)
+        try:
+            v_lf = float(data.get("last_fetch_at", 0.0) or 0.0)
+            self.last_fetch_at = v_lf if v_lf == v_lf and abs(v_lf) != float("inf") else 0.0
+        except (TypeError, ValueError):
+            self.last_fetch_at = 0.0
+        try:
+            v_la = float(data.get("last_announced_at", 0.0) or 0.0)
+            self.last_announced_at = v_la if v_la == v_la and abs(v_la) != float("inf") else 0.0
+        except (TypeError, ValueError):
+            self.last_announced_at = 0.0
         self.last_error = str(data.get("last_error", "") or "")
-        self.total_read = max(0, int(data.get("total_read", 0) or 0))
+        try:
+            self.total_read = max(0, int(data.get("total_read", 0) or 0))
+        except (TypeError, ValueError):
+            self.total_read = 0
 
     def load(self):
         if self.path is None:
             return
         data = read_json(self.path, default=None)
-        if isinstance(data, dict):
-            self._load_dict(data)
-        self.dirty = False
+        with self._lock:
+            if isinstance(data, dict):
+                self._load_dict(data)
+            self.dirty = False
 
     def save(self):
         if self.path is None:
             return
-        write_json(self.path, self.to_dict())
-        self.dirty = False
+        with self._lock:
+            snap = self.to_dict()
+            self.dirty = False
+        write_json(self.path, snap)
 
     def to_dict(self) -> dict:
-        return {
-            "version": 2,
-            "categories": list(self.categories),
-            "custom_feeds": list(self.custom_feeds),
-            "interval_min": self.interval_min,
-            "read_mode": self.read_mode,
-            "auto_announce": self.auto_announce,
-            "articles": list(self.articles[:MAX_ARTICLES]),
-            "seen_keys": list(self.seen_keys[-MAX_SEEN_KEYS:]),
-            "last_fetch_at": self.last_fetch_at,
-            "last_announced_at": self.last_announced_at,
-            "last_error": self.last_error,
-            "total_read": self.total_read,
-        }
+        with self._lock:
+            return {
+                "version": 2,
+                "categories": list(self.categories),
+                "custom_feeds": list(self.custom_feeds),
+                "interval_min": self.interval_min,
+                "read_mode": self.read_mode,
+                "auto_announce": self.auto_announce,
+                "articles": [dict(a) for a in self.articles[:MAX_ARTICLES]],
+                "seen_keys": list(self.seen_keys[-MAX_SEEN_KEYS:]),
+                "last_fetch_at": self.last_fetch_at,
+                "last_announced_at": self.last_announced_at,
+                "last_error": self.last_error,
+                "total_read": self.total_read,
+            }
 
     def set_categories(self, categories: list[str]):
         valid = [c for c in categories if c in PT_BR_CATEGORIES]
@@ -501,15 +524,22 @@ class NewsRadarState:
             return spec, fn(spec["url"], publisher=spec["name"], category=spec["category"])
 
         if fetcher is None and len(specs) > 1:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(specs))) as pool:
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(specs)))
+            try:
                 futs = [pool.submit(_fetch_one, sp) for sp in specs]
-                for fut in futs:
+                done, pending = concurrent.futures.wait(futs, timeout=14.0)
+                for fut in done:
                     try:
-                        _sp, rows = fut.result(timeout=12.0)
+                        _sp, rows = fut.result()
                         if rows:
                             groups.append(rows)
                     except Exception as err:
                         errors.append(str(err))
+                for fut in pending:
+                    fut.cancel()
+                    errors.append("Tempo esgotado em feed RSS.")
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
         else:
             for spec in specs:
                 try:
@@ -528,25 +558,28 @@ class NewsRadarState:
                     if k not in unique:
                         unique.add(k)
                         merged.append(art)
-        if merged:
-            self.articles = merged
-            self.last_fetch_at = round(time.time(), 2)
-        self.last_error = " | ".join(errors[:3])
-        self.dirty = True
-        return {
-            "ok": bool(merged),
-            "count": len(self.articles),
-            "sources_ok": len(groups),
-            "error": self.last_error,
-        }
+        with self._lock:
+            if merged:
+                self.articles = merged
+                self.last_fetch_at = round(time.time(), 2)
+            self.last_error = " | ".join(errors[:3])
+            self.dirty = True
+            return {
+                "ok": bool(merged),
+                "count": len(self.articles),
+                "sources_ok": len(groups),
+                "error": self.last_error,
+            }
 
     def pick_best_unread(self, cognitive=None, force: bool = False) -> tuple[dict | None, float]:
-        if not self.articles:
+        with self._lock:
+            articles = list(self.articles)
+            seen = set(self.seen_keys)
+        if not articles:
             return None, 0.0
-        seen = set(self.seen_keys)
-        unread = [art for art in self.articles if self.article_key(art) not in seen]
+        unread = [art for art in articles if self.article_key(art) not in seen]
         if not unread:
-            return (dict(self.articles[0]), 0.0) if force else (None, 0.0)
+            return (dict(articles[0]), 0.0) if force else (None, 0.0)
         if cognitive is None or not hasattr(cognitive, "score_text_relevance"):
             return dict(unread[0]), 0.0
         best_art = unread[0]
@@ -641,10 +674,11 @@ class NewsRadarState:
     def mark_shown(self, article: dict, now_wall: float | None = None):
         now = time.time() if now_wall is None else float(now_wall)
         k = self.article_key(article)
-        if k in self.seen_keys:
-            self.seen_keys.remove(k)
-        self.seen_keys.append(k)
-        self.seen_keys = self.seen_keys[-MAX_SEEN_KEYS:]
-        self.last_announced_at = round(now, 2)
-        self.total_read += 1
-        self.dirty = True
+        with self._lock:
+            if k in self.seen_keys:
+                self.seen_keys.remove(k)
+            self.seen_keys.append(k)
+            self.seen_keys = self.seen_keys[-MAX_SEEN_KEYS:]
+            self.last_announced_at = round(now, 2)
+            self.total_read += 1
+            self.dirty = True

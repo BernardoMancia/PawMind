@@ -9,8 +9,7 @@ import android.graphics.Rect;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
-import com.chaquo.python.*;
-import com.chaquo.python.android.AndroidPlatform;
+import com.chaquo.python.PyObject;
 import org.json.JSONObject;
 
 public class PetService extends Service {
@@ -145,6 +144,22 @@ public class PetService extends Service {
     private float vx = 0, vy = 0;
     private long lastFrame, lastSave, lastFullSnapshot, lastTickAt, screenOffAt;
     private int tickErrors = 0;
+    private volatile int tickGen = 0;
+    private Rect cachedBounds;
+    private long cachedBoundsAt = 0L;
+
+    private Rect usableBoundsCached() {
+        long now = SystemClock.uptimeMillis();
+        if (cachedBounds == null || now - cachedBoundsAt >= 2000L) {
+            cachedBounds = ScreenBoundsHelper.usableBounds(this, wm);
+            cachedBoundsAt = now;
+        }
+        return cachedBounds;
+    }
+
+    private java.io.File petMemoryDir() {
+        return new java.io.File(getFilesDir(), "memory/" + petId);
+    }
 
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) {
@@ -169,6 +184,7 @@ public class PetService extends Service {
             if (pet != null) pet.setVisibility(screenOn && !playing ? View.VISIBLE : View.INVISIBLE);
             if (buddyPet != null) buddyPet.setVisibility(screenOn && !playing ? View.VISIBLE : View.INVISIBLE);
             if (worker != null) {
+                final int nextGen = ++tickGen;
                 worker.removeCallbacks(tick);
                 worker.post(() -> {
                     if (brain != null) {
@@ -180,7 +196,7 @@ public class PetService extends Service {
                             }
                             try { brain.callAttr("event", "resume"); } catch (Exception ignored) {}
                             lastTickAt = SystemClock.uptimeMillis();
-                            if (!closed) worker.post(tick);
+                            if (!closed && tickGen == nextGen) scheduleTick(0L, nextGen);
                         } else {
                             try { brain.callAttr("event", "pause"); } catch (Exception ignored) {}
                             save(false);
@@ -212,7 +228,6 @@ public class PetService extends Service {
         }
         wm = getSystemService(WindowManager.class);
         pet = new PetView(this);
-        pet.jorge = petId.equals("jorge");
         world = new PetWorld(this, wm, this::event);
         usageMonitor = new UsageMonitor(this);
         newsMonitor = new NewsMonitor(this);
@@ -226,7 +241,7 @@ public class PetService extends Service {
                 worker.post(() -> {
                     try {
                         PyObject mod = PythonBridge.module(this);
-                        String raw = mod.callAttr("inventory_api", MemoryActivity.directory(this).getAbsolutePath(), "take", "{\"item\":\"treat\"}").toString();
+                        String raw = mod.callAttr("inventory_api", petMemoryDir().getAbsolutePath(), "take", "{\"item\":\"treat\"}").toString();
                         JSONObject r = new JSONObject(raw);
                         ui.post(() -> {
                             if (r.optBoolean("ok", false)) {
@@ -269,6 +284,12 @@ public class PetService extends Service {
         voiceEngine.setPetId(petId);
         voiceEngine.setEnabled(getSharedPreferences("pet", 0).getBoolean("voice_enabled", true));
         voiceEngine.setAllowDynamicVolume(getSharedPreferences("pet", 0).getBoolean("voice_dynamic_vol", true));
+        voiceEngine.setSpeakingListener(sp -> ui.post(() -> {
+            if (!closed && pet != null) {
+                pet.speaking = sp;
+                pet.invalidate();
+            }
+        }));
         motion = new MotionSensors(this, () -> {
             if (!closed && !playing && !fixed && running && !dragging && !pressed && !inCorner && !notebook) {
                 vy = -180 * getResources().getDisplayMetrics().density;
@@ -386,14 +407,18 @@ public class PetService extends Service {
         worker = new Handler(thread.getLooper());
         worker.post(() -> {
             try {
-                if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
+                PythonBridge.ensure(this);
                 initBrainLocked(petId);
                 lastTickAt = SystemClock.uptimeMillis();
                 lastSave = lastTickAt;
                 lastFullSnapshot = 0L;
                 if (!closed) {
                     running = true;
-                    if (screenOn) worker.post(tick);
+                    ui.post(() -> PetWidgetProvider.refreshAll(PetService.this));
+                    if (screenOn) {
+                        int g = ++tickGen;
+                        scheduleTick(0L, g);
+                    }
                 }
             } catch (Exception e) {
                 ui.post(() -> fail(e));
@@ -410,7 +435,6 @@ public class PetService extends Service {
         JSONObject appearance = Characters.appearance(this, targetId);
         ui.post(() -> {
             if (!closed && pet != null) {
-                pet.jorge = targetId.equals("jorge");
                 pet.appearance(appearance);
                 PetWidgetProvider.refreshAll(PetService.this);
             }
@@ -421,7 +445,7 @@ public class PetService extends Service {
             try { prev.callAttr("close"); } catch (Exception ignored) {}
         }
         String ramProfile = DeviceRamGuard.selectProfile(this);
-        brain = Python.getInstance().getModule("android_brain").get("AndroidBrain")
+        brain = PythonBridge.module(this).get("AndroidBrain")
                 .call(new java.io.File(getFilesDir(), "memory/" + targetId).toString(), definition, ramProfile);
         SharedPreferences sp = getSharedPreferences("pet", 0);
         brain.callAttr("event", "context:" + sp.getString("context", "livre"));
@@ -433,7 +457,8 @@ public class PetService extends Service {
         brain.callAttr("event", "autonomy_level:" + autLvl);
         boolean cardsOn = sp.getBoolean("cards_enabled", true);
         brain.callAttr("event", "cards_enabled:" + (cardsOn ? "1" : "0"));
-        if (sp.getBoolean("mischief", false)) brain.callAttr("event", "mischief");
+        brain.callAttr("event", "auto_backpack:" + (sp.getBoolean("auto_backpack", true) ? "1" : "0"));
+        brain.callAttr("event", "mischief:" + (sp.getBoolean("mischief", false) ? "1" : "0"));
         JSONObject focus = LocalAssistant.focus(this);
         if (focus != null && focus.optLong("when") > System.currentTimeMillis() && focus.optString("kind").equals("focus")) {
             brain.callAttr("event", "focus_start");
@@ -454,7 +479,6 @@ public class PetService extends Service {
                     JSONObject ap = Characters.appearance(this, activeId);
                     ui.post(() -> {
                         if (!closed && pet != null) {
-                            pet.jorge = activeId.equals("jorge");
                             pet.appearance(ap);
                         }
                     });
@@ -484,9 +508,17 @@ public class PetService extends Service {
         });
     }
 
-    private final Runnable tick = new Runnable() {
-        public void run() {
-            if (closed || !screenOn) return;
+    private void scheduleTick(long delayMs, int gen) {
+        if (worker == null || closed || !screenOn || tickGen != gen) return;
+        Runnable run = () -> runTick(gen);
+        if (delayMs <= 0L) worker.post(run);
+        else worker.postDelayed(run, delayMs);
+    }
+
+    private final Runnable tick = () -> runTick(tickGen);
+
+    private void runTick(int gen) {
+            if (closed || !screenOn || tickGen != gen) return;
             try {
                 long nowTick = SystemClock.uptimeMillis();
                 double dt = lastTickAt > 0 ? Math.min(0.5, Math.max(0.05, (nowTick - lastTickAt) / 1000.0)) : 0.2;
@@ -523,11 +555,12 @@ public class PetService extends Service {
                             pet.notebookTheme = data.optString("notebook_theme", pet.notebookTheme);
                             pet.hasUmbrella = data.optBoolean("has_umbrella", pet.hasUmbrella);
                             pet.hasScarf = data.optBoolean("has_scarf", pet.hasScarf);
+                            pet.starFxEnabled = data.optBoolean("has_stars", pet.starFxEnabled);
                             String savedMood = getSharedPreferences("pet", 0).getString("weather_mood", "");
                             if (!savedMood.isEmpty()) pet.weatherFx = savedMood;
                         }
                         if (!playing && !fixed && inCorner && !wasCorner) {
-                            Rect sc = ScreenBoundsHelper.usableBounds(PetService.this, wm);
+                            Rect sc = usableBoundsCached();
                             pos.x = sc.left;
                             clamp(false);
                             xFloat = pos.x;
@@ -581,7 +614,7 @@ public class PetService extends Service {
                                                 try {
                                                     PythonBridge.module(PetService.this).callAttr(
                                                             "free_expression_api",
-                                                            MemoryActivity.directory(PetService.this).getAbsolutePath(),
+                                                            petMemoryDir().getAbsolutePath(),
                                                             "meme_feedback",
                                                             new JSONObject().put("template", spec.optString("template", "classic_meme")).put("liked", liked).toString()
                                                     );
@@ -607,7 +640,7 @@ public class PetService extends Service {
                                 if (!isAwaitingUserResponse()) world.message(action.optString("text"), false, pos.x, pos.y, () -> {});
                             }
                             if (!playing && !fixed && !isAwaitingUserResponse() && kind.equals("roam")) {
-                                Rect sc = ScreenBoundsHelper.usableBounds(PetService.this, wm);
+                                Rect sc = usableBoundsCached();
                                 float minX = sc.left;
                                 float maxX = Math.max(minX + 1f, sc.right - pos.width);
                                 roam.nudgeRoam(xFloat, minX, maxX, getResources().getDisplayMetrics().density, speed, userSpeed, mobilityMode, SystemClock.uptimeMillis());
@@ -632,18 +665,19 @@ public class PetService extends Service {
                     PetWidgetProvider.refreshAll(PetService.this);
                     lastSave = nowTick;
                 }
-                if (!closed && screenOn) worker.postDelayed(this, (playing || "dormindo".equals(emotion)) ? 1000L : 200L);
+                if (!closed && screenOn && tickGen == gen) {
+                    scheduleTick((playing || "dormindo".equals(emotion)) ? 1000L : 200L, gen);
+                }
             } catch (Exception e) {
                 tickErrors++;
                 android.util.Log.e("PawMind", "Tick error #" + tickErrors, e);
                 if (tickErrors >= 3) {
                     ui.post(() -> fail(e));
-                } else if (!closed && screenOn) {
-                    worker.postDelayed(this, 1000);
+                } else if (!closed && screenOn && tickGen == gen) {
+                    scheduleTick(1000L, gen);
                 }
             }
-        }
-    };
+    }
 
     private boolean isAwaitingUserResponse() {
         return (interactiveCard != null && interactiveCard.isShowing())
@@ -680,7 +714,7 @@ public class PetService extends Service {
             boolean awaitingUser = isAwaitingUserResponse();
             pet.waitingUser = awaitingUser;
             pet.held = dragging;
-            Rect scNow = ScreenBoundsHelper.usableBounds(PetService.this, wm);
+            Rect scNow = usableBoundsCached();
             float maxYNow = Math.max(scNow.top + 1f, scNow.bottom - pos.height);
             pet.grounded = !dragging && !roam.jetpackFlying && !roam.jetpackLanding && yFloat >= maxYNow - 14f * density;
             if (awaitingUser) {
@@ -795,7 +829,7 @@ public class PetService extends Service {
             toggleJetpackEquipped(true);
         }
         if (fixed) setFixed(false);
-        Rect sc = ScreenBoundsHelper.usableBounds(this, wm);
+        Rect sc = usableBoundsCached();
         float minX = sc.left;
         float maxX = Math.max(minX + 1f, sc.right - pos.width);
         float minY = sc.top;
@@ -811,7 +845,7 @@ public class PetService extends Service {
 
     private void clamp(boolean forceUpdate) {
         if (pet == null || !pet.isAttachedToWindow() || playing) return;
-        Rect sc = ScreenBoundsHelper.usableBounds(this, wm);
+        Rect sc = usableBoundsCached();
         int minX = sc.left;
         int maxX = Math.max(minX, sc.right - pos.width);
         int minY = sc.top;
@@ -889,6 +923,7 @@ public class PetService extends Service {
         world.show(false);
         playing = true;
         updateMotion();
+        if (buddyPet != null) buddyPet.setVisibility(View.INVISIBLE);
         BrickGameOverlay ov = new BrickGameOverlay(this, wm, pet, (x, y, w, h) -> {
             if (closed || !playing) return;
             pos.x = x;
@@ -940,6 +975,7 @@ public class PetService extends Service {
         pet.emotion = emotion;
         pet.notebook = notebook;
         pet.corner = inCorner;
+        if (buddyPet != null) buddyPet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
         world.show(screenOn);
         updateMotion();
         storePosition();
@@ -987,6 +1023,8 @@ public class PetService extends Service {
 
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
+        cachedBounds = null;
+        cachedBoundsAt = 0L;
         pressed = dragging = false;
         if (quickMenu != null) quickMenu.dismiss();
         if (motion != null) motion.resetCalibration();
@@ -1012,13 +1050,55 @@ public class PetService extends Service {
             notebook = take;
             pet.notebook = take;
             pet.invalidate();
+        } else if (take && pet != null) {
+            if ("bubble_wand".equals(item)) {
+                pet.emitParticles("hearts", 8);
+                pet.triggerLivingAnim("joy_bounce", 1600L);
+                SoundEngine.play(this, "pickup");
+            } else if ("yarn_ball".equals(item)) {
+                pet.emitParticles("sparks", 7);
+                pet.triggerLivingAnim("wiggle_excite", 1600L);
+                SoundEngine.play(this, "bounce");
+            } else if ("trampoline".equals(item)) {
+                vy = -340f * getResources().getDisplayMetrics().density;
+                pet.emitParticles("stars", 8);
+                pet.triggerLivingAnim("joy_bounce", 1800L);
+                SoundEngine.play(this, "launch");
+            } else if ("paper_plane".equals(item)) {
+                pet.emitParticles("smoke", 7);
+                pet.triggerLivingAnim("wave_hello", 1500L);
+                SoundEngine.play(this, "launch");
+            } else if ("rubber_duck".equals(item)) {
+                pet.emitParticles("hearts", 6);
+                pet.triggerLivingAnim("wiggle_excite", 1500L);
+                SoundEngine.play(this, "poke");
+            } else if ("disco_ball".equals(item)) {
+                pet.startDance(4200);
+                pet.emitParticles("confetti", 14);
+                SoundEngine.play(this, "dance");
+            } else if ("magic_dice".equals(item)) {
+                int roll = 1 + (int) (Math.random() * 20);
+                pet.emitParticles("stars", roll == 20 ? 14 : 6);
+                SoundEngine.play(this, roll == 20 ? "achievement" : "roulette");
+                world.message("Rolei o d20 mágico: deu " + roll + (roll == 20 ? " — CRÍTICO!" : "!"), false, pos.x, pos.y, () -> {});
+            } else if ("sketchpad".equals(item)) {
+                pet.emitParticles("stars", 7);
+                pet.triggerLivingAnim("celebrate", 1600L);
+                SoundEngine.play(this, "care");
+            }
         }
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
         String action = i != null ? i.getAction() : null;
-        if ("stop".equals(action)) stopSelf();
-        else if ("ball".equals(action) && world != null) { world.toggleBall(pos.x, pos.y); event("ball_state:" + (world.ball != null ? "1" : "0")); }
+        if ("stop".equals(action)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (closed || worker == null || pet == null || pos == null) {
+            return START_NOT_STICKY;
+        }
+        if ("ball".equals(action) && world != null) { world.toggleBall(pos.x, pos.y); event("ball_state:" + (world.ball != null ? "1" : "0")); }
         else if ("backpack_take".equals(action)) { handleBackpackVisual(i.getStringExtra("item"), true); }
         else if ("backpack_stow".equals(action)) { handleBackpackVisual(i.getStringExtra("item"), false); }
         else if ("weather_fx".equals(action) && pet != null) {
@@ -1056,6 +1136,19 @@ public class PetService extends Service {
         else if ("ninja".equals(action)) { if (pet != null) pet.startNinja(4500); SoundEngine.play(this, "ninja"); event("ninja"); }
         else if ("drama".equals(action)) { if (pet != null) pet.startDrama(5500); SoundEngine.play(this, "drama"); event("drama"); }
         else if ("fireworks".equals(action)) { if (world != null && pos != null) world.fireworks(pos.x, pos.y); SoundEngine.play(this, "achievement"); }
+        else if ("random_accessory".equals(action) && pet != null) {
+            try {
+                String[] pool = Characters.ALL_ACCESSORIES;
+                String chosen = pool[(int) (Math.random() * pool.length)];
+                SharedPreferences apPrefs = getSharedPreferences("appearance_" + petId, 0);
+                JSONObject layers = new JSONObject(apPrefs.getString("layers_json", "{}"));
+                layers.put(chosen, Characters.defaultAccessoryColor(chosen));
+                apPrefs.edit().putString("layers_json", layers.toString()).remove("item").apply();
+                pet.appearance(Characters.appearance(this, petId));
+                pet.emitParticles("stars", 8);
+                SoundEngine.play(this, "pickup");
+            } catch (Throwable ignored) {}
+        }
         else if ("spin".equals(action)) { if (pet != null) pet.triggerLivingAnim("celebrate", 1600L); SoundEngine.play(this, "caress"); }
         else if ("joke".equals(action)) { postJokeToNotification(); }
         else if ("caress_notif".equals(action)) {
@@ -1103,7 +1196,7 @@ public class PetService extends Service {
         if (action.startsWith("care:") || action.startsWith("context:") || action.startsWith("plus:")
                 || action.startsWith("auto_backpack:") || action.startsWith("autonomy_level:")
                 || action.startsWith("cards_enabled:") || action.startsWith("rename_pet:")
-                || action.startsWith("owner_name:")) return true;
+                || action.startsWith("owner_name:") || action.startsWith("mischief:")) return true;
         return "caress".equals(action) || "sleep".equals(action) || "work".equals(action)
                 || "note".equals(action) || "meme".equals(action) || "corner".equals(action)
                 || "mischief".equals(action) || "fast".equals(action) || "consolidate".equals(action)
@@ -1118,7 +1211,7 @@ public class PetService extends Service {
                 JSONObject p = new JSONObject();
                 p.put("pet_id", petId);
                 if (kind != null && !kind.isEmpty()) p.put("kind", kind);
-                String raw = mod.callAttr("interactive_card_api", MemoryActivity.directory(this).getAbsolutePath(), "generate", p.toString()).toString();
+                String raw = mod.callAttr("interactive_card_api", petMemoryDir().getAbsolutePath(), "generate", p.toString()).toString();
                 JSONObject res = new JSONObject(raw);
                 JSONObject card = res.optJSONObject("card");
                 if (card != null) ui.post(() -> showInteractiveCardOverlay(card));
@@ -1140,7 +1233,7 @@ public class PetService extends Service {
                         p.put("pet_id", petId);
                         p.put("card", pickedCard);
                         p.put("option_id", optionId);
-                        String raw = mod.callAttr("interactive_card_api", MemoryActivity.directory(PetService.this).getAbsolutePath(), "resolve", p.toString()).toString();
+                        String raw = mod.callAttr("interactive_card_api", petMemoryDir().getAbsolutePath(), "resolve", p.toString()).toString();
                         JSONObject res = new JSONObject(raw);
                         ui.post(() -> applyCardResult(res));
                     } catch (Throwable ignored) {}
@@ -1152,7 +1245,7 @@ public class PetService extends Service {
                     try {
                         PyObject mod = PythonBridge.module(PetService.this);
                         JSONObject p = new JSONObject().put("pet_id", petId).put("card", dismissedCard);
-                        mod.callAttr("interactive_card_api", MemoryActivity.directory(PetService.this).getAbsolutePath(), "dismiss", p.toString());
+                        mod.callAttr("interactive_card_api", petMemoryDir().getAbsolutePath(), "dismiss", p.toString());
                     } catch (Throwable ignored) {}
                 });
             }
@@ -1184,6 +1277,24 @@ public class PetService extends Service {
                 apPrefs.edit().putString("layers_json", layers.toString()).remove("item").apply();
                 if (pet != null) pet.appearance(Characters.appearance(this, petId));
             } catch (Throwable ignored) {}
+        } else if (act.startsWith("notebook_theme:")) {
+            String th = act.substring("notebook_theme:".length());
+            if (pet != null && !th.isEmpty()) {
+                pet.notebookTheme = th;
+                pet.invalidate();
+            }
+            if (worker != null && !th.isEmpty()) {
+                worker.post(() -> {
+                    try {
+                        PythonBridge.module(PetService.this).callAttr(
+                                "shop_api",
+                                petMemoryDir().getAbsolutePath(),
+                                "equip_theme",
+                                new JSONObject().put("theme", th).toString()
+                        );
+                    } catch (Throwable ignored) {}
+                });
+            }
         }
         String reply = res.optString("reply", "");
         if (!reply.isEmpty() && world != null) {
@@ -1197,6 +1308,7 @@ public class PetService extends Service {
         world.clearMessage();
         world.show(false);
         playing = true;
+        updateMotion();
         pet.setVisibility(View.INVISIBLE);
         if (buddyPet != null) buddyPet.setVisibility(View.INVISIBLE);
         try {
@@ -1210,6 +1322,7 @@ public class PetService extends Service {
                         pet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
                         if (buddyPet != null) buddyPet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
                         world.show(screenOn);
+                        updateMotion();
                         event("game_end");
                     }
                 }
@@ -1219,15 +1332,19 @@ public class PetService extends Service {
                 playing = false;
                 games.clearSlingshot();
                 pet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
+                if (buddyPet != null) buddyPet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
                 world.show(screenOn);
+                updateMotion();
                 return;
             }
             event("game_start");
         } catch (Exception e) {
             playing = false;
             games.clearSlingshot();
-            pet.setVisibility(View.VISIBLE);
+            pet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
+            if (buddyPet != null) buddyPet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
             world.show(screenOn);
+            updateMotion();
         }
     }
 
@@ -1235,7 +1352,6 @@ public class PetService extends Service {
         PendingIntent panel = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, PetService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent caressAct = PendingIntent.getService(this, 2, new Intent(this, PetService.class).setAction("caress_notif"), PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent jokeAct = PendingIntent.getService(this, 3, new Intent(this, PetService.class).setAction("joke_notif"), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent liveLock = PendingIntent.getActivity(this, 4, new Intent(this, LockScreenActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         boolean richLock = getSharedPreferences("pet", 0).getBoolean("lockscreen_notif", true);
         String title = Characters.name(this, petId) + " • " + emotion + " (" + Math.round(energy * 100) + "%)";
@@ -1282,6 +1398,7 @@ public class PetService extends Service {
         world.clearMessage();
         world.show(false);
         playing = true;
+        updateMotion();
         pet.setVisibility(View.INVISIBLE);
         if (buddyPet != null) buddyPet.setVisibility(View.INVISIBLE);
         try {
@@ -1294,6 +1411,7 @@ public class PetService extends Service {
                         pet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
                         if (buddyPet != null) buddyPet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
                         world.show(screenOn);
+                        updateMotion();
                         event("game_end");
                         if (caught > 0) world.message("Caça-Bugs: " + caught + " bugs (" + score + " pts)!", false, pos.x, pos.y, () -> {});
                     }
@@ -1305,8 +1423,10 @@ public class PetService extends Service {
         } catch (Exception e) {
             playing = false;
             games.clearBugHunt();
-            pet.setVisibility(View.VISIBLE);
+            pet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
+            if (buddyPet != null) buddyPet.setVisibility(screenOn ? View.VISIBLE : View.INVISIBLE);
             world.show(screenOn);
+            updateMotion();
         }
     }
 
@@ -1330,7 +1450,6 @@ public class PetService extends Service {
         buddyId = partnerId;
         float density = getResources().getDisplayMetrics().density;
         buddyPet = new PetView(this);
-        buddyPet.jorge = partnerId.equals("jorge");
         buddyPos = new WindowManager.LayoutParams((int) (132 * density), (int) (144 * density),
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
@@ -1356,8 +1475,8 @@ public class PetService extends Service {
                 try {
                     String def = Characters.definition(this, partnerId).toString();
                     JSONObject ap = Characters.appearance(this, partnerId);
-                    PyObject created = Python.getInstance().getModule("android_brain").get("AndroidBrain")
-                            .call(new java.io.File(getFilesDir(), "memory/" + partnerId).toString(), def);
+                    PyObject created = PythonBridge.module(this).get("AndroidBrain")
+                            .call(new java.io.File(getFilesDir(), "memory/" + partnerId).toString(), def, "android_low");
                     if (closed || !duoActive || gen != buddyGen) {
                         try { created.callAttr("close"); } catch (Throwable ignored) {}
                         return;
@@ -1379,7 +1498,7 @@ public class PetService extends Service {
 
     private void stepBuddy(float dt, float density, long now) {
         if (!duoActive || buddyPet == null || buddyPos == null || !buddyPet.isAttachedToWindow()) return;
-        Rect sc = ScreenBoundsHelper.usableBounds(this, wm);
+        Rect sc = usableBoundsCached();
         int minX = sc.left;
         int maxX = Math.max(minX, sc.right - buddyPos.width);
         int maxY = Math.max(sc.top, sc.bottom - buddyPos.height);
@@ -1408,6 +1527,16 @@ public class PetService extends Service {
     }
 
     private void stopDuo() {
+        PyObject oldBuddy = detachDuoUi();
+        if (oldBuddy != null && worker != null) {
+            worker.post(() -> {
+                try { oldBuddy.callAttr("save", true); } catch (Throwable ignored) {}
+                try { oldBuddy.callAttr("close"); } catch (Throwable ignored) {}
+            });
+        }
+    }
+
+    private PyObject detachDuoUi() {
         buddyGen++;
         duoActive = false;
         if (buddyPet != null) {
@@ -1417,32 +1546,38 @@ public class PetService extends Service {
         final PyObject oldBuddy = buddyBrain;
         buddyBrain = null;
         buddyId = null;
-        if (oldBuddy != null && worker != null) {
-            worker.post(() -> {
-                try { oldBuddy.callAttr("save", true); } catch (Throwable ignored) {}
-                try { oldBuddy.callAttr("close"); } catch (Throwable ignored) {}
-            });
-        }
+        return oldBuddy;
     }
 
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (DeviceRamGuard.shouldDowngradeOnTrim(level) && worker != null && !closed) {
-            worker.post(() -> {
-                PyObject cur = brain;
-                if (cur != null) {
-                    try { cur.callAttr("downgrade_ram_profile"); } catch (Throwable ignored) {}
-                }
-            });
+        if (DeviceRamGuard.shouldDowngradeOnTrim(level)) {
+            PetArt.clearCache();
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && duoActive) {
+                ui.post(this::stopDuo);
+            }
+            if (worker != null && !closed) {
+                worker.post(() -> {
+                    PyObject cur = brain;
+                    if (cur != null) {
+                        try { cur.callAttr("downgrade_ram_profile"); } catch (Throwable ignored) {}
+                    }
+                    PyObject curBuddy = buddyBrain;
+                    if (curBuddy != null) {
+                        try { curBuddy.callAttr("downgrade_ram_profile"); } catch (Throwable ignored) {}
+                    }
+                });
+            }
         }
     }
 
     @Override public void onDestroy() {
         if (instance == this) instance = null;
         closed = true;
+        tickGen++;
         running = false;
         games.closeAll();
-        stopDuo();
+        final PyObject oldBuddy = detachDuoUi();
         playing = false;
         ui.removeCallbacksAndMessages(null);
         storePosition();
@@ -1456,29 +1591,35 @@ public class PetService extends Service {
         if (motion != null) motion.stop();
         if (quickMenu != null) quickMenu.dismiss();
         if (interactiveCard != null) interactiveCard.dismiss(false);
-        if (memeOverlay != null) memeOverlay.dismiss(false);
+        if (memeOverlay != null) memeOverlay.close();
         if (voiceEngine != null) {
             voiceEngine.shutdown();
             voiceEngine = null;
         }
         if (world != null) world.close();
-        if (pet != null && pet.isAttachedToWindow()) {
+        if (pet != null) {
             try { wm.removeView(pet); } catch (IllegalArgumentException ignored) {}
         }
         if (worker != null) {
-            worker.removeCallbacks(tick);
+            worker.removeCallbacksAndMessages(null);
             worker.post(() -> {
+                if (oldBuddy != null) {
+                    try { oldBuddy.callAttr("save", true); } catch (Throwable ignored) {}
+                    try { oldBuddy.callAttr("close"); } catch (Throwable ignored) {}
+                }
                 save(true);
                 PyObject cur = brain;
                 brain = null;
                 if (cur != null) {
                     try { cur.callAttr("close"); } catch (Throwable ignored) {}
                 }
-                busy = false;
+                if (instance == null) busy = false;
+                PetWidgetProvider.refreshAll(PetService.this);
                 if (thread != null) thread.quitSafely();
             });
         } else {
-            busy = false;
+            if (instance == null) busy = false;
+            PetWidgetProvider.refreshAll(this);
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();

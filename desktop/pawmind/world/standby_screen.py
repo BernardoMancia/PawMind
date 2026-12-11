@@ -17,11 +17,23 @@ class StandbyScreenWindow(QWidget):
     closed = Signal()
     action_triggered = Signal(str)
 
-    def __init__(self, pet_name: str, aparencia=PADRAO, initial_quote: str = "", status_line: str = ""):
+    def __init__(
+        self,
+        pet_name: str,
+        aparencia=PADRAO,
+        initial_quote: str = "",
+        status_line: str = "",
+        pet_id: str | None = None,
+        hd_art: bool = False,
+        art_dir=None,
+    ):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.pet_name = pet_name
         self.aparencia = aparencia
+        self.pet_id = pet_id
+        self.hd_art = bool(hd_art)
+        self.art_dir = art_dir
         self.quote = initial_quote or f"{pet_name} está de plantão no Modo Descanso!"
         self.status_line = status_line
         self.emotion = "observando"
@@ -163,7 +175,20 @@ class StandbyScreenWindow(QWidget):
         p.rotate(angle)
         p.scale(2.1, 2.1)
         shape = dict(EYE_SHAPES.get(self.emotion, EYE_SHAPES["observando"]))
-        draw_face(p, shape, gaze=(0.0, 0.0), blink=1.0, emotion=self.emotion, carinho=caressing, aparencia=self.aparencia)
+        draw_face(
+            p,
+            shape,
+            gaze=(0.0, 0.0),
+            blink=1.0,
+            emotion=self.emotion,
+            carinho=caressing,
+            aparencia=self.aparencia,
+            pet_id=self.pet_id,
+            hd_art=self.hd_art,
+            art_dir=self.art_dir,
+            dancing=dancing,
+            now_t=now,
+        )
         p.restore()
 
         for x, y, _vx, _vy, age, life, col in self._particles:

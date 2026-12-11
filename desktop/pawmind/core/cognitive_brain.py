@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import copy
 import math
 import re
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -122,6 +124,7 @@ def _day_period(hour: int) -> str:
 
 class CognitiveBrain:
     def __init__(self, path: Path | None = None, pet_id: str = "palacio", raw: dict | None = None):
+        self._lock = threading.RLock()
         self.path = Path(path) if path is not None else None
         self.pet_id = str(pet_id or "palacio")
         base_traits = PET_DEFAULT_TRAITS.get(self.pet_id, {t: 50.0 for t in TRAIT_NAMES})
@@ -432,47 +435,50 @@ class CognitiveBrain:
             self.goal_stack.ensure_active_goals(traits=self.traits, owner_state=self.owner_model.state)
 
     def to_dict(self) -> dict:
-        return {
-            "version": 7,
-            "pet_id": self.pet_id,
-            "traits": {k: round(float(v), 2) for k, v in self.traits.items()},
-            "routine_grid": self.routine_grid,
-            "bandit": {k: {"n": round(float(v["n"]), 2), "mean": round(float(v["mean"]), 4)} for k, v in self.bandit.items()},
-            "tricks": self.tricks,
-            "owner_facts": self.owner_facts,
-            "sleep_consolidations": int(self.sleep_consolidations),
-            "evolution_cycles": int(self.evolution_cycles),
-            "age_minutes": round(float(self.age_minutes), 1),
-            "cognitive_xp": round(float(self.cognitive_xp), 2),
-            "recent_notes": self.recent_notes[-24:],
-            "media_memory": self.media_memory,
-            "life_memories": self.life_memories[-120:],
-            "learned_slang": self.learned_slang,
-            "habit_scores": {k: round(float(v), 2) for k, v in self.habit_scores.items()},
-            "transition_matrix": self.transition_matrix,
-            "contextual_bandit": self.contextual_bandit,
-            "concept_graph": self.concept_graph,
-            "attention_profile": self.attention_profile,
-            "anim_affinity": self.anim_affinity,
-            "poll_history": self.poll_history[-60:],
-            "working_memory": self.working_memory.to_dict(),
-            "goal_stack": self.goal_stack.to_dict(),
-            "owner_mental_model": self.owner_model.to_dict(),
-            "metacognition_state": self.metacognition.to_dict(),
-            "dream_journal": self.dream_engine.to_dict(),
-            "semantic_hierarchy": self.semantic_hierarchy.to_dict(),
-            "skill_tree": self.skill_tree.to_dict(),
-            "autobiography": self.autobiography.to_list(),
-            "homeostasis_plasticity": self.homeostasis_plasticity.to_dict(),
-            "forged_modules_count": int(self.forged_modules_count),
-            "vector_memories_count": int(self.vector_memories_count),
-            "updated_at": round(time.time(), 1),
-        }
+        with self._lock:
+            return {
+                "version": 7,
+                "pet_id": self.pet_id,
+                "traits": {k: round(float(v), 2) for k, v in self.traits.items()},
+                "routine_grid": copy.deepcopy(self.routine_grid),
+                "bandit": {k: {"n": round(float(v["n"]), 2), "mean": round(float(v["mean"]), 4)} for k, v in self.bandit.items()},
+                "tricks": copy.deepcopy(self.tricks),
+                "owner_facts": dict(self.owner_facts),
+                "sleep_consolidations": int(self.sleep_consolidations),
+                "evolution_cycles": int(self.evolution_cycles),
+                "age_minutes": round(float(self.age_minutes), 1),
+                "cognitive_xp": round(float(self.cognitive_xp), 2),
+                "recent_notes": list(self.recent_notes[-24:]),
+                "media_memory": copy.deepcopy(self.media_memory),
+                "life_memories": copy.deepcopy(self.life_memories[-120:]),
+                "learned_slang": dict(self.learned_slang),
+                "habit_scores": {k: round(float(v), 2) for k, v in self.habit_scores.items()},
+                "transition_matrix": copy.deepcopy(self.transition_matrix),
+                "contextual_bandit": copy.deepcopy(self.contextual_bandit),
+                "concept_graph": copy.deepcopy(self.concept_graph),
+                "attention_profile": copy.deepcopy(self.attention_profile),
+                "anim_affinity": copy.deepcopy(self.anim_affinity),
+                "poll_history": copy.deepcopy(self.poll_history[-60:]),
+                "working_memory": self.working_memory.to_dict(),
+                "goal_stack": self.goal_stack.to_dict(),
+                "owner_mental_model": self.owner_model.to_dict(),
+                "metacognition_state": self.metacognition.to_dict(),
+                "dream_journal": self.dream_engine.to_dict(),
+                "semantic_hierarchy": self.semantic_hierarchy.to_dict(),
+                "skill_tree": self.skill_tree.to_dict(),
+                "autobiography": self.autobiography.to_list(),
+                "homeostasis_plasticity": self.homeostasis_plasticity.to_dict(),
+                "forged_modules_count": int(self.forged_modules_count),
+                "vector_memories_count": int(self.vector_memories_count),
+                "updated_at": round(time.time(), 1),
+            }
 
     def save(self):
         if self.path is not None:
-            write_json(self.path, self.to_dict(), keep_backup=True)
-            self.dirty = False
+            with self._lock:
+                snap = self.to_dict()
+                self.dirty = False
+            write_json(self.path, snap, keep_backup=True)
 
     def load(self) -> bool:
         if self.path is None or not self.path.exists():
@@ -480,8 +486,9 @@ class CognitiveBrain:
         data = read_json(self.path, default=None)
         if not isinstance(data, dict):
             return False
-        self._load_dict(data)
-        self.dirty = False
+        with self._lock:
+            self._load_dict(data)
+            self.dirty = False
         return True
 
     def set_detected_owner_name(self, name: str):
@@ -958,38 +965,40 @@ class CognitiveBrain:
             self.record_life_memory("espiadinha", f"Espiei atrás de {app_name}")
 
     def periodic_evolve(self, neural_brain=None, elapsed_min: float = 10.0) -> dict:
-        self.evolution_cycles += 1
-        self.age_minutes += max(0.5, float(elapsed_min))
-        self.cognitive_xp += 3.5
-        dom_habit = self.dominant_habit()
-        habit_traits = {
-            "musical": "carinhoso",
-            "cacador_cursor": "caotico",
-            "observador": "nerd",
-            "timido_janelas": "filosofo",
-            "fofoqueiro_audio": "zueiro",
-            "cinefilo": "focado",
-        }
-        if dom_habit in habit_traits:
-            self.shift_trait(habit_traits[dom_habit], 0.35)
-        syn_info = {}
-        if neural_brain is not None and hasattr(neural_brain, "brain_stats"):
-            st = neural_brain.brain_stats()
-            syn_info = {"synapses": st.get("synapses", 0), "active_plastic": st.get("active_plastic", 0)}
-        self.recent_notes.append(
-            f"Evolução #{self.evolution_cycles}: QI {self.iq_score()} ({self.cognitive_stage()}) · DNA {self.personality_dna()}"
-        )
-        self.recent_notes = self.recent_notes[-24:]
-        self.dirty = True
+        with self._lock:
+            self.evolution_cycles += 1
+            self.age_minutes += max(0.5, float(elapsed_min))
+            self.cognitive_xp += 3.5
+            dom_habit = self.dominant_habit()
+            habit_traits = {
+                "musical": "carinhoso",
+                "cacador_cursor": "caotico",
+                "observador": "nerd",
+                "timido_janelas": "filosofo",
+                "fofoqueiro_audio": "zueiro",
+                "cinefilo": "focado",
+            }
+            if dom_habit in habit_traits:
+                self.shift_trait(habit_traits[dom_habit], 0.35)
+            syn_info = {}
+            if neural_brain is not None and hasattr(neural_brain, "brain_stats"):
+                st = neural_brain.brain_stats()
+                syn_info = {"synapses": st.get("synapses", 0), "active_plastic": st.get("active_plastic", 0)}
+            self.recent_notes.append(
+                f"Evolução #{self.evolution_cycles}: QI {self.iq_score()} ({self.cognitive_stage()}) · DNA {self.personality_dna()}"
+            )
+            self.recent_notes = self.recent_notes[-24:]
+            self.dirty = True
+            res = {
+                "evolution_cycles": self.evolution_cycles,
+                "age_minutes": round(self.age_minutes, 1),
+                "iq": self.iq_score(),
+                "stage": self.cognitive_stage(),
+                "dna": self.personality_dna(),
+                "synapses": syn_info,
+            }
         self.save()
-        return {
-            "evolution_cycles": self.evolution_cycles,
-            "age_minutes": round(self.age_minutes, 1),
-            "iq": self.iq_score(),
-            "stage": self.cognitive_stage(),
-            "dna": self.personality_dna(),
-            "synapses": syn_info,
-        }
+        return res
 
     def dominant_habit(self) -> str:
         return max(self.habit_scores.items(), key=lambda kv: kv[1])[0]
@@ -1178,107 +1187,117 @@ class CognitiveBrain:
         )
 
     def facts_prompt(self) -> str:
-        parts = []
-        owner = self.get_owner_name()
-        if owner:
-            parts.append(f"Nome do humano: {owner}")
-        if self.owner_facts:
-            items = [f"{k}={v}" for k, v in list(self.owner_facts.items())[:8]]
-            parts.append("Fatos sobre o humano: " + "; ".join(items))
-        top_c = [k for k, _w in self.top_concepts(6)]
-        if top_c:
-            parts.append("Assuntos de interesse aprendidos: " + ", ".join(top_c))
-        favs = self.favorite_tracks(3)
-        if favs:
-            m_txt = ", ".join(f"{r['title']}" + (f" ({r['artist']})" if r.get("artist") else "") for r in favs)
-            parts.append(f"Músicas favoritas juntos: {m_txt}")
-        slang = self.top_slang(4)
-        if slang:
-            parts.append("Expressões do humano: " + ", ".join(slang))
-        if self.life_memories:
-            mems = "; ".join(m["text"] for m in self.life_memories[-3:])
-            parts.append(f"Memórias recentes: {mems}")
-        wm_txt = self.working_memory.context_text(3)
-        if wm_txt:
-            parts.append(f"Memória de trabalho ativa: {wm_txt}")
-        parts.append(f"Estado percebido do humano (Teoria da Mente): {self.owner_model.describe_pt()} — tom sugerido: {self.owner_model.recommended_tone()}")
-        act_goal = self.goal_stack.active_goal()
-        if act_goal:
-            parts.append(f"Meta própria atual: {act_goal['title']}")
-        top_doms = self.semantic_hierarchy.top_domains(3)
-        if top_doms:
-            dom_txt = ", ".join(DOMAIN_LABELS.get(d, d) for d, _ in top_doms)
-            parts.append(f"Domínios de interesse: {dom_txt}")
-        latest_dream = self.dream_engine.latest_dream()
-        if latest_dream:
-            parts.append(f"Último sonho: {latest_dream['title']} — {latest_dream['story'][:90]}")
-        parts.append(f"Pensamento interno: {self.metacognition.inner_thought}")
-        parts.append(f"DNA único: {self.personality_dna()} (hábito principal: {self.dominant_habit()}, evoluções: {self.evolution_cycles})")
-        return ". ".join(parts) + "."
+        with self._lock:
+            parts = []
+            owner = self.get_owner_name()
+            if owner:
+                parts.append(f"Nome do humano: {owner}")
+            if self.owner_facts:
+                items = [f"{k}={v}" for k, v in list(self.owner_facts.items())[:8]]
+                parts.append("Fatos sobre o humano: " + "; ".join(items))
+            top_c = [k for k, _w in self.top_concepts(6)]
+            if top_c:
+                parts.append("Assuntos de interesse aprendidos: " + ", ".join(top_c))
+            favs = self.favorite_tracks(3)
+            if favs:
+                m_txt = ", ".join(f"{r['title']}" + (f" ({r['artist']})" if r.get("artist") else "") for r in favs)
+                parts.append(f"Músicas favoritas juntos: {m_txt}")
+            slang = self.top_slang(4)
+            if slang:
+                parts.append("Expressões do humano: " + ", ".join(slang))
+            if self.life_memories:
+                mems = "; ".join(m["text"] for m in self.life_memories[-3:])
+                parts.append(f"Memórias recentes: {mems}")
+            wm_txt = self.working_memory.context_text(3)
+            if wm_txt:
+                parts.append(f"Memória de trabalho ativa: {wm_txt}")
+            parts.append(f"Estado percebido do humano (Teoria da Mente): {self.owner_model.describe_pt()} — tom sugerido: {self.owner_model.recommended_tone()}")
+            act_goal = self.goal_stack.active_goal()
+            if act_goal:
+                parts.append(f"Meta própria atual: {act_goal['title']}")
+            top_doms = self.semantic_hierarchy.top_domains(3)
+            if top_doms:
+                dom_txt = ", ".join(DOMAIN_LABELS.get(d, d) for d, _ in top_doms)
+                parts.append(f"Domínios de interesse: {dom_txt}")
+            latest_dream = self.dream_engine.latest_dream()
+            if latest_dream:
+                parts.append(f"Último sonho: {latest_dream['title']} — {latest_dream['story'][:90]}")
+            parts.append(f"Pensamento interno: {self.metacognition.inner_thought}")
+            parts.append(f"DNA único: {self.personality_dna()} (hábito principal: {self.dominant_habit()}, evoluções: {self.evolution_cycles})")
+            return ". ".join(parts) + "."
 
     def consolidate_sleep(self, neural_brain=None, mood_label: str = "Calmo") -> dict:
-        self.sleep_consolidations += 1
-        self.cognitive_xp += 5.0
-        for s, rec in self.bandit.items():
-            if rec["n"] >= 3.0 and abs(rec["mean"]) >= 0.25:
-                rec["mean"] = max(-1.0, min(1.0, rec["mean"] * 1.06))
-            elif rec["n"] < 2.0:
-                rec["mean"] *= 0.85
-        pruned_nodes = []
-        for k, node in list(self.concept_graph.items()):
-            node["w"] = round(float(node.get("w", 0.0)) * 0.94, 3)
-            if node["w"] < 0.08:
-                pruned_nodes.append(k)
-        for k in pruned_nodes:
-            self.concept_graph.pop(k, None)
-        if self.concept_graph:
+        with self._lock:
+            self.sleep_consolidations += 1
+            self.cognitive_xp += 5.0
+            for s, rec in self.bandit.items():
+                if rec["n"] >= 3.0 and abs(rec["mean"]) >= 0.25:
+                    rec["mean"] = max(-1.0, min(1.0, rec["mean"] * 1.06))
+                elif rec["n"] < 2.0:
+                    rec["mean"] *= 0.85
+            pruned_nodes = []
+            for k, node in list(self.concept_graph.items()):
+                node["w"] = round(float(node.get("w", 0.0)) * 0.94, 3)
+                if node["w"] < 0.08:
+                    pruned_nodes.append(k)
+            for k in pruned_nodes:
+                self.concept_graph.pop(k, None)
+            if pruned_nodes:
+                pruned_set = set(pruned_nodes)
+                for node in self.concept_graph.values():
+                    edges = node.get("edges")
+                    if isinstance(edges, dict):
+                        for dead_k in list(edges.keys()):
+                            if dead_k in pruned_set:
+                                edges.pop(dead_k, None)
             self.semantic_hierarchy.rebuild(self.concept_graph)
-        syn_info = {}
-        mela_hz = 0.0
-        dream_hz = 0.0
-        if neural_brain is not None:
-            if hasattr(neural_brain, "brain_stats"):
-                st = neural_brain.brain_stats()
-                mela_hz = float(st.get("melatonin_hz", 0.0))
-                dream_hz = float(st.get("dream_gen_hz", 0.0))
-            if hasattr(neural_brain, "consolidate_synapses"):
-                syn_info = neural_brain.consolidate_synapses()
-        dream_entry = self.dream_engine.generate_dream(
-            owner_name=self.get_owner_name(),
-            concepts=[k for k, _ in self.top_concepts(6)],
-            life_memories=self.life_memories,
-            tracks=self.favorite_tracks(3),
-            working_mem=self.working_memory,
-            mood_label=mood_label,
-            melatonin_hz=mela_hz,
-            dream_hz=dream_hz,
-        )
-        self.observe_interaction("dream", reward=0.6)
-        self.skill_tree.gain("filosofo_onirico", 12)
-        ng = self.homeostasis_plasticity.step_growth(
-            experience_points=self.cognitive_xp,
-            consolidations=self.sleep_consolidations,
-            modules_active=self.forged_modules_count,
-        )
-        if neural_brain is not None and hasattr(neural_brain, "set_neurogenesis_factor"):
-            neural_brain.set_neurogenesis_factor(ng)
-        self.autobiography.record(
-            f"Sonho #{self.sleep_consolidations}: {dream_entry['title']}",
-            dream_entry["story"][:140],
-            emotion="inspirado",
-            tag="sonho",
-        )
-        self.record_life_memory("sonho", f"Sonhei '{dream_entry['title']}': {dream_entry['story'][:90]}")
-        self.recent_notes.append(f"Sono #{self.sleep_consolidations}: sonhou '{dream_entry['title']}' (QI {self.iq_score()})")
-        self.recent_notes = self.recent_notes[-24:]
+            syn_info = {}
+            mela_hz = 0.0
+            dream_hz = 0.0
+            if neural_brain is not None:
+                if hasattr(neural_brain, "brain_stats"):
+                    st = neural_brain.brain_stats()
+                    mela_hz = float(st.get("melatonin_hz", 0.0))
+                    dream_hz = float(st.get("dream_gen_hz", 0.0))
+                if hasattr(neural_brain, "consolidate_synapses"):
+                    syn_info = neural_brain.consolidate_synapses()
+            dream_entry = self.dream_engine.generate_dream(
+                owner_name=self.get_owner_name(),
+                concepts=[k for k, _ in self.top_concepts(6)],
+                life_memories=self.life_memories,
+                tracks=self.favorite_tracks(3),
+                working_mem=self.working_memory,
+                mood_label=mood_label,
+                melatonin_hz=mela_hz,
+                dream_hz=dream_hz,
+            )
+            self.observe_interaction("dream", reward=0.6)
+            self.skill_tree.gain("filosofo_onirico", 12)
+            ng = self.homeostasis_plasticity.step_growth(
+                experience_points=self.cognitive_xp,
+                consolidations=self.sleep_consolidations,
+                modules_active=self.forged_modules_count,
+            )
+            if neural_brain is not None and hasattr(neural_brain, "set_neurogenesis_factor"):
+                neural_brain.set_neurogenesis_factor(ng)
+            self.autobiography.record(
+                f"Sonho #{self.sleep_consolidations}: {dream_entry['title']}",
+                dream_entry["story"][:140],
+                emotion="inspirado",
+                tag="sonho",
+            )
+            self.record_life_memory("sonho", f"Sonhei '{dream_entry['title']}': {dream_entry['story'][:90]}")
+            self.recent_notes.append(f"Sono #{self.sleep_consolidations}: sonhou '{dream_entry['title']}' (QI {self.iq_score()})")
+            self.recent_notes = self.recent_notes[-24:]
+            res = {
+                "consolidations": self.sleep_consolidations,
+                "iq": self.iq_score(),
+                "stage": self.cognitive_stage(),
+                "synapses": syn_info,
+                "dream": dream_entry,
+            }
         self.save()
-        return {
-            "consolidations": self.sleep_consolidations,
-            "iq": self.iq_score(),
-            "stage": self.cognitive_stage(),
-            "synapses": syn_info,
-            "dream": dream_entry,
-        }
+        return res
 
     def iq_score(self) -> int:
         slots = len(self.routine_grid)
@@ -1340,69 +1359,70 @@ class CognitiveBrain:
         return f"{len(self.routine_grid)} faixas horárias mapeadas · foco principal: {top_cat}"
 
     def summary(self, neural_brain=None) -> dict:
-        pred_nxt, pred_conf = self.predict_next_activity(self._last_activity or "livre")
-        top_doms = [
-            {"id": d, "label": DOMAIN_LABELS.get(d, d), "score": sc}
-            for d, sc in self.semantic_hierarchy.top_domains(5)
-        ]
-        out = {
-            "version": 7,
-            "iq": self.iq_score(),
-            "iq_max": 600,
-            "stage": self.cognitive_stage(),
-            "dominant_trait": self.dominant_trait(),
-            "preferred_style": self.preferred_style(),
-            "traits": {k: round(v, 1) for k, v in self.traits.items()},
-            "skill_tree": self.skill_tree.to_dict(),
-            "autobiography": self.autobiography.recent(10),
-            "autobiography_count": len(self.autobiography.milestones),
-            "homeostasis_plasticity": self.homeostasis_plasticity.to_dict(),
-            "forged_modules_count": int(self.forged_modules_count),
-            "vector_memories_count": int(self.vector_memories_count),
-            "routine_slots": len(self.routine_grid),
-            "routine_summary": self.routine_summary(),
-            "tricks": dict(self.tricks),
-            "tricks_count": len(self.tricks),
-            "owner_facts": dict(self.owner_facts),
-            "owner_name": self.get_owner_name(),
-            "sleep_consolidations": self.sleep_consolidations,
-            "evolution_cycles": self.evolution_cycles,
-            "age_minutes": round(self.age_minutes, 1),
-            "dna": self.personality_dna(),
-            "dominant_habit": self.dominant_habit(),
-            "favorite_tracks": self.favorite_tracks(5),
-            "life_memories": list(self.life_memories[-12:]),
-            "learned_slang": self.top_slang(8),
-            "top_concepts": [k for k, _w in self.top_concepts(10)],
-            "concepts_count": len(self.concept_graph),
-            "markov_next": pred_nxt or "",
-            "markov_conf": pred_conf,
-            "last_surprise": self._last_surprise,
-            "attention_now": round(self.attention_receptivity(), 2),
-            "poll_count": len(self.poll_history),
-            "recent_polls": list(self.poll_history[-6:]),
-            "working_memory": self.working_memory.top_items(6),
-            "working_memory_load": self.working_memory.load_factor(),
-            "active_goals": self.goal_stack.active_goals(),
-            "active_goal": self.goal_stack.active_goal(),
-            "goals_completed": self.goal_stack.completed_count(),
-            "owner_model": self.owner_model.to_dict(),
-            "owner_state_label": OWNER_STATE_LABELS.get(self.owner_model.state, self.owner_model.state.title()),
-            "metacognition": self.metacognition.to_dict(),
-            "dream_journal": list(self.dream_engine.dreams[-8:]),
-            "latest_dream": self.dream_engine.latest_dream(),
-            "dreams_count": self.dream_engine.count(),
-            "semantic_hierarchy": self.semantic_hierarchy.to_dict(),
-            "top_domains": top_doms,
-            "media_counts": {
-                "music": int(self.media_memory.get("total_music_plays", 0)),
-                "videos": len(self.media_memory.get("videos") or {}),
-                "whatsapp": int(self.media_memory.get("whatsapp_audios", 0)),
-                "telegram": int(self.media_memory.get("telegram_audios", 0)),
-            },
-            "recent_notes": list(self.recent_notes[-10:]),
-            "bandit": {k: {"n": int(v["n"]), "mean": round(v["mean"], 2)} for k, v in self.bandit.items()},
-        }
+        with self._lock:
+            pred_nxt, pred_conf = self.predict_next_activity(self._last_activity or "livre")
+            top_doms = [
+                {"id": d, "label": DOMAIN_LABELS.get(d, d), "score": sc}
+                for d, sc in self.semantic_hierarchy.top_domains(5)
+            ]
+            out = {
+                "version": 7,
+                "iq": self.iq_score(),
+                "iq_max": 600,
+                "stage": self.cognitive_stage(),
+                "dominant_trait": self.dominant_trait(),
+                "preferred_style": self.preferred_style(),
+                "traits": {k: round(v, 1) for k, v in self.traits.items()},
+                "skill_tree": self.skill_tree.to_dict(),
+                "autobiography": self.autobiography.recent(10),
+                "autobiography_count": len(self.autobiography.milestones),
+                "homeostasis_plasticity": self.homeostasis_plasticity.to_dict(),
+                "forged_modules_count": int(self.forged_modules_count),
+                "vector_memories_count": int(self.vector_memories_count),
+                "routine_slots": len(self.routine_grid),
+                "routine_summary": self.routine_summary(),
+                "tricks": dict(self.tricks),
+                "tricks_count": len(self.tricks),
+                "owner_facts": dict(self.owner_facts),
+                "owner_name": self.get_owner_name(),
+                "sleep_consolidations": self.sleep_consolidations,
+                "evolution_cycles": self.evolution_cycles,
+                "age_minutes": round(self.age_minutes, 1),
+                "dna": self.personality_dna(),
+                "dominant_habit": self.dominant_habit(),
+                "favorite_tracks": self.favorite_tracks(5),
+                "life_memories": list(self.life_memories[-12:]),
+                "learned_slang": self.top_slang(8),
+                "top_concepts": [k for k, _w in self.top_concepts(10)],
+                "concepts_count": len(self.concept_graph),
+                "markov_next": pred_nxt or "",
+                "markov_conf": pred_conf,
+                "last_surprise": self._last_surprise,
+                "attention_now": round(self.attention_receptivity(), 2),
+                "poll_count": len(self.poll_history),
+                "recent_polls": list(self.poll_history[-6:]),
+                "working_memory": self.working_memory.top_items(6),
+                "working_memory_load": self.working_memory.load_factor(),
+                "active_goals": self.goal_stack.active_goals(),
+                "active_goal": self.goal_stack.active_goal(),
+                "goals_completed": self.goal_stack.completed_count(),
+                "owner_model": self.owner_model.to_dict(),
+                "owner_state_label": OWNER_STATE_LABELS.get(self.owner_model.state, self.owner_model.state.title()),
+                "metacognition": self.metacognition.to_dict(),
+                "dream_journal": list(self.dream_engine.dreams[-8:]),
+                "latest_dream": self.dream_engine.latest_dream(),
+                "dreams_count": self.dream_engine.count(),
+                "semantic_hierarchy": self.semantic_hierarchy.to_dict(),
+                "top_domains": top_doms,
+                "media_counts": {
+                    "music": int(self.media_memory.get("total_music_plays", 0)),
+                    "videos": len(self.media_memory.get("videos") or {}),
+                    "whatsapp": int(self.media_memory.get("whatsapp_audios", 0)),
+                    "telegram": int(self.media_memory.get("telegram_audios", 0)),
+                },
+                "recent_notes": list(self.recent_notes[-10:]),
+                "bandit": {k: {"n": int(v["n"]), "mean": round(v["mean"], 2)} for k, v in self.bandit.items()},
+            }
         if neural_brain is not None and hasattr(neural_brain, "brain_stats"):
             out["brain_stats"] = neural_brain.brain_stats()
         return out

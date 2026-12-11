@@ -9,14 +9,17 @@ SENSITIVE_KEYWORDS = (
     "private browsing", "navegação privada", "navegacao privada",
     "nubank", "itaú", "itau", "bradesco", "santander", "banco do brasil", "caixa econômica",
     "caixa economica", "banco inter", "btg", "c6 bank", "sicoob", "sicredi", "picpay",
-    "mercado pago", "mercadopago", "paypal", "wise", "revolut", "binance", "coinbase",
+    "mercado pago", "mercadopago", "paypal", "transferwise", "wise.com", "revolut", "binance", "coinbase",
     "metamask", "phantom wallet", "ledger live", "trezor", "internet banking", "home broker",
     "checkout", "pagamento", "cartão de crédito", "cartao de credito", "senha",
     "password", "sign in", "fazer login", "entrar na conta", "two-factor", "2fa",
     "recovery phrase", "seed phrase", "secret key", "api key",
 )
 
-_SENSITIVE_WORD_RE = re.compile(r"(?:\bpix\b|\btoken\b|(?<![a-z0-9_])\.env\b)", re.IGNORECASE)
+_SENSITIVE_WORD_RE = re.compile(
+    r"(?:\bpix\b|\bwise\s*[-–—|]|[-–—|]\s*wise\b|\b(?:auth|access|api|security|bearer|session|oauth|refresh|id)[_ -]?token\b|\btoken\s+(?:de\s+acesso|banc[aá]rio|seguran[cç]a)\b|(?<![a-z0-9_])\.env\b)",
+    re.IGNORECASE,
+)
 
 
 def is_sensitive_window(process_name: str, window_title: str, extra_blocked: tuple[str, ...] | list[str] = ()) -> bool:

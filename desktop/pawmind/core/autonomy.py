@@ -41,7 +41,19 @@ class AutonomyEngine:
         self.last_forge_at: float = 0.0
         self.last_meme_at: float = 0.0
         self.last_browser_at: float = 0.0
+        self.last_treat_at: float = -1e9
         self._recent_wardrobe_change: tuple[float, str, str] | None = None
+
+    def seed_clock(self, now_mono: float):
+        base = float(now_mono)
+        self.last_wardrobe_at = base - 120.0
+        self.last_anim_at = base - 30.0
+        self.last_card_at = base - 420.0
+        self.last_petos_at = base - 300.0
+        self.last_free_expr_at = base - 60.0
+        self.last_meme_at = base - 150.0
+        self.last_browser_at = base - 600.0
+        self.last_treat_at = base - 60.0
 
     def should_trigger_free_expression(
         self,
@@ -182,6 +194,7 @@ class AutonomyEngine:
                 if removable:
                     self.last_wardrobe_at = now_mono
                     return {"kind": "unequip_accessory", "item": removable[0], "reason": "declutter", "comment": ""}
+                continue
             self.last_wardrobe_at = now_mono
             self._recent_wardrobe_change = (now_mono, acc_id, ctx_key)
             return {"kind": "equip_accessory", "item": acc_id, "reason": "context_style", "comment": msg}
@@ -232,7 +245,8 @@ class AutonomyEngine:
         motors = motor_rates or {}
         pools = pool_rates or {}
 
-        if hunger >= 0.65 and treats_stock > 0 and not treat_locked:
+        if hunger >= 0.65 and treats_stock > 0 and not treat_locked and (now_mono - self.last_treat_at) >= 60.0:
+            self.last_treat_at = now_mono
             return {"kind": "eat_treat", "reason": "hungry_self_care"}
 
         if cognitive is not None and hasattr(cognitive, "pop_unshared_dream") and not at_desk and energy >= 0.45:
@@ -345,10 +359,5 @@ class AutonomyEngine:
                 self.last_petos_at = now_mono
                 app_choice = r.choice(("weather", "health", "studio", "markets"))
                 return {"kind": "petos_check", "app": app_choice, "reason": "autonomous_curiosity"}
-
-        if lvl == "full" and coins >= 60 and (now_mono - self.last_suggest_at) >= 1800.0 and receptivity >= 0.5:
-            if r.random() < 0.12:
-                self.last_suggest_at = now_mono
-                return {"kind": "shop_suggestion", "coins": coins, "reason": "friendly_hint"}
 
         return None

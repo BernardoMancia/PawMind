@@ -14,6 +14,11 @@ def default_runtime_dir() -> Path:
     return Path(local) / "PawMind" / "cuda_runtime"
 
 
+_DLL_DIRS_LOCK = threading.Lock()
+_ADDED_DLL_DIRS: set[str] = set()
+_DLL_HANDLES: list[object] = []
+
+
 def attach_runtime_paths(runtime_dir: Path | None = None) -> list[str]:
     added: list[str] = []
     candidates: list[Path] = []
@@ -21,25 +26,39 @@ def attach_runtime_paths(runtime_dir: Path | None = None) -> list[str]:
         candidates.append(Path(runtime_dir))
     candidates.append(default_runtime_dir())
     candidates.append(default_runtime_dir() / "site-packages")
-    for base in candidates:
-        if not base.is_dir():
-            continue
-        s = str(base)
-        if s not in sys.path:
-            sys.path.insert(0, s)
-            added.append(s)
-        for sub in (
-            base / "nvidia",
-            base / "cupy_backends",
-            base / "torch" / "lib",
-            base / "ctranslate2",
-        ):
-            if sub.is_dir() and hasattr(os, "add_dll_directory"):
-                for dll_dir in [sub] + [p for p in sub.rglob("bin") if p.is_dir()] + [p for p in sub.rglob("lib") if p.is_dir()]:
+    with _DLL_DIRS_LOCK:
+        for base in candidates:
+            if not base.is_dir():
+                continue
+            s = str(base)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+                added.append(s)
+            if not hasattr(os, "add_dll_directory"):
+                continue
+            for sub in (
+                base / "nvidia",
+                base / "cupy_backends",
+                base / "torch" / "lib",
+                base / "ctranslate2",
+            ):
+                if not sub.is_dir():
+                    continue
+                sub_key = str(sub.resolve())
+                if sub_key in _ADDED_DLL_DIRS:
+                    continue
+                dirs_to_add = [sub] + [p for p in sub.rglob("bin") if p.is_dir()] + [p for p in sub.rglob("lib") if p.is_dir()]
+                for dll_dir in dirs_to_add:
+                    dk = str(dll_dir.resolve())
+                    if dk in _ADDED_DLL_DIRS:
+                        continue
                     try:
-                        os.add_dll_directory(str(dll_dir))
+                        h = os.add_dll_directory(dk)
+                        _ADDED_DLL_DIRS.add(dk)
+                        _DLL_HANDLES.append(h)
                     except Exception:
                         pass
+                _ADDED_DLL_DIRS.add(sub_key)
     return added
 
 
@@ -58,6 +77,7 @@ class _NvmlUtilization(ctypes.Structure):
     ]
 
 
+_NVML_LOCK = threading.Lock()
 _NVML_LIB = None
 _NVML_INITED = False
 _SMI_CACHE_LOCK = threading.Lock()
@@ -67,36 +87,37 @@ _SMI_CACHE_VAL: dict | None = None
 
 def _get_nvml():
     global _NVML_LIB, _NVML_INITED
-    if _NVML_LIB is not None:
-        return _NVML_LIB if _NVML_INITED else None
-    if os.name != "nt":
-        return None
-    search = [
-        Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvml.dll",
-        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI" / "nvml.dll",
-    ]
-    lib = None
-    for p in search:
-        if p.is_file():
+    with _NVML_LOCK:
+        if _NVML_LIB is not None:
+            return _NVML_LIB if _NVML_INITED else None
+        if os.name != "nt":
+            return None
+        search = [
+            Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvml.dll",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI" / "nvml.dll",
+        ]
+        lib = None
+        for p in search:
+            if p.is_file():
+                try:
+                    lib = ctypes.WinDLL(str(p))
+                    break
+                except Exception:
+                    lib = None
+        if lib is None:
             try:
-                lib = ctypes.WinDLL(str(p))
-                break
+                lib = ctypes.WinDLL("nvml.dll")
             except Exception:
                 lib = None
-    if lib is None:
+        _NVML_LIB = lib
+        if lib is None:
+            return None
         try:
-            lib = ctypes.WinDLL("nvml.dll")
+            rc = lib.nvmlInit_v2()
+            _NVML_INITED = rc == 0
         except Exception:
-            lib = None
-    _NVML_LIB = lib
-    if lib is None:
-        return None
-    try:
-        rc = lib.nvmlInit_v2()
-        _NVML_INITED = rc == 0
-    except Exception:
-        _NVML_INITED = False
-    return lib if _NVML_INITED else None
+            _NVML_INITED = False
+        return lib if _NVML_INITED else None
 
 
 def query_gpu_telemetry() -> dict:
@@ -116,22 +137,23 @@ def query_gpu_telemetry() -> dict:
             handle = ctypes.c_void_p()
             if nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)) == 0:
                 name_buf = ctypes.create_string_buffer(96)
-                nvml.nvmlDeviceGetName(handle, name_buf, 96)
+                rc_n = nvml.nvmlDeviceGetName(handle, name_buf, 96)
                 mem = _NvmlMemory()
-                nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem))
-                util = _NvmlUtilization()
-                rc_u = nvml.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(util))
-                mb = 1024.0 * 1024.0
-                return {
-                    "available": True,
-                    "name": name_buf.value.decode("utf-8", errors="replace").strip(),
-                    "total_mb": round(mem.total / mb, 1),
-                    "used_mb": round(mem.used / mb, 1),
-                    "free_mb": round(mem.free / mb, 1),
-                    "gpu_util_pct": float(util.gpu) if rc_u == 0 else 0.0,
-                    "mem_util_pct": float(util.memory) if rc_u == 0 else 0.0,
-                    "source": "nvml",
-                }
+                rc_m = nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem))
+                if rc_m == 0 and mem.total > 0:
+                    util = _NvmlUtilization()
+                    rc_u = nvml.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(util))
+                    mb = 1024.0 * 1024.0
+                    return {
+                        "available": True,
+                        "name": name_buf.value.decode("utf-8", errors="replace").strip() if rc_n == 0 else "NVIDIA GPU",
+                        "total_mb": round(mem.total / mb, 1),
+                        "used_mb": round(mem.used / mb, 1),
+                        "free_mb": round(mem.free / mb, 1),
+                        "gpu_util_pct": float(util.gpu) if rc_u == 0 else 0.0,
+                        "mem_util_pct": float(util.memory) if rc_u == 0 else 0.0,
+                        "source": "nvml",
+                    }
         except Exception:
             pass
     now_m = time.monotonic()
@@ -151,14 +173,24 @@ def query_gpu_telemetry() -> dict:
         if res.returncode == 0 and res.stdout.strip():
             parts = [p.strip() for p in res.stdout.strip().splitlines()[0].split(",")]
             if len(parts) >= 5:
+                def _fnum(raw: str) -> float:
+                    try:
+                        v = float(raw)
+                        return v if v == v and v >= 0.0 else 0.0
+                    except Exception:
+                        return 0.0
+                tot = _fnum(parts[1])
+                used = _fnum(parts[2])
+                free = _fnum(parts[3])
+                gutil = _fnum(parts[4])
                 result = {
                     "available": True,
                     "name": parts[0],
-                    "total_mb": float(parts[1]),
-                    "used_mb": float(parts[2]),
-                    "free_mb": float(parts[3]),
-                    "gpu_util_pct": float(parts[4]),
-                    "mem_util_pct": round(float(parts[2]) / max(1.0, float(parts[1])) * 100.0, 1),
+                    "total_mb": tot,
+                    "used_mb": used,
+                    "free_mb": free,
+                    "gpu_util_pct": gutil,
+                    "mem_util_pct": round(used / max(1.0, tot) * 100.0, 1),
                     "source": "nvidia-smi",
                 }
     except Exception:

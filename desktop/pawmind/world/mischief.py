@@ -43,7 +43,7 @@ class MischiefEngine(QObject):
             trabalho = perms["memes"] and bool(config.list_images(self.paths.memes_trabalho))
             return ["meme_trabalho", "nada"] if trabalho else []
         memes = perms["memes"] and config.meme_for(self.paths.memes, emotion) is not None
-        notes = perms["bilhetes"] and bool(self.notes.lines or self.notes.pick())
+        notes = perms["bilhetes"] and self.notes.has_lines()
         if emotion == "bravo":
             options = ((["meme_canto", "meme"] if memes else []) + (["bilhete_canto"] if notes else []))
             return options + ["nada"] if options else []

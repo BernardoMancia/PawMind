@@ -183,7 +183,7 @@ class HideBehindController:
         dt: float = 0.016,
         infos=None,
     ) -> dict | None:
-        if body.held or blocked or flying or not allow_hide:
+        if body.held or blocked or flying or (not allow_hide and not self.manual):
             if self.hidden:
                 return self.exit_hide(now, pet_hwnd, body, hop=False)
             self.ensure_front(now, pet_hwnd, force=False, exclude_hwnds=exclude_hwnds)

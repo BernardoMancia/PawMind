@@ -69,47 +69,45 @@ def main():
         if not instance_guard.try_acquire():
             return 0
 
-    paths = Paths()
-    log_module.setup(paths.log)
-    _install_excepthook()
-    app.setWindowIcon(_app_window_icon(paths))
-
-    store = SettingsStore(paths)
-    perms = dict(store.perms)
-    if not args.direto and not args.screensaver:
-        first_time = not paths.permissions.exists()
-        if first_time:
-            pet_nome = config.load_pet(paths, config.escolher_pet(paths, perms["pet"]))["nome"]
-            if Onboarding(pet_nome).exec() != QDialog.Accepted:
-                return 0
-        pending = dict(perms)
-        dialog = SettingsDialog(pending, paths, first_run=True)
-        dialog.changed.connect(lambda upd: pending.update(upd))
-        apagado = []
-
-        def apagar_tudo():
-            import shutil
-            shutil.rmtree(paths.memory, ignore_errors=False, onerror=lambda *_: None)
-            apagado.append(True)
-            dialog.reject()
-
-        dialog.wipe_all.connect(apagar_tudo)
-        if dialog.exec() != QDialog.Accepted or apagado:
-            if instance_guard is not None:
-                instance_guard.release()
-            return 0
-        store.update(pending)
-        if store.perms.get("iniciar_windows"):
-            set_autostart(True)
-
-    pet_app = PawMindApp(store, paths)
-    if instance_guard is not None:
-        instance_guard.set_activate_callback(pet_app.bring_to_front)
-    if args.screensaver:
-        QTimer.singleShot(150, pet_app.open_standby)
-    if args.sair_em > 0:
-        QTimer.singleShot(int(args.sair_em * 1000), pet_app.quit)
     try:
+        paths = Paths()
+        log_module.setup(paths.log)
+        _install_excepthook()
+        app.setWindowIcon(_app_window_icon(paths))
+
+        store = SettingsStore(paths)
+        perms = dict(store.perms)
+        if not args.direto and not args.screensaver:
+            first_time = not paths.permissions.exists()
+            if first_time:
+                pet_nome = config.load_pet(paths, config.escolher_pet(paths, perms["pet"]))["nome"]
+                if Onboarding(pet_nome).exec() != QDialog.Accepted:
+                    return 0
+            pending = dict(perms)
+            dialog = SettingsDialog(pending, paths, first_run=True)
+            dialog.changed.connect(lambda upd: pending.update(upd))
+            apagado = []
+
+            def apagar_tudo():
+                import shutil
+                shutil.rmtree(paths.memory, ignore_errors=False, onerror=lambda *_: None)
+                apagado.append(True)
+                dialog.reject()
+
+            dialog.wipe_all.connect(apagar_tudo)
+            if dialog.exec() != QDialog.Accepted or apagado:
+                return 0
+            store.update(pending)
+            if store.perms.get("iniciar_windows"):
+                set_autostart(True)
+
+        pet_app = PawMindApp(store, paths)
+        if instance_guard is not None:
+            instance_guard.set_activate_callback(pet_app.bring_to_front)
+        if args.screensaver:
+            QTimer.singleShot(150, pet_app.open_standby)
+        if args.sair_em > 0:
+            QTimer.singleShot(int(args.sair_em * 1000), pet_app.quit)
         return app.exec()
     finally:
         if instance_guard is not None:

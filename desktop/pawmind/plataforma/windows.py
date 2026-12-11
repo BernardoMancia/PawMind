@@ -35,17 +35,28 @@ _SHELL32 = ctypes.WinDLL("shell32", use_last_error=True)
 _SHELL32.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
 _SHELL32.SHQueryUserNotificationState.restype = ctypes.c_long
 
+_KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_KERNEL32.GetTickCount.argtypes = []
+_KERNEL32.GetTickCount.restype = wintypes.DWORD
+_KERNEL32.GetCurrentThreadId.argtypes = []
+_KERNEL32.GetCurrentThreadId.restype = wintypes.DWORD
+
 _PID_CACHE: dict[int, tuple[float, str]] = {}
 _PID_CACHE_LOCK = threading.Lock()
 _PROC_LIST_CACHE: tuple[float, tuple[str, ...]] = (0.0, ())
+_PROC_LIST_LOCK = threading.Lock()
+_HOTKEY_LOCK = threading.Lock()
 _HOTKEY_TID: int | None = None
+_HOTKEY_THREAD: threading.Thread | None = None
 
 
 def processos_ativos_nomes(ttl: float = 5.0) -> tuple[str, ...]:
     global _PROC_LIST_CACHE
     now = time.monotonic()
-    if now - _PROC_LIST_CACHE[0] < max(1.0, float(ttl)) and _PROC_LIST_CACHE[1]:
-        return _PROC_LIST_CACHE[1]
+    with _PROC_LIST_LOCK:
+        cached_ts, cached_res = _PROC_LIST_CACHE
+    if now - cached_ts < max(1.0, float(ttl)) and cached_res:
+        return cached_res
     found: set[str] = set()
     try:
         for p in psutil.process_iter(["name"]):
@@ -55,7 +66,8 @@ def processos_ativos_nomes(ttl: float = 5.0) -> tuple[str, ...]:
     except Exception:
         pass
     res = tuple(sorted(found))
-    _PROC_LIST_CACHE = (now, res)
+    with _PROC_LIST_LOCK:
+        _PROC_LIST_CACHE = (now, res)
     return res
 
 
@@ -68,7 +80,7 @@ def ocioso_segundos():
     info.cbSize = ctypes.sizeof(LASTINPUTINFO)
     if not _USER32.GetLastInputInfo(ctypes.byref(info)):
         return 0.0
-    now = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+    now = _KERNEL32.GetTickCount() & 0xFFFFFFFF
     return ((now - info.dwTime) & 0xFFFFFFFF) / 1000.0
 
 
@@ -255,41 +267,58 @@ def sem_foco_nativo(janela_id):
 
 
 def iniciar_atalho(callback):
+    global _HOTKEY_THREAD
+    parar_atalho()
     pronto = threading.Event()
     resultado = {"ok": False}
 
     def laco():
         global _HOTKEY_TID
-        user32 = ctypes.windll.user32
-        _HOTKEY_TID = ctypes.windll.kernel32.GetCurrentThreadId()
-        resultado["ok"] = bool(user32.RegisterHotKey(
+        tid = int(_KERNEL32.GetCurrentThreadId())
+        with _HOTKEY_LOCK:
+            _HOTKEY_TID = tid
+        resultado["ok"] = bool(_USER32.RegisterHotKey(
             None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, ord("B")
         ))
         pronto.set()
         if not resultado["ok"]:
+            with _HOTKEY_LOCK:
+                if _HOTKEY_TID == tid:
+                    _HOTKEY_TID = None
             log("[pânico] não deu para registrar o atalho (outro programa usa?)")
             return
         try:
             msg = wintypes.MSG()
-            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            while _USER32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
                     callback()
         finally:
             try:
-                user32.UnregisterHotKey(None, HOTKEY_ID)
+                _USER32.UnregisterHotKey(None, HOTKEY_ID)
             except Exception:
                 pass
-            _HOTKEY_TID = None
+            with _HOTKEY_LOCK:
+                if _HOTKEY_TID == tid:
+                    _HOTKEY_TID = None
 
-    threading.Thread(target=laco, name="PawMindHotkey", daemon=True).start()
+    t = threading.Thread(target=laco, name="PawMindHotkey", daemon=True)
+    with _HOTKEY_LOCK:
+        _HOTKEY_THREAD = t
+    t.start()
     pronto.wait(2.0)
     return resultado["ok"]
 
 
 def parar_atalho():
-    tid = _HOTKEY_TID
+    global _HOTKEY_THREAD
+    with _HOTKEY_LOCK:
+        tid = _HOTKEY_TID
+        t = _HOTKEY_THREAD
+        _HOTKEY_THREAD = None
     if tid is not None:
         try:
             _USER32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
         except Exception:
             pass
+    if t is not None and t.is_alive() and threading.current_thread() is not t:
+        t.join(timeout=0.5)

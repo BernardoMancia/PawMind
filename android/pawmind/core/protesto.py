@@ -86,8 +86,12 @@ class Protesto:
             rate = 0.0
         if not math.isfinite(self.grievance):
             self.grievance = 0.0
-        g_up = max(1e-3, float(prof.get("grievance_up", 1800.0)))
-        g_down = max(1e-3, float(prof.get("grievance_down", 1800.0)))
+        if self.kind == "tristeza":
+            g_up = max(1e-3, float(prof.get("sad_up", prof.get("grievance_up", 1800.0))))
+            g_down = max(1e-3, float(prof.get("sad_down", prof.get("grievance_down", 1800.0))))
+        else:
+            g_up = max(1e-3, float(prof.get("grievance_up", 1800.0)))
+            g_down = max(1e-3, float(prof.get("grievance_down", 1800.0)))
         self.grievance += dt * (rate / g_up - 1.0 / g_down)
         if caressing:
             self.grievance -= CARESS_RELIEF * dt
@@ -98,7 +102,7 @@ class Protesto:
 
         old = self.stage
         new = old
-        up = prof.get("stage_up", STAGE_UP)
+        up = prof.get("sad_stage_up", prof.get("stage_up", STAGE_UP)) if self.kind == "tristeza" else prof.get("stage_up", STAGE_UP)
         hyst = prof.get("stage_hyst", HYSTERESIS)
         top = MAX_STAGE[self.kind]
         while new < top and self.grievance >= up[new]:

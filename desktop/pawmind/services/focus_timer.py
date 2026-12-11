@@ -27,6 +27,21 @@ class FocusTimerService(QObject):
         self._timer.start(1000)
         self.ticked.emit(self.remaining)
 
+    def resume(self):
+        if self.remaining <= 0:
+            return
+        self.running = True
+        self.last_completed = False
+        self._timer.start(1000)
+        self.ticked.emit(self.remaining)
+
+    def reset(self):
+        self.running = False
+        self.remaining = 0
+        self.last_completed = False
+        self._timer.stop()
+        self.ticked.emit(0)
+
     def stop(self):
         self.running = False
         self._timer.stop()
@@ -36,6 +51,9 @@ class FocusTimerService(QObject):
         if self.running:
             self.stop()
             return False
+        if self.remaining > 0 and not self.last_completed:
+            self.resume()
+            return True
         self.start(minutes)
         return True
 

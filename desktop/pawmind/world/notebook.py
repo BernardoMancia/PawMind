@@ -1,4 +1,4 @@
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QLinearGradient, QPainter, QPen, QPixmap
 from ..core.pet_computer import PETOS_APPS
 from ..core.shop import NOTEBOOK_THEMES
@@ -10,7 +10,8 @@ MARGEM_TELA = 24
 
 
 def _default_position(size):
-    screen = QGuiApplication.primaryScreen().availableGeometry()
+    scr = QGuiApplication.primaryScreen()
+    screen = scr.availableGeometry() if scr is not None else QRect(0, 0, 1280, 720)
     return (screen.right() - size[0] - MARGEM_TELA, screen.bottom() - size[1] - MARGEM_TELA)
 
 

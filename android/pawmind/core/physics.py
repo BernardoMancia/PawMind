@@ -147,18 +147,23 @@ class Body:
 
         if self.x - ex < left:
             self.x = left + ex
-            self.impacts.append(abs(self.vx))
+            if self.vx < 0:
+                self.impacts.append(abs(self.vx))
             self.vx = abs(self.vx) * RESTITUTION
             self.omega += max(-90.0, min(90.0, self.vy * 0.06))
         elif self.x + ex > right:
             self.x = right - ex
-            self.impacts.append(abs(self.vx))
+            if self.vx > 0:
+                self.impacts.append(abs(self.vx))
             self.vx = -abs(self.vx) * RESTITUTION
             self.omega -= max(-90.0, min(90.0, self.vy * 0.06))
         if self.y - ey < top:
             self.y = top + ey
-            self.impacts.append(abs(self.vy))
+            if self.vy < 0:
+                self.impacts.append(abs(self.vy))
             self.vy = abs(self.vy) * RESTITUTION
+        if len(self.impacts) > 32:
+            self.impacts = self.impacts[-32:]
 
         if self.grounded:
             surface = bottom

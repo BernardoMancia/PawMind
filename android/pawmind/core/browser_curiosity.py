@@ -172,11 +172,130 @@ def build_safe_search_url(query: str, engine: str = "google") -> str:
     return url
 
 
+_EXACT_GAME_STEMS: frozenset[str] = frozenset({
+    "valorant",
+    "valorant-win64-shipping",
+    "cs2",
+    "csgo",
+    "dota2",
+    "fortniteclient-win64-shipping",
+    "minecraft",
+    "minecraftlauncher",
+    "robloxplayerbeta",
+    "genshinimpact",
+    "starrail",
+    "zenlesszonezero",
+    "cyberpunk2077",
+    "eldenring",
+    "gta5",
+    "gtav",
+    "fivem",
+    "rdr2",
+    "bg3",
+    "bg3_dx11",
+    "helldivers2",
+    "palworld",
+    "terraria",
+    "stardew valley",
+    "hollow_knight",
+    "celeste",
+    "hades",
+    "hades2",
+    "overwatch",
+    "r5apex",
+    "cod",
+    "warzone",
+    "destiny2",
+    "warframe",
+    "ffxiv",
+    "ffxiv_dx11",
+    "wow",
+    "wowclassic",
+    "rocketleague",
+    "forzahorizon5",
+    "beamng.drive",
+    "eurotrucks2",
+    "amtrucks",
+    "ats",
+    "factorio",
+    "rimworld",
+    "witcher3",
+    "skyrimse",
+    "skyrim",
+    "starfield",
+    "re4",
+    "mk1",
+    "mk12",
+    "osu!",
+    "retroarch",
+    "dolphin",
+    "pcsx2",
+    "rpcs3",
+    "yuzu",
+    "ryujinx",
+    "cemu",
+    "ppssppwindows",
+    "ppssppwindows64",
+    "brawlhalla",
+    "phasmophobia",
+    "deadbydaylight",
+    "fallguys_client_game",
+})
+
+_SUBSTRING_GAME_HINTS: tuple[str, ...] = (
+    "valorant",
+    "riotclient",
+    "league of legends",
+    "leagueclient",
+    "fortnite",
+    "epicgameslauncher",
+    "minecraft",
+    "robloxplayer",
+    "genshinimpact",
+    "zenlesszonezero",
+    "cyberpunk2077",
+    "eldenring",
+    "baldur",
+    "helldivers",
+    "palworld",
+    "stardew valley",
+    "hollow_knight",
+    "overwatch",
+    "warzone",
+    "destiny2",
+    "warframe",
+    "diablo",
+    "pathofexile",
+    "rocketleague",
+    "forzahorizon",
+    "eurotrucks2",
+    "ts4_",
+    "satisfactory",
+    "civilization",
+    "fallout4",
+    "monsterhunter",
+    "residentevil",
+    "silenthill",
+    "deadbydaylight",
+    "phasmophobia",
+    "lethal company",
+    "among us",
+    "streetfighter",
+    "tekken",
+    "win64-shipping",
+    "win32-shipping",
+)
+
+
 def is_game_process_name(proc_name: str) -> bool:
     low = str(proc_name or "").strip().lower()
     if not low:
         return False
-    return any(hint in low for hint in GAME_PROCESS_HINTS)
+    base = low.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
+    stem = base[:-4] if base.endswith(".exe") else base
+    if stem in _EXACT_GAME_STEMS or base in _EXACT_GAME_STEMS:
+        return True
+    return any(hint in stem for hint in _SUBSTRING_GAME_HINTS)
 
 
 def is_game_running(
@@ -274,11 +393,18 @@ class BrowserCuriosityEngine:
             if len(clean) >= 4:
                 pool.append((f"curiosidades sobre {clean}", "google", f"Lembrei de {clean} e fiquei curioso pra pesquisar!"))
 
-        if self_identity is not None and hasattr(self_identity, "top_likes"):
+        if self_identity is not None:
             try:
-                likes = list(self_identity.top_likes(3) or ())
+                likes = []
+                if hasattr(self_identity, "favorites"):
+                    likes = list(self_identity.favorites(top_n=3) or ())
+                elif hasattr(self_identity, "top_likes"):
+                    likes = list(self_identity.top_likes(3) or ())
                 for item in likes:
-                    label = str(item[0] if isinstance(item, (list, tuple)) else item).strip()
+                    if isinstance(item, (list, tuple)):
+                        label = str(item[1] if len(item) >= 3 else item[0]).strip()
+                    else:
+                        label = str(item).strip()
                     if len(label) >= 3 and not label.startswith(("acc:", "topic:")):
                         pool.append((f"curiosidades legais sobre {label}", "google", f"Como eu curto {label}, fui dar uma espiada no navegador!"))
             except Exception:

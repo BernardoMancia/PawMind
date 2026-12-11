@@ -92,6 +92,8 @@ class PetWindow(QWidget):
         self._last_anim_t = time.monotonic()
         self._walk_phase = 0.0
         self._walk_blend = 0.0
+        self._tail_phase = 0.0
+        self._tail_speed = 3.2
         self._last_dance_note_t = 0.0
         self._last_music_note_t = 0.0
         self._last_pos = None
@@ -306,6 +308,34 @@ class PetWindow(QWidget):
         if can_walk and abs(self.body.vx) > 3.0:
             self._walk_phase += max(35.0, abs(self.body.vx)) * dt * 0.068
 
+        want_tail_spd = 3.2
+        if st.emotion == "dormindo":
+            want_tail_spd = 1.2
+        elif self.jetpack_thrust > 0.05:
+            want_tail_spd = 9.0
+        elif self.body.held:
+            want_tail_spd = 7.5
+        elif now < self._dance_until:
+            want_tail_spd = 11.0
+        elif self._walk_blend > 0.02:
+            wspd = min(1.0, abs(self.body.vx) / 175.0) * self._walk_blend
+            want_tail_spd = 3.2 + (5.2 + 2.6 * wspd) * self._walk_blend
+        if self.audio_dance_enabled and (self._audio_groove >= 0.12 or self._audio_beat >= 0.16) and self.body.grounded and st.emotion != "dormindo":
+            g_int = min(1.0, max(self._audio_groove, self._audio_beat * 0.85))
+            want_tail_spd = max(want_tail_spd, 7.5 + 4.0 * g_int)
+        if st.feliz_fechado():
+            want_tail_spd = max(want_tail_spd, 10.5)
+        elif st.emotion in ("feliz", "empolgado", "apaixonado", "orgulhoso", "inspirado"):
+            want_tail_spd = max(want_tail_spd, 7.2)
+        elif st.emotion in ("triste", "envergonhado"):
+            want_tail_spd = 1.5
+        elif st.emotion == "bravo":
+            want_tail_spd = 9.0
+        elif st.emotion == "assustado":
+            want_tail_spd = 14.0
+        self._tail_speed += (want_tail_spd - self._tail_speed) * min(1.0, dt * 8.0)
+        self._tail_phase = (self._tail_phase + dt * self._tail_speed) % (math.tau * 100.0)
+
         if self.body.held:
             vx = self._velocity()[0]
             sway = max(-35.0, min(35.0, -vx * 0.03))
@@ -506,6 +536,7 @@ class PetWindow(QWidget):
                 else 0.0
             ),
             now_t=now_t,
+            tail_phase=self._tail_phase,
         )
         if self.day_night_enabled:
             hour = time.localtime().tm_hour

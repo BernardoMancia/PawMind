@@ -42,7 +42,7 @@ final class BrickGameOverlay {
     boolean touch(MotionEvent event){if(board==null)return true;int[] origin=new int[2];board.getLocationOnScreen(origin);return board.input(event,event.getRawX()-origin[0],event.getRawY()-origin[1]);}
     void screen(boolean on){screenOn=on;if(model!=null)model.pause();ui.removeCallbacks(loop);if(root!=null)root.setVisibility(on?View.VISIBLE:View.INVISIBLE);previous=SystemClock.uptimeMillis();if(on&&isShowing())ui.post(loop);updateControls();}
     void resized(){if(model!=null)model.pause();if(root!=null)root.requestLayout();}
-    void close(){if(closed)return;closed=true;saveBest();ui.removeCallbacksAndMessages(null);View old=root;root=null;if(old!=null&&old.isAttachedToWindow())wm.removeView(old);pet.setScaleX(1);pet.setScaleY(1);pet.bodyAngle=0;particles.clear();onClose.run();}
+    void close(){if(closed)return;closed=true;saveBest();ui.removeCallbacksAndMessages(null);View old=root;root=null;if(old!=null){try{wm.removeView(old);}catch(RuntimeException ignored){}}pet.setScaleX(1);pet.setScaleY(1);pet.bodyAngle=0;particles.clear();onClose.run();}
     private static class Particle {float x,y,vx,vy,life=.7f;final int color;Particle(float a,float b,float c,float d,int tint){x=a;y=b;vx=c;vy=d;color=tint;}}
     final class GameView extends View {
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);private int pointer=-1;

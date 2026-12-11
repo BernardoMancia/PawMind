@@ -209,6 +209,9 @@ class EmotionDebugDialog(QDialog):
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
+        self._copy_timer = QTimer(self)
+        self._copy_timer.setSingleShot(True)
+        self._copy_timer.timeout.connect(lambda: self.btn_copy.setText("Copiar Diagnóstico"))
         self._apply_theme()
         self.refresh()
 
@@ -245,7 +248,7 @@ class EmotionDebugDialog(QDialog):
         if cb is not None:
             cb.setText(text)
         self.btn_copy.setText("Copiado!")
-        QTimer.singleShot(1400, lambda: self.btn_copy.setText("Copiar Diagnóstico"))
+        self._copy_timer.start(1400)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -258,8 +261,14 @@ class EmotionDebugDialog(QDialog):
         self._timer.stop()
         super().hideEvent(event)
 
+    def done(self, result):
+        self._timer.stop()
+        self._copy_timer.stop()
+        super().done(result)
+
     def closeEvent(self, event):
         self._timer.stop()
+        self._copy_timer.stop()
         super().closeEvent(event)
 
     def refresh(self):
@@ -300,7 +309,9 @@ class EmotionDebugDialog(QDialog):
 
         iq_part = f" · QI {report['iq']} ({report['cognitive_stage']})" if report.get("iq") is not None else ""
         bs = report.get("brain_scale", {})
-        syn_part = f" · {bs.get('synapses', 0):,} sinapses".replace(",", ".") if bs.get("synapses") else ""
+        syn_part = f" · {bs.get('synapses', 0):,} sinapses CPU".replace(",", ".") if bs.get("synapses") else ""
+        if bs.get("gpu_active") and bs.get("gpu_synapses"):
+            syn_part += f" + {int(bs['gpu_synapses']):,} GPU ({bs.get('gpu_backend', 'cuda')})".replace(",", ".")
         self.lbl_neuro.setText(
             f"Dopamina: {v.get('dopamine_hz', 0):.1f} Hz  ·  Serotonina: {v.get('serotonin_hz', 0):.1f} Hz  ·  "
             f"Noradrenalina: {v.get('noradren_hz', 0):.1f} Hz  ·  Acetilcolina: {v.get('acetylcholine_hz', 0):.1f} Hz\n"

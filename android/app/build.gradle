@@ -5,8 +5,11 @@ plugins {
 
 def versionFile = rootProject.file('../VERSION')
 def appVersion = versionFile.exists() ? versionFile.text.trim() : '1.0.0'
-def versionParts = appVersion.tokenize('.').collect { it.toInteger() }
-def baseVersionCode = (versionParts[0] * 100000) + (versionParts[1] * 1000) + (versionParts[2] * 10)
+def versionMatcher = (appVersion =~ /^(\d+)\.(\d+)\.(\d+)/)
+if (!versionMatcher.find()) {
+    throw new GradleException("Invalid semantic VERSION format: ${appVersion}")
+}
+def baseVersionCode = (versionMatcher.group(1).toInteger() * 100000) + (versionMatcher.group(2).toInteger() * 1000) + (versionMatcher.group(3).toInteger() * 10)
 
 def localProps = new Properties()
 def localPropsFile = rootProject.file('local.properties')
@@ -218,20 +221,21 @@ tasks.register('verifyDebugPayload') {
 tasks.register('verifyReleasePayload') {
     dependsOn 'assembleRelease'
     doLast {
+        def suffix = hasReleaseKey ? 'release' : 'release-unsigned'
         verifyApkPayload(
-            layout.buildDirectory.file('outputs/apk/universal/release/app-universal-release.apk').get().asFile,
+            layout.buildDirectory.file("outputs/apk/universal/release/app-universal-${suffix}.apk").get().asFile,
             ['armeabi-v7a', 'arm64-v8a', 'x86_64']
         )
         verifyApkPayload(
-            layout.buildDirectory.file('outputs/apk/arm64/release/app-arm64-release.apk').get().asFile,
+            layout.buildDirectory.file("outputs/apk/arm64/release/app-arm64-${suffix}.apk").get().asFile,
             ['arm64-v8a']
         )
         verifyApkPayload(
-            layout.buildDirectory.file('outputs/apk/armeabi/release/app-armeabi-release.apk').get().asFile,
+            layout.buildDirectory.file("outputs/apk/armeabi/release/app-armeabi-${suffix}.apk").get().asFile,
             ['armeabi-v7a']
         )
         verifyApkPayload(
-            layout.buildDirectory.file('outputs/apk/x86_64/release/app-x86_64-release.apk').get().asFile,
+            layout.buildDirectory.file("outputs/apk/x86_64/release/app-x86_64-${suffix}.apk").get().asFile,
             ['x86_64']
         )
     }

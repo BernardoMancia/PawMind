@@ -2,12 +2,35 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
+import math
 from pathlib import Path
 import re
 import time
 import uuid
 
 from ..store import read_json, write_json
+
+_MIN_EPOCH_TS = 946684800.0
+_MAX_EPOCH_TS = 4102444800.0
+
+
+def _safe_epoch(val, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        if not math.isfinite(f):
+            return default
+        return f
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_int(val, default: int = 0) -> int:
+    try:
+        if isinstance(val, bool) or val is None:
+            return default
+        return int(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 VALID_RECURRENCES = ("once", "daily", "weekdays", "interval_min")
 RECURRENCE_LABELS = {
@@ -65,44 +88,52 @@ class Reminder:
         rec = str(raw.get("recurrence") or "once").strip().lower()
         if rec not in VALID_RECURRENCES:
             rec = "once"
-        try:
-            due_ts = float(raw.get("due_ts", 0.0))
-        except (TypeError, ValueError):
+        due_ts = _safe_epoch(raw.get("due_ts", 0.0), 0.0)
+        if due_ts < _MIN_EPOCH_TS or due_ts > _MAX_EPOCH_TS:
             return None
-        if due_ts <= 0.0:
-            return None
+        created_ts = _safe_epoch(raw.get("created_ts", due_ts), due_ts)
+        last_fired_ts = max(0.0, _safe_epoch(raw.get("last_fired_ts", 0.0), 0.0))
         return cls(
             id=str(raw.get("id") or uuid.uuid4().hex[:10])[:32],
             title=title,
             due_ts=due_ts,
             recurrence=rec,
-            interval_min=max(0, min(10080, int(raw.get("interval_min", 0) or 0))),
+            interval_min=max(0, min(10080, _safe_int(raw.get("interval_min", 0), 0))),
             enabled=bool(raw.get("enabled", True)),
             completed=bool(raw.get("completed", False)),
-            snooze_count=max(0, int(raw.get("snooze_count", 0) or 0)),
-            created_ts=float(raw.get("created_ts", due_ts) or due_ts),
-            last_fired_ts=float(raw.get("last_fired_ts", 0.0) or 0.0),
+            snooze_count=max(0, _safe_int(raw.get("snooze_count", 0), 0)),
+            created_ts=created_ts,
+            last_fired_ts=last_fired_ts,
             notes=str(raw.get("notes") or "").strip()[:240],
         )
 
 
 def _next_occurrence(due_ts: float, recurrence: str, interval_min: int, now_ts: float) -> float:
+    if not math.isfinite(due_ts) or due_ts < _MIN_EPOCH_TS or due_ts > _MAX_EPOCH_TS:
+        due_ts = now_ts
+    if not math.isfinite(now_ts) or now_ts < _MIN_EPOCH_TS or now_ts > _MAX_EPOCH_TS:
+        now_ts = time.time()
     base = max(due_ts, now_ts)
     if recurrence == "interval_min":
-        step = max(1, int(interval_min or 30)) * 60.0
-        nxt = due_ts + step
-        while nxt <= now_ts:
-            nxt += step
-        return nxt
+        step = max(1, min(10080, int(interval_min or 30))) * 60.0
+        if due_ts > now_ts:
+            return due_ts + step
+        steps = math.floor((now_ts - due_ts) / step) + 1
+        return due_ts + steps * step
     dt = datetime.fromtimestamp(due_ts)
     now_dt = datetime.fromtimestamp(base)
-    cand = dt
     if recurrence == "daily":
-        while cand <= now_dt:
+        delta_days = max(0, (now_dt.date() - dt.date()).days)
+        cand = dt + timedelta(days=delta_days)
+        if cand <= now_dt:
             cand += timedelta(days=1)
         return cand.timestamp()
     if recurrence == "weekdays":
-        while cand <= now_dt or cand.weekday() >= 5:
+        delta_days = max(0, (now_dt.date() - dt.date()).days)
+        cand = dt + timedelta(days=delta_days)
+        if cand <= now_dt:
+            cand += timedelta(days=1)
+        while cand.weekday() >= 5:
             cand += timedelta(days=1)
         return cand.timestamp()
     return due_ts
@@ -148,12 +179,13 @@ def parse_reminder_command(text: str, now_ts: float | None = None) -> dict | Non
             due_ts = now_val + mins * 60.0
             cleaned = cleaned[: m_in.start()] + " " + cleaned[m_in.end() :]
 
-    if _DAILY_RX.search(cleaned):
-        recurrence = "daily"
-        cleaned = _DAILY_RX.sub(" ", cleaned)
-    elif _WEEKDAYS_RX.search(cleaned):
-        recurrence = "weekdays"
-        cleaned = _WEEKDAYS_RX.sub(" ", cleaned)
+    if recurrence != "interval_min":
+        if _DAILY_RX.search(cleaned):
+            recurrence = "daily"
+            cleaned = _DAILY_RX.sub(" ", cleaned)
+        elif _WEEKDAYS_RX.search(cleaned):
+            recurrence = "weekdays"
+            cleaned = _WEEKDAYS_RX.sub(" ", cleaned)
 
     is_tomorrow = bool(_TOMORROW_RX.search(cleaned))
     if is_tomorrow:
@@ -226,10 +258,22 @@ class ReminderManager:
             return
         write_json(self.path, self.to_dict())
 
+    def _trim_items(self):
+        if len(self.items) <= 200:
+            return
+        active = [r for r in self.items if r.enabled and not r.completed]
+        inactive = [r for r in self.items if not (r.enabled and not r.completed)]
+        if len(active) >= 200:
+            self.items = active[-200:]
+        else:
+            keep_inactive = 200 - len(active)
+            self.items = inactive[-keep_inactive:] + active
+
     def to_dict(self) -> dict:
+        self._trim_items()
         return {
             "version": 1,
-            "items": [r.to_dict() for r in self.items[:200]],
+            "items": [r.to_dict() for r in self.items[-200:]],
         }
 
     def add(
@@ -245,12 +289,15 @@ class ReminderManager:
         clean = str(title or "").strip()[:160]
         if not clean:
             raise ValueError("Informe o título do lembrete.")
+        due_f = float(due_ts)
+        if not math.isfinite(due_f) or not (_MIN_EPOCH_TS <= due_f <= _MAX_EPOCH_TS):
+            raise ValueError("Horário do lembrete fora do intervalo permitido.")
         rec = recurrence if recurrence in VALID_RECURRENCES else "once"
         now_val = time.time() if now_ts is None else float(now_ts)
         rem = Reminder(
             id=uuid.uuid4().hex[:10],
             title=clean,
-            due_ts=float(due_ts),
+            due_ts=due_f,
             recurrence=rec,
             interval_min=max(0, min(10080, int(interval_min or 0))),
             enabled=True,
@@ -261,6 +308,7 @@ class ReminderManager:
             notes=str(notes or "").strip()[:240],
         )
         self.items.append(rem)
+        self._trim_items()
         self.save()
         return rem
 
@@ -323,10 +371,13 @@ class ReminderManager:
         for rem in self.items:
             if not rem.enabled or rem.completed:
                 continue
-            if rem.due_ts <= now_val and (now_val - rem.last_fired_ts) >= 55.0:
-                rem.last_fired_ts = now_val
-                due.append(rem)
-                changed = True
+            if rem.due_ts <= now_val:
+                if rem.recurrence == "once" and rem.last_fired_ts > 0.0:
+                    continue
+                if (now_val - rem.last_fired_ts) >= 55.0:
+                    rem.last_fired_ts = now_val
+                    due.append(rem)
+                    changed = True
         if changed:
             self.save()
         return due

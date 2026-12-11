@@ -176,6 +176,7 @@ def draw_face(
     audio_groove=0.0,
     audio_beat=0.0,
     now_t=None,
+    tail_phase=None,
 ):
     a = aparencia
     ac_map = dict(a.acessorios)
@@ -221,6 +222,7 @@ def draw_face(
         audio_groove=float(audio_groove),
         audio_beat=float(audio_beat),
         gaze=gaze,
+        tail_phase=tail_phase,
     )
 
     if purr_glow > 0.02:
@@ -241,26 +243,25 @@ def draw_face(
     def _draw_back_accessories():
         if "capa" in ac_map:
             p.save()
-            p.translate(0.0, 6.0)
-            p.scale(0.84, 0.92)
+            p.translate(0.0, 4.0)
+            p.scale(0.84, 0.90)
             _capa(p, ac_map["capa"])
             p.restore()
         if "asas" in ac_map and "asas" not in baked:
             p.save()
-            p.translate(0.0, 2.0)
+            p.translate(0.0, -2.0)
             p.scale(0.84, 0.84)
             _asas(p, ac_map["asas"])
             p.restore()
         if "asas_fotonicas" in ac_map:
             p.save()
-            p.translate(0.0, 2.0)
+            p.translate(0.0, -2.0)
             p.scale(0.84, 0.84)
             _asas_fotonicas(p, ac_map["asas_fotonicas"])
             p.restore()
         if "jetpack" in ac_map:
             p.save()
-            p.translate(pose["body_dx"], pose["body_dy"] + 8.0)
-            p.rotate(pose["torso_rot"] * 0.85)
+            p.translate(0.0, 8.0)
             p.scale(0.84, 0.84)
             _jetpack(
                 p,
@@ -275,8 +276,8 @@ def draw_face(
         if not any(k in ac_map and k not in baked for k in ("faixa", "gravata", "colar_runico", "colar_pizza", "coleira_goodboy")):
             return
         p.save()
-        p.translate(0.0, rig["collar_y"] - 26.0)
-        p.scale(0.78, 0.78)
+        p.translate(0.0, rig["collar_y"])
+        p.scale(0.82, 0.82)
         if "faixa" in ac_map and "faixa" not in baked:
             _faixa(p, ac_map["faixa"])
         if "gravata" in ac_map and "gravata" not in baked:
@@ -290,14 +291,10 @@ def draw_face(
         p.restore()
 
     def _draw_head_front_accessories():
-        if any(k in ac_map and k not in baked for k in ("barba", "bigode", "oculos", "oculos_escuros", "oculos_neural", "visor_holografico")):
+        if any(k in ac_map and k not in baked for k in ("oculos", "oculos_escuros", "oculos_neural", "visor_holografico")):
             p.save()
             p.translate(0.0, rig["glasses_y"])
             p.scale(0.74, 0.74)
-            if "barba" in ac_map and "barba" not in baked:
-                _barba(p, ac_map["barba"])
-            if "bigode" in ac_map:
-                _bigode(p, ac_map["bigode"])
             if "oculos" in ac_map:
                 _oculos(p, ac_map["oculos"])
             if "oculos_escuros" in ac_map:
@@ -307,15 +304,28 @@ def draw_face(
             if "visor_holografico" in ac_map:
                 _visor_holografico(p, ac_map["visor_holografico"])
             p.restore()
-        if "fone_gamer" in ac_map and "fone_gamer" not in baked:
+        if any(k in ac_map and k not in baked for k in ("barba", "bigode")):
             p.save()
-            p.translate(0.0, rig["glasses_y"] + 4.0)
+            p.translate(0.0, rig["mouth_y"])
             p.scale(0.74, 0.74)
-            _fone_gamer(p, ac_map["fone_gamer"])
+            if "barba" in ac_map and "barba" not in baked:
+                _barba(p, ac_map["barba"])
+            if "bigode" in ac_map:
+                _bigode(p, ac_map["bigode"])
             p.restore()
-        if any(k in ac_map and k not in baked for k in ("laco", "elmo_viking", "coroa", "coroa_quantica", "halo_sinaptico", "antena_cosmica", "chapeu_mago", "cartola", "pirata", "juba_neon", "chapeu_chef", "chifres_dragao")):
+        if "fone_gamer" in ac_map and "fone_gamer" not in baked:
+            _fone_gamer(p, ac_map["fone_gamer"], rig=rig)
+        if "juba_neon" in ac_map and "juba_neon" not in baked:
+            _juba_neon_fones(p, ac_map["juba_neon"], rig=rig)
+        if "halo_sinaptico" in ac_map:
             p.save()
             p.translate(0.0, rig["hat_y"] + 34.0)
+            p.scale(0.76, 0.76)
+            _halo_sinaptico(p, ac_map["halo_sinaptico"])
+            p.restore()
+        if any(k in ac_map and k not in baked for k in ("laco", "elmo_viking", "coroa", "coroa_quantica", "antena_cosmica", "chapeu_mago", "cartola", "pirata", "juba_neon", "chapeu_chef", "chifres_dragao")):
+            p.save()
+            p.translate(0.0, rig["hat_y"] + 44.0)
             p.scale(0.76, 0.76)
             if "laco" in ac_map and "laco" not in baked:
                 _laco(p, ac_map["laco"])
@@ -325,8 +335,6 @@ def draw_face(
                 _coroa(p, ac_map["coroa"])
             if "coroa_quantica" in ac_map:
                 _coroa_quantica(p, ac_map["coroa_quantica"])
-            if "halo_sinaptico" in ac_map:
-                _halo_sinaptico(p, ac_map["halo_sinaptico"])
             if "antena_cosmica" in ac_map:
                 _antena_cosmica(p, ac_map["antena_cosmica"])
             if "chapeu_mago" in ac_map:
@@ -344,13 +352,16 @@ def draw_face(
             p.restore()
 
     if sprite_pm is not None:
-        _draw_back_accessories()
         p.save()
+        p.translate(pose["body_dx"], pose["body_dy"])
+        p.rotate(pose["torso_rot"])
+        p.scale(pose["torso_sx"], pose["torso_sy"])
+        _draw_back_accessories()
         p.setRenderHint(p.RenderHint.SmoothPixmapTransform, True)
         p.drawPixmap(FULLBODY_RECT, sprite_pm, QRectF(sprite_pm.rect()))
-        p.restore()
         _draw_collar_accessories()
         _draw_head_front_accessories()
+        p.restore()
     elif has_art:
         draw_organic_fullbody_pet(
             p,
@@ -473,11 +484,7 @@ def _aura_neon(p, cor):
         c = QColor(cor)
         c.setAlpha(alpha)
         p.setPen(QPen(c, width))
-        p.drawRoundedRect(
-            QRectF(-BODY_W / 2 - expand, -BODY_H / 2 - expand, BODY_W + expand * 2, BODY_H + expand * 2),
-            24 + expand * 0.4,
-            24 + expand * 0.4,
-        )
+        p.drawEllipse(QPointF(0, -6), BODY_W * 0.50 + expand, BODY_H * 0.56 + expand)
     p.restore()
 
 
@@ -485,55 +492,55 @@ def _oculos(p, cor):
     p.save()
     p.setBrush(Qt.NoBrush)
     for side in (-1, 1):
-        lente = QRectF(side * 24 - 21, -25, 42, 52)
+        lente = QRectF(side * 19 - 14, -11, 28, 22)
         vidro = QColor(cor)
-        vidro.setAlpha(22)
+        vidro.setAlpha(28)
         p.setPen(Qt.NoPen)
         p.setBrush(vidro)
-        p.drawRoundedRect(lente, 10, 10)
+        p.drawRoundedRect(lente, 8, 8)
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(cor, 2))
-        p.drawRoundedRect(lente, 10, 10)
-        p.setPen(QPen(cor, 5, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(cor, 2.2))
+        p.drawRoundedRect(lente, 8, 8)
+        p.setPen(QPen(cor, 3.6, Qt.SolidLine, Qt.RoundCap))
         p.drawLine(QPointF(lente.left() + 4, lente.top()), QPointF(lente.right() - 4, lente.top()))
-    p.setPen(QPen(cor, 3, Qt.SolidLine, Qt.RoundCap))
-    p.drawLine(QPointF(-3, -18), QPointF(3, -18))
+    p.setPen(QPen(cor, 2.6, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(QPointF(-5, -2), QPointF(5, -2))
     p.restore()
 
 
 def _oculos_escuros(p, cor):
     p.save()
     lente_cor = QColor(cor)
-    lente_cor.setAlpha(215)
+    lente_cor.setAlpha(218)
     for side in (-1, 1):
-        rect = QRectF(side * 24 - 22, -16, 44, 28)
-        p.setPen(QPen(QColor("#cfd8dc"), 2))
+        rect = QRectF(side * 19 - 15, -11, 30, 22)
+        p.setPen(QPen(QColor("#cfd8dc"), 2.0))
         p.setBrush(lente_cor)
-        p.drawRoundedRect(rect, 8, 8)
-        p.setPen(QPen(QColor(255, 255, 255, 90), 2.5, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(QPointF(rect.left() + 7, rect.top() + 6), QPointF(rect.left() + 18, rect.top() + 16))
-    p.setPen(QPen(QColor("#cfd8dc"), 3))
-    p.drawLine(QPointF(-4, -5), QPointF(4, -5))
+        p.drawRoundedRect(rect, 7, 7)
+        p.setPen(QPen(QColor(255, 255, 255, 95), 2.2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(rect.left() + 5, rect.top() + 5), QPointF(rect.left() + 14, rect.top() + 14))
+    p.setPen(QPen(QColor("#cfd8dc"), 2.8))
+    p.drawLine(QPointF(-4, -3), QPointF(4, -3))
     p.restore()
 
 
 def _oculos_neural(p, cor):
     p.save()
-    visor = QRectF(-46, -18, 92, 30)
+    visor = QRectF(-36, -12, 72, 24)
     fill = QColor(cor)
     fill.setAlpha(115)
-    p.setPen(QPen(cor.lighter(135), 2.4))
+    p.setPen(QPen(cor.lighter(135), 2.2))
     p.setBrush(fill)
-    p.drawRoundedRect(visor, 12, 12)
+    p.drawRoundedRect(visor, 10, 10)
     scan = QColor("#00f5d4")
     scan.setAlpha(210)
-    p.setPen(QPen(scan, 2.0, Qt.SolidLine, Qt.RoundCap))
-    p.drawLine(QPointF(-38, -3), QPointF(-10, -3))
-    p.drawLine(QPointF(10, -3), QPointF(38, -3))
+    p.setPen(QPen(scan, 1.9, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(QPointF(-29, 0), QPointF(-8, 0))
+    p.drawLine(QPointF(8, 0), QPointF(29, 0))
     p.setPen(Qt.NoPen)
     p.setBrush(scan)
-    for sx in (-44, 44):
-        p.drawEllipse(QPointF(sx, -3), 3.6, 3.6)
+    for sx in (-34, 34):
+        p.drawEllipse(QPointF(sx, 0), 3.0, 3.0)
     p.restore()
 
 
@@ -558,50 +565,50 @@ def _halo_sinaptico(p, cor):
 
 def _gravata(p, cor):
     p.save()
-    topo = BODY_H / 2 - 24
+    topo = 0.0
     escura = cor.darker(145)
-    grad = QLinearGradient(0, topo, 0, topo + 22)
+    grad = QLinearGradient(0, topo, 0, topo + 25)
     grad.setColorAt(0.0, cor.lighter(120))
     grad.setColorAt(1.0, cor.darker(120))
     p.setPen(QPen(escura, 1.3))
     p.setBrush(grad)
     p.drawPolygon(QPolygonF([QPointF(-4.5, topo), QPointF(4.5, topo), QPointF(3.5, topo + 6), QPointF(-3.5, topo + 6)]))
-    p.drawPolygon(QPolygonF([QPointF(-3.5, topo + 5), QPointF(3.5, topo + 5), QPointF(6.0, topo + 17),
-                             QPointF(0, topo + 22), QPointF(-6.0, topo + 17)]))
-    p.setPen(QPen(QColor(255, 255, 255, 70), 1.2))
-    p.drawLine(QPointF(-2.5, topo + 10), QPointF(2.5, topo + 8))
+    p.drawPolygon(QPolygonF([QPointF(-3.5, topo + 5), QPointF(3.5, topo + 5), QPointF(6.2, topo + 19),
+                             QPointF(0, topo + 25), QPointF(-6.2, topo + 19)]))
+    p.setPen(QPen(QColor(255, 255, 255, 75), 1.2))
+    p.drawLine(QPointF(-2.5, topo + 11), QPointF(2.5, topo + 9))
     p.restore()
 
 
 def _faixa(p, cor):
     p.save()
     clip = QPainterPath()
-    clip.addRoundedRect(QRectF(-BODY_W / 2, -BODY_H / 2, BODY_W, BODY_H), 20, 20)
+    clip.addRoundedRect(QRectF(-25, -2, 50, 52), 12, 12)
     p.setClipPath(clip)
     p.setPen(Qt.NoPen)
     p.setBrush(cor)
-    p.drawPolygon(QPolygonF([QPointF(-63, 45), QPointF(63, 10), QPointF(63, 30), QPointF(-63, 65)]))
+    p.drawPolygon(QPolygonF([QPointF(-28, -4), QPointF(-14, -4), QPointF(28, 34), QPointF(28, 48)]))
     p.setBrush(QColor("#efcd58"))
-    p.drawPolygon(QPolygonF([QPointF(-63, 52), QPointF(63, 17), QPointF(63, 23), QPointF(-63, 58)]))
-    p.drawEllipse(QPointF(12, 37), 7, 7)
+    p.drawPolygon(QPolygonF([QPointF(-24, -4), QPointF(-19, -4), QPointF(28, 39), QPointF(28, 44)]))
+    p.drawEllipse(QPointF(3, 19), 5.6, 5.6)
     p.setBrush(QColor("#194c92"))
-    p.drawEllipse(QPointF(12, 37), 4.2, 4.2)
+    p.drawEllipse(QPointF(3, 19), 3.3, 3.3)
     p.restore()
 
 
 def _barba(p, cor):
     p.save()
-    grad = QLinearGradient(0, 16, 0, 50)
+    grad = QLinearGradient(0, 4, 0, 26)
     grad.setColorAt(0.0, cor.lighter(112))
     grad.setColorAt(1.0, cor.darker(118))
     p.setPen(QPen(cor.darker(145), 1.4))
     p.setBrush(grad)
     path = QPainterPath()
-    path.moveTo(-40, 18)
-    path.quadTo(-34, 46, 0, 48)
-    path.quadTo(34, 46, 40, 18)
-    path.quadTo(20, 32, 0, 27)
-    path.quadTo(-20, 32, -40, 18)
+    path.moveTo(-22, 4)
+    path.quadTo(-18, 25, 0, 27)
+    path.quadTo(18, 25, 22, 4)
+    path.quadTo(10, 12, 0, 9)
+    path.quadTo(-10, 12, -22, 4)
     path.closeSubpath()
     p.drawPath(path)
     p.restore()
@@ -609,14 +616,14 @@ def _barba(p, cor):
 
 def _laco(p, cor):
     p.save()
-    grad = QLinearGradient(-52, -56, -16, -36)
+    grad = QLinearGradient(-46, -48, -16, -28)
     grad.setColorAt(0.0, cor.lighter(128))
     grad.setColorAt(1.0, cor.darker(120))
     p.setPen(QPen(cor.darker(145), 1.5))
     p.setBrush(grad)
-    p.drawPolygon(QPolygonF([QPointF(-34, -46), QPointF(-53, -57), QPointF(-53, -35)]))
-    p.drawPolygon(QPolygonF([QPointF(-34, -46), QPointF(-15, -57), QPointF(-15, -35)]))
-    p.drawEllipse(QPointF(-34, -46), 5.5, 5.5)
+    p.drawPolygon(QPolygonF([QPointF(-28, -36), QPointF(-44, -45), QPointF(-44, -27)]))
+    p.drawPolygon(QPolygonF([QPointF(-28, -36), QPointF(-12, -45), QPointF(-12, -27)]))
+    p.drawEllipse(QPointF(-28, -36), 4.6, 4.6)
     p.restore()
 
 
@@ -629,28 +636,28 @@ def _elmo_viking(p, cor):
         p.save()
         p.scale(side, 1)
         horn = QPainterPath()
-        horn.moveTo(-42, -40)
-        horn.cubicTo(-58, -36, -72, -46, -64, -62)
-        horn.cubicTo(-63, -51, -55, -46, -44, -49)
+        horn.moveTo(-32, -38)
+        horn.cubicTo(-46, -35, -58, -45, -51, -60)
+        horn.cubicTo(-50, -50, -43, -45, -33, -47)
         horn.closeSubpath()
         p.setBrush(ivory)
         p.setPen(QPen(outline, 1.5))
         p.drawPath(horn)
         p.restore()
     cap = QPainterPath()
-    cap.moveTo(-46, -35)
-    cap.cubicTo(-44, -52, -26, -63, 0, -62)
-    cap.cubicTo(26, -63, 44, -52, 46, -35)
-    cap.lineTo(46, -30)
-    cap.lineTo(-46, -30)
+    cap.moveTo(-36, -34)
+    cap.cubicTo(-34, -50, -20, -61, 0, -60)
+    cap.cubicTo(20, -61, 34, -50, 36, -34)
+    cap.lineTo(36, -29)
+    cap.lineTo(-36, -29)
     cap.closeSubpath()
     p.setBrush(cor)
     p.setPen(QPen(outline, 1.8))
     p.drawPath(cap)
     p.setBrush(brass)
     p.setPen(Qt.NoPen)
-    p.drawRoundedRect(QRectF(-48, -38, 96, 8), 3, 3)
-    p.drawRoundedRect(QRectF(-4, -62, 8, 32), 2, 2)
+    p.drawRoundedRect(QRectF(-38, -37, 76, 7), 3, 3)
+    p.drawRoundedRect(QRectF(-3.5, -60, 7, 31), 2, 2)
     p.restore()
 
 
@@ -697,34 +704,127 @@ def _chapeu_mago(p, cor):
     p.restore()
 
 
-def _fone_gamer(p, cor):
+def _fone_gamer(p, cor, rig=None):
+    er = rig if isinstance(rig, dict) and "ear_x" in rig else rig_for_pet("")
+    ex = float(er.get("ear_x", 25.8))
+    ey = float(er.get("ear_y", -58.2))
+    ang = float(er.get("ear_angle", 22.0))
+    ew = float(er.get("ear_w", 13.8))
+    eh = float(er.get("ear_h", 19.4))
+    by = float(er.get("band_y", -69.8))
+
+    def _cup_pt(side, lx, ly):
+        rad = math.radians(side * ang)
+        ca, sa = math.cos(rad), math.sin(rad)
+        return QPointF(side * ex + lx * ca - ly * sa, ey + lx * sa + ly * ca)
+
     p.save()
+    l_hinge = _cup_pt(-1, ew * 0.24, -eh * 0.26)
+    r_hinge = _cup_pt(1, -ew * 0.24, -eh * 0.26)
+    mid_y = (l_hinge.y() + r_hinge.y()) * 0.5
+    ctrl_y = by - max(2.2, (mid_y - by) * 0.42)
+
+    band = QPainterPath()
+    band.moveTo(l_hinge)
+    band.cubicTo(
+        QPointF(l_hinge.x() * 0.62, ctrl_y),
+        QPointF(r_hinge.x() * 0.62, ctrl_y),
+        r_hinge,
+    )
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor("#263238"), 6, Qt.SolidLine, Qt.RoundCap))
-    p.drawArc(QRectF(-66, -56, 132, 92), 10 * 16, 160 * 16)
-    p.setPen(QPen(cor, 2.4, Qt.SolidLine, Qt.RoundCap))
-    p.drawArc(QRectF(-66, -56, 132, 92), 18 * 16, 144 * 16)
+    p.setPen(QPen(QColor("#11171b"), 6.2, Qt.SolidLine, Qt.RoundCap))
+    p.drawPath(band)
+    p.setPen(QPen(QColor("#263238"), 4.2, Qt.SolidLine, Qt.RoundCap))
+    p.drawPath(band)
+    p.setPen(QPen(cor, 1.9, Qt.SolidLine, Qt.RoundCap))
+    p.drawPath(band)
+
+    pad = QPainterPath()
+    pad_y = by + 1.5
+    pad.moveTo(QPointF(-ex * 0.34, pad_y + 1.3))
+    pad.quadTo(QPointF(0.0, pad_y - 0.9), QPointF(ex * 0.34, pad_y + 1.3))
+    p.setPen(QPen(QColor("#151d23"), 2.8, Qt.SolidLine, Qt.RoundCap))
+    p.drawPath(pad)
+
     for side in (-1, 1):
-        ear = QRectF(side * 63 - 9, -16, 18, 34)
+        p.save()
+        p.translate(side * ex, ey)
+        p.rotate(side * ang)
+
+        yoke_x = -ew * 0.30 if side > 0 else ew * 0.30
+        p.setPen(QPen(QColor("#10161a"), 1.3))
+        p.setBrush(QColor("#455a64"))
+        p.drawRoundedRect(QRectF(yoke_x - 2.2, -eh * 0.40, 4.4, 6.2), 1.8, 1.8)
+
+        cush_x = -ew * 0.60 if side > 0 else -ew * 0.34
+        cushion = QRectF(cush_x, -eh * 0.50, ew * 0.94, eh)
+        p.setPen(QPen(QColor("#0e1418"), 1.8))
+        p.setBrush(QColor("#161e24"))
+        p.drawRoundedRect(cushion, ew * 0.44, ew * 0.44)
+
+        shell_x = -ew * 0.28 if side > 0 else -ew * 0.56
+        shell = QRectF(shell_x, -eh * 0.45, ew * 0.84, eh * 0.90)
+        sg = QLinearGradient(shell.left(), shell.top(), shell.right(), shell.bottom())
+        sg.setColorAt(0.0, QColor("#3d4f58"))
+        sg.setColorAt(0.48, QColor("#263238"))
+        sg.setColorAt(1.0, QColor("#161f24"))
+        p.setBrush(sg)
+        p.setPen(QPen(QColor("#10161a"), 1.4))
+        p.drawRoundedRect(shell, ew * 0.38, ew * 0.38)
+
+        ring = shell.adjusted(1.3, 1.3, -1.3, -1.3)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(cor, 1.8))
+        p.drawRoundedRect(ring, ew * 0.32, ew * 0.32)
+
+        led_x = shell.center().x() + side * 0.7
+        glow = QColor(cor)
+        glow.setAlpha(95)
+        p.setPen(QPen(glow, 3.4, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(led_x, -eh * 0.16), QPointF(led_x, eh * 0.16))
+        p.setPen(QPen(cor.lighter(130), 1.4, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(led_x, -eh * 0.16), QPointF(led_x, eh * 0.16))
+
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 120))
+        p.drawEllipse(QPointF(shell.center().x() - side * 1.1, -eh * 0.24), 1.3, 2.0)
+
+        p.restore()
+    p.restore()
+
+
+def _juba_neon_fones(p, cor, rig=None):
+    er = rig if isinstance(rig, dict) and "ear_x" in rig else rig_for_pet("")
+    ex = float(er.get("ear_x", 25.8))
+    ey = float(er.get("ear_y", -58.2))
+    ang = float(er.get("ear_angle", 22.0))
+    ew = float(er.get("ear_w", 13.8)) * 0.72
+    eh = float(er.get("ear_h", 19.4)) * 0.78
+    p.save()
+    for side in (-1, 1):
+        p.save()
+        p.translate(side * ex, ey)
+        p.rotate(side * ang)
         p.setBrush(QColor("#263238"))
-        p.setPen(QPen(cor, 2))
-        p.drawRoundedRect(ear, 7, 7)
+        p.setPen(QPen(cor, 1.8))
+        p.drawRoundedRect(QRectF(-ew * 0.5, -eh * 0.5, ew, eh), ew * 0.36, ew * 0.36)
+        p.restore()
     p.restore()
 
 
 def _capa(p, cor):
     p.save()
-    grad = QLinearGradient(0, -10, 0, 52)
+    grad = QLinearGradient(0, -14, 0, 54)
     grad.setColorAt(0.0, cor.lighter(120))
     grad.setColorAt(1.0, cor.darker(135))
     p.setBrush(grad)
     p.setPen(QPen(cor.darker(160), 2))
     poly = QPolygonF([
-        QPointF(-52, -10),
-        QPointF(-74, 52),
-        QPointF(0, 44),
-        QPointF(74, 52),
-        QPointF(52, -10),
+        QPointF(-24, -14),
+        QPointF(-54, 54),
+        QPointF(0, 46),
+        QPointF(54, 54),
+        QPointF(24, -14),
     ])
     p.drawPolygon(poly)
     p.restore()
@@ -732,18 +832,18 @@ def _capa(p, cor):
 
 def _asas(p, cor):
     p.save()
-    grad = QLinearGradient(0, -26, 0, 18)
+    grad = QLinearGradient(0, -28, 0, 20)
     grad.setColorAt(0.0, cor.lighter(135))
     grad.setColorAt(1.0, cor.darker(118))
     p.setBrush(grad)
     p.setPen(QPen(cor.darker(155), 1.8))
     for side in (-1, 1):
         wing = QPolygonF([
-            QPointF(side * 58, -6),
-            QPointF(side * 84, -26),
-            QPointF(side * 78, 2),
-            QPointF(side * 86, 16),
-            QPointF(side * 58, 18),
+            QPointF(side * 18, -8),
+            QPointF(side * 66, -28),
+            QPointF(side * 58, 2),
+            QPointF(side * 64, 16),
+            QPointF(side * 20, 18),
         ])
         p.drawPolygon(wing)
     p.restore()
@@ -755,9 +855,9 @@ def _bigode(p, cor):
     p.setPen(QPen(cor.darker(140), 1.2))
     for side in (-1, 1):
         path = QPainterPath()
-        path.moveTo(0, 14)
-        path.cubicTo(side * 12, 8, side * 26, 22, side * 32, 12)
-        path.cubicTo(side * 24, 28, side * 8, 24, 0, 19)
+        path.moveTo(0, -6)
+        path.cubicTo(side * 9, -11, side * 20, 0, side * 24, -7)
+        path.cubicTo(side * 18, 5, side * 6, 2, 0, -2)
         path.closeSubpath()
         p.drawPath(path)
     p.restore()
@@ -980,11 +1080,11 @@ def _asas_fotonicas(p, cor):
     p.setPen(QPen(QColor("#ffffff"), 1.5))
     for side in (-1, 1):
         w1 = QPolygonF([
-            QPointF(side * 56, -12),
-            QPointF(side * 92, -34),
-            QPointF(side * 82, -2),
-            QPointF(side * 94, 14),
-            QPointF(side * 56, 20),
+            QPointF(side * 18, -10),
+            QPointF(side * 72, -32),
+            QPointF(side * 62, -2),
+            QPointF(side * 70, 14),
+            QPointF(side * 20, 18),
         ])
         p.drawPolygon(w1)
     p.restore()
@@ -995,22 +1095,22 @@ def _visor_holografico(p, cor):
     fill = QColor(cor)
     fill.setAlpha(95)
     p.setBrush(fill)
-    p.setPen(QPen(cor.lighter(140), 2.2))
-    p.drawRoundedRect(QRectF(-48, -17, 96, 26), 10, 10)
-    p.setPen(QPen(QColor("#ffffff"), 1.5))
-    p.drawLine(QPointF(-40, -6), QPointF(40, -6))
-    p.drawLine(QPointF(-24, 1), QPointF(24, 1))
+    p.setPen(QPen(cor.lighter(140), 2.0))
+    p.drawRoundedRect(QRectF(-38, -12, 76, 24), 9, 9)
+    p.setPen(QPen(QColor("#ffffff"), 1.4))
+    p.drawLine(QPointF(-30, -3), QPointF(30, -3))
+    p.drawLine(QPointF(-18, 4), QPointF(18, 4))
     p.restore()
 
 
 def _colar_runico(p, cor):
     p.save()
-    p.setPen(QPen(cor, 2.4))
+    p.setPen(QPen(cor, 2.2))
     p.setBrush(Qt.NoBrush)
-    p.drawArc(QRectF(-34, 14, 68, 28), 200 * 16, 140 * 16)
+    p.drawArc(QRectF(-24, -10, 48, 22), 200 * 16, 140 * 16)
     p.setBrush(QColor("#00e5ff"))
     p.setPen(QPen(cor, 1.4))
-    p.drawPolygon(QPolygonF([QPointF(0, 32), QPointF(6, 40), QPointF(0, 48), QPointF(-6, 40)]))
+    p.drawPolygon(QPolygonF([QPointF(0, 8), QPointF(5.5, 15.5), QPointF(0, 23), QPointF(-5.5, 15.5)]))
     p.restore()
 
 
@@ -1021,36 +1121,36 @@ def _aura_singularidade(p, cor):
         c = QColor(cor)
         c.setAlpha(alpha)
         p.setPen(QPen(c, width, Qt.DashLine if expand == 16 else Qt.SolidLine))
-        p.drawEllipse(QPointF(0, 0), BODY_W * 0.56 + expand, BODY_H * 0.60 + expand)
+        p.drawEllipse(QPointF(0, -6), BODY_W * 0.56 + expand, BODY_H * 0.60 + expand)
     p.restore()
 
 
 def _antena_cosmica(p, cor):
     p.save()
     p.setPen(QPen(cor, 3.0, Qt.SolidLine, Qt.RoundCap))
-    p.drawLine(QPointF(0, -45), QPointF(0, -72))
+    p.drawLine(QPointF(0, -38), QPointF(0, -66))
     p.setBrush(QColor("#ffffff"))
     p.setPen(QPen(cor, 2.2))
-    p.drawEllipse(QPointF(0, -75), 6.0, 6.0)
+    p.drawEllipse(QPointF(0, -69), 5.6, 5.6)
     p.restore()
 
 
 def _colar_pizza(p, cor):
     p.save()
-    p.setPen(QPen(QColor("#c62828"), 2.4, Qt.SolidLine, Qt.RoundCap))
+    p.setPen(QPen(QColor("#c62828"), 2.2, Qt.SolidLine, Qt.RoundCap))
     p.setBrush(Qt.NoBrush)
-    p.drawArc(QRectF(-34, 16, 68, 28), 200 * 16, 140 * 16)
-    p.setPen(QPen(QColor("#8d4e15"), 1.6))
+    p.drawArc(QRectF(-24, -10, 48, 22), 200 * 16, 140 * 16)
+    p.setPen(QPen(QColor("#8d4e15"), 1.5))
     p.setBrush(cor)
-    slice_poly = QPolygonF([QPointF(-9, 36), QPointF(9, 36), QPointF(0, 56)])
+    slice_poly = QPolygonF([QPointF(-8, 10), QPointF(8, 10), QPointF(0, 27)])
     p.drawPolygon(slice_poly)
-    p.setPen(QPen(QColor("#d9822b"), 3.0, Qt.SolidLine, Qt.RoundCap))
-    p.drawLine(QPointF(-9, 36), QPointF(9, 36))
+    p.setPen(QPen(QColor("#d9822b"), 2.6, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(QPointF(-8, 10), QPointF(8, 10))
     p.setPen(Qt.NoPen)
     p.setBrush(QColor("#d32f2f"))
-    p.drawEllipse(QPointF(-2.5, 42.5), 2.1, 2.1)
-    p.drawEllipse(QPointF(3.0, 44.0), 1.9, 1.9)
-    p.drawEllipse(QPointF(0.0, 49.0), 1.8, 1.8)
+    p.drawEllipse(QPointF(-2.2, 15.5), 1.8, 1.8)
+    p.drawEllipse(QPointF(2.5, 17.0), 1.6, 1.6)
+    p.drawEllipse(QPointF(0.0, 21.5), 1.5, 1.5)
     p.restore()
 
 
@@ -1061,37 +1161,33 @@ def _juba_neon(p, cor):
     p.setPen(QPen(glow, 4.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.setBrush(cor)
     tuft = QPolygonF([
-        QPointF(-26, -42),
-        QPointF(-16, -64),
-        QPointF(-4, -54),
-        QPointF(6, -70),
-        QPointF(16, -54),
-        QPointF(28, -62),
-        QPointF(24, -40),
+        QPointF(-24, -40),
+        QPointF(-15, -62),
+        QPointF(-4, -52),
+        QPointF(6, -68),
+        QPointF(15, -52),
+        QPointF(26, -60),
+        QPointF(22, -38),
     ])
     p.drawPolygon(tuft)
     p.setPen(QPen(cor.darker(150), 1.8))
     p.drawPolygon(tuft)
-    p.setBrush(QColor("#263238"))
-    p.setPen(QPen(cor, 2.0))
-    p.drawRoundedRect(QRectF(-64, -14, 10, 28), 4, 4)
-    p.drawRoundedRect(QRectF(54, -14, 10, 28), 4, 4)
     p.restore()
 
 
 def _coleira_goodboy(p, cor):
     p.save()
-    p.setPen(QPen(cor.darker(145), 1.8))
+    p.setPen(QPen(cor.darker(145), 1.6))
     p.setBrush(cor)
-    p.drawRoundedRect(QRectF(-44, 34, 88, 11), 5, 5)
+    p.drawRoundedRect(QRectF(-25, -2, 50, 9), 4.5, 4.5)
     p.setBrush(QColor("#ffd54f"))
-    p.setPen(QPen(QColor("#b28704"), 1.6))
-    p.drawEllipse(QPointF(0, 48), 7.5, 7.5)
+    p.setPen(QPen(QColor("#b28704"), 1.5))
+    p.drawEllipse(QPointF(0, 11.5), 6.5, 6.5)
     p.setPen(Qt.NoPen)
     p.setBrush(QColor("#8d5b00"))
-    p.drawEllipse(QPointF(0, 49.5), 2.8, 2.2)
-    for ox, oy in ((-3.0, 45.2), (0.0, 44.0), (3.0, 45.2)):
-        p.drawEllipse(QPointF(ox, oy), 1.2, 1.2)
+    p.drawEllipse(QPointF(0, 12.8), 2.4, 1.9)
+    for ox, oy in ((-2.6, 9.2), (0.0, 8.2), (2.6, 9.2)):
+        p.drawEllipse(QPointF(ox, oy), 1.0, 1.0)
     p.restore()
 
 

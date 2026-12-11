@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -16,7 +16,7 @@ class BugHuntWindow(QWidget):
     bug_caught = Signal(int)
     game_finished = Signal(int, int)
 
-    def __init__(self, aparencia=PADRAO, pet_name: str = "PawMind", on_sfx=None, screen_rect=None):
+    def __init__(self, aparencia=PADRAO, pet_name: str = "PawMind", on_sfx=None, screen_rect=None, pet_id=None, hd_art: bool = False, art_dir=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_DeleteOnClose)
@@ -25,17 +25,24 @@ class BugHuntWindow(QWidget):
             self.setGeometry(l, t, max(320, r - l), max(240, b - t))
             gw, gh = max(320, r - l), max(240, b - t)
         else:
-            g = QGuiApplication.primaryScreen().availableGeometry()
+            scr = QGuiApplication.primaryScreen()
+            g = scr.availableGeometry() if scr is not None else QRect(0, 0, 1280, 720)
             self.setGeometry(g)
             gw, gh = g.width(), g.height()
         self.aparencia = aparencia
         self.pet_name = pet_name
         self.on_sfx = on_sfx
+        self.pet_id = pet_id
+        self.hd_art = bool(hd_art)
+        self.art_dir = art_dir
         self.model = BugHuntModel(gw, gh, duration_s=30.0)
         self._splats: list[list] = []
         self._last_t = time.monotonic()
         self._done_emitted = False
 
+        self._close_timer = QTimer(self)
+        self._close_timer.setSingleShot(True)
+        self._close_timer.timeout.connect(self.close)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(16)
@@ -56,7 +63,7 @@ class BugHuntWindow(QWidget):
             if self.on_sfx:
                 self.on_sfx("win")
             self.game_finished.emit(self.model.score, self.model.caught)
-            QTimer.singleShot(2000, self.close)
+            self._close_timer.start(2000)
         self.update()
 
     def mousePressEvent(self, event):
@@ -77,6 +84,7 @@ class BugHuntWindow(QWidget):
 
     def closeEvent(self, event):
         self._timer.stop()
+        self._close_timer.stop()
         if not self._done_emitted:
             self._done_emitted = True
             self.game_finished.emit(self.model.score, self.model.caught)
@@ -102,7 +110,18 @@ class BugHuntWindow(QWidget):
         p.save()
         p.translate(self.model.pet_x, self.model.pet_y)
         p.scale(0.85, 0.85)
-        draw_face(p, dict(EYE_SHAPES["curioso"]), gaze=(0.0, 0.0), blink=1.0, emotion="curioso", carinho=False, aparencia=self.aparencia)
+        draw_face(
+            p,
+            dict(EYE_SHAPES["curioso"]),
+            gaze=(0.0, 0.0),
+            blink=1.0,
+            emotion="curioso",
+            carinho=False,
+            aparencia=self.aparencia,
+            pet_id=self.pet_id,
+            hd_art=self.hd_art,
+            art_dir=self.art_dir,
+        )
         p.restore()
 
         now = time.monotonic()

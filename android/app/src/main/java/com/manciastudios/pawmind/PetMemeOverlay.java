@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,6 +18,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.File;
 import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 public final class PetMemeOverlay {
@@ -28,8 +31,11 @@ public final class PetMemeOverlay {
     private final Context ctx;
     private final WindowManager wm;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService imgExec = Executors.newSingleThreadExecutor();
     private View rootView;
     private JSONObject currentSpec;
+    private int showGen = 0;
+    private volatile boolean attached = false;
     private final Runnable autoHide = () -> dismiss(true);
 
     public PetMemeOverlay(Context context, WindowManager windowManager) {
@@ -38,13 +44,14 @@ public final class PetMemeOverlay {
     }
 
     public boolean isShowing() {
-        return rootView != null && rootView.isAttachedToWindow();
+        return attached && rootView != null;
     }
 
     public void show(JSONObject spec, int anchorX, int anchorY, Listener listener) {
         if (spec == null || wm == null) return;
         dismiss(false);
         currentSpec = spec;
+        final int gen = ++showGen;
 
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -62,20 +69,29 @@ public final class PetMemeOverlay {
         title.setTextSize(13f);
         box.addView(title);
 
-        Bitmap bmp = loadMemeBitmap(spec);
-        if (bmp != null) {
-            ImageView iv = new ImageView(ctx);
-            iv.setImageBitmap(bmp);
-            iv.setAdjustViewBounds(true);
-            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    Design.dp(ctx, 178)
-            );
-            ivLp.topMargin = Design.dp(ctx, 6);
-            ivLp.bottomMargin = Design.dp(ctx, 6);
-            box.addView(iv, ivLp);
-        }
+        ImageView iv = new ImageView(ctx);
+        iv.setAdjustViewBounds(true);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                Design.dp(ctx, 178)
+        );
+        ivLp.topMargin = Design.dp(ctx, 6);
+        ivLp.bottomMargin = Design.dp(ctx, 6);
+        box.addView(iv, ivLp);
+        imgExec.execute(() -> {
+            Bitmap bmp = loadMemeBitmap(spec);
+            if (bmp == null) return;
+            ui.post(() -> {
+                if (showGen == gen && attached && rootView == box) {
+                    iv.setImageBitmap(bmp);
+                    iv.setVisibility(View.VISIBLE);
+                } else {
+                    bmp.recycle();
+                }
+            });
+        });
 
         String topTxt = spec.optString("top", "");
         if (!topTxt.isEmpty()) {
@@ -125,54 +141,99 @@ public final class PetMemeOverlay {
         row.addView(bClose);
         box.addView(row);
 
+        int cardW = Design.dp(ctx, 286);
+        int estH = Design.dp(ctx, 310);
+        int margin = Design.dp(ctx, 12);
+        Rect sc = ScreenBoundsHelper.usableBounds(ctx, wm);
+        int minX = sc.left + margin;
+        int maxX = Math.max(minX, sc.right - cardW - margin);
+        int minY = sc.top + margin;
+        int maxY = Math.max(minY, sc.bottom - estH - margin);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                Design.dp(ctx, 286),
+                cardW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.x = Math.max(Design.dp(ctx, 12), anchorX - Design.dp(ctx, 143));
-        lp.y = Math.max(Design.dp(ctx, 48), anchorY - Design.dp(ctx, 190));
+        lp.x = Math.max(minX, Math.min(maxX, anchorX - cardW / 2));
+        lp.y = Math.max(minY, Math.min(maxY, anchorY - Design.dp(ctx, 190)));
 
         try {
             wm.addView(box, lp);
             rootView = box;
+            attached = true;
             long durMs = Math.max(8000L, Math.round(spec.optDouble("duration", 24.0) * 1000.0));
             ui.removeCallbacks(autoHide);
             ui.postDelayed(autoHide, durMs);
         } catch (Throwable ignored) {
             rootView = null;
+            attached = false;
+        }
+    }
+
+    private Bitmap decodeSampledAsset(String assetPath, int reqW, int reqH) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            try (InputStream is1 = ctx.getAssets().open(assetPath)) {
+                BitmapFactory.decodeStream(is1, null, opts);
+            }
+            opts.inSampleSize = PetArt.calculateInSampleSize(opts.outWidth, opts.outHeight, reqW, reqH);
+            opts.inJustDecodeBounds = false;
+            try (InputStream is2 = ctx.getAssets().open(assetPath)) {
+                return BitmapFactory.decodeStream(is2, null, opts);
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private Bitmap decodeSampledFile(String filePath, int reqW, int reqH) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(filePath, opts);
+            opts.inSampleSize = PetArt.calculateInSampleSize(opts.outWidth, opts.outHeight, reqW, reqH);
+            opts.inJustDecodeBounds = false;
+            return BitmapFactory.decodeFile(filePath, opts);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
     private Bitmap loadMemeBitmap(JSONObject spec) {
+        int reqW = Math.max(256, Design.dp(ctx, 280));
+        int reqH = Math.max(256, Design.dp(ctx, 200));
         String assetPath = spec.optString("asset_image", "");
         if (!assetPath.isEmpty()) {
-            try (InputStream is = ctx.getAssets().open(assetPath)) {
-                Bitmap b = BitmapFactory.decodeStream(is);
-                if (b != null) return b;
-            } catch (Throwable ignored) {}
+            Bitmap b = decodeSampledAsset(assetPath, reqW, reqH);
+            if (b != null) return b;
         }
         String filePath = spec.optString("image_path", "");
         if (!filePath.isEmpty()) {
             File f = new File(filePath);
             if (f.isFile()) {
-                try {
-                    return BitmapFactory.decodeFile(f.getAbsolutePath());
-                } catch (Throwable ignored) {}
+                return decodeSampledFile(f.getAbsolutePath(), reqW, reqH);
             }
         }
         return null;
     }
 
     public void dismiss(boolean notify) {
+        showGen++;
+        attached = false;
         ui.removeCallbacks(autoHide);
         if (rootView != null && wm != null) {
             try { wm.removeView(rootView); } catch (Throwable ignored) {}
             rootView = null;
         }
         currentSpec = null;
+    }
+
+    public void close() {
+        dismiss(false);
+        imgExec.shutdownNow();
     }
 }

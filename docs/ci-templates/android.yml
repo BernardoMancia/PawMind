@@ -32,9 +32,9 @@ jobs:
       - name: Verify tilt physics
         working-directory: android
         run: |
-          mkdir -p "$RUNNER_TEMP/pestinha-physics"
-          javac -d "$RUNNER_TEMP/pestinha-physics" app/src/main/java/org/pestinha/android/TiltPhysics.java tests/TiltPhysicsTest.java
-          java -cp "$RUNNER_TEMP/pestinha-physics" com.manciastudios.pawmind.TiltPhysicsTest
+          mkdir -p "$RUNNER_TEMP/pawmind-physics"
+          javac -d "$RUNNER_TEMP/pawmind-physics" app/src/main/java/com/manciastudios/pawmind/TiltPhysics.java tests/TiltPhysicsTest.java
+          java -cp "$RUNNER_TEMP/pawmind-physics" com.manciastudios.pawmind.TiltPhysicsTest
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools

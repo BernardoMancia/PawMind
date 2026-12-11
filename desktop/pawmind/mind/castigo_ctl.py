@@ -1,7 +1,7 @@
 import math
 import random
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen
 
 from ..core.protesto import load_signs
@@ -45,7 +45,8 @@ MEMORIA_POR_FUGA = 0.2
 class PlaquinhaCanto(FloatingWidget):
 
     def __init__(self, app):
-        screen = QGuiApplication.primaryScreen().availableGeometry()
+        scr = QGuiApplication.primaryScreen()
+        screen = scr.availableGeometry() if scr is not None else QRect(0, 0, 1280, 720)
         padrao = (screen.x() + 10, screen.bottom() - PLAQUINHA_H + 1)
         super().__init__(app, "castigo", "Cantinho do castigo", (PLAQUINHA_W, PLAQUINHA_H),
                          (PLAQUINHA_W, PLAQUINHA_H), padrao)
@@ -302,6 +303,8 @@ class CastigoController:
             self._soltar_cartaz()
             bravo = motores.get("ANGRY", 0.0) >= COSTAS_HZ
             textos = self.xingamentos if bravo and random.random() < 0.7 else self.cartazes + self.xingamentos[:2]
+            if not textos:
+                textos = ("Tô de castigo...",)
             self.cartaz = SignThing(random.choice(textos), "castigo")
             self._posicionar_cartaz(body)
             self.cartaz_desde = now
@@ -390,8 +393,11 @@ class CastigoController:
         if self.cartaz is None:
             return
         _ex, ey = body.extents()
-        self.cartaz.place(body.x, body.y - ey - self.cartaz.height() / 2 + 8)
-        self.cartaz.update()
+        nx = body.x
+        ny = body.y - ey - self.cartaz.height() / 2 + 8
+        if abs(getattr(self.cartaz, "x", -1e9) - nx) > 0.5 or abs(getattr(self.cartaz, "y", -1e9) - ny) > 0.5:
+            self.cartaz.place(nx, ny)
+            self.cartaz.update()
 
     def _soltar_cartaz(self):
         if self.cartaz is not None:

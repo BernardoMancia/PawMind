@@ -163,7 +163,8 @@ public class TeleportActivity extends Activity {
                 def.toString(),
                 ap.toString(),
                 routine.toString(),
-                Characters.customDir(this).getAbsolutePath()
+                Characters.customDir(this).getAbsolutePath(),
+                Characters.customName(this, petId)
         ).toString();
     }
 
@@ -236,9 +237,6 @@ public class TeleportActivity extends Activity {
         String mode = selectedMode();
         if (peer.isEmpty()) { Toast.makeText(this, "Escaneie o QR do PC ou informe IP:PORTA.", Toast.LENGTH_SHORT).show(); return; }
         statusLabel.setText("Enviando pet cifrado pelo portal...");
-        if ("teleport".equals(mode) && PetService.running) {
-            startService(new Intent(this, PetService.class).setAction("portal_out"));
-        }
         io.execute(() -> {
             try {
                 String bundleJson = buildLocalBundleJson();
@@ -249,6 +247,7 @@ public class TeleportActivity extends Activity {
                     SoundEngine.play(this, "portal");
                     statusLabel.setText("Transferência concluída (" + mode + ")!\n" + res);
                     if ("teleport".equals(mode) && PetService.running) {
+                        startService(new Intent(this, PetService.class).setAction("portal_out"));
                         ui.postDelayed(() -> stopService(new Intent(this, PetService.class)), 900);
                     }
                 });
@@ -291,8 +290,11 @@ public class TeleportActivity extends Activity {
                 Characters.customDir(this).getAbsolutePath(),
                 ""
         );
+        Characters.invalidateCache();
         if (bundle.has("appearance")) Characters.saveAppearanceFromJson(this, targetId, bundle.optJSONObject("appearance"));
         if (bundle.has("routine")) MemoryActivity.applyRoutineJson(this, bundle.optJSONObject("routine"));
+        String incomingCustomName = bundle.optString("custom_name", "").trim();
+        if (!incomingCustomName.isEmpty()) Characters.setCustomName(this, targetId, incomingCustomName);
         getSharedPreferences("pet", 0).edit().putString("character", Characters.normalize(this, targetId)).apply();
         PythonBridge.module(this).callAttr("progression_event", dest.getAbsolutePath(), "teleport", "Sync Wi-Fi (" + mode + ")");
         ui.post(() -> {

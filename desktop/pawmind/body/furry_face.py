@@ -35,6 +35,12 @@ FURRY_RIGS: dict[str, dict] = {
         "hat_y": -79.0,
         "glasses_y": -36.5,
         "collar_y": -4.0,
+        "ear_x": 27.2,
+        "ear_y": -62.2,
+        "ear_angle": 27.0,
+        "ear_w": 14.2,
+        "ear_h": 20.0,
+        "band_y": -74.2,
         "tail_style": "raccoon",
         "tail_base": "#6f6d6c",
         "tail_accent": "#2d2a2a",
@@ -82,6 +88,12 @@ FURRY_RIGS: dict[str, dict] = {
         "hat_y": -80.0,
         "glasses_y": -42.5,
         "collar_y": -6.0,
+        "ear_x": 22.5,
+        "ear_y": -66.5,
+        "ear_angle": 15.0,
+        "ear_w": 13.0,
+        "ear_h": 18.6,
+        "band_y": -76.5,
         "tail_style": "wolf_neon",
         "tail_base": "#8e969e",
         "tail_accent": "#22f0ff",
@@ -129,6 +141,12 @@ FURRY_RIGS: dict[str, dict] = {
         "hat_y": -80.0,
         "glasses_y": -42.0,
         "collar_y": -9.0,
+        "ear_x": 22.8,
+        "ear_y": -65.2,
+        "ear_angle": 15.0,
+        "ear_w": 13.0,
+        "ear_h": 18.6,
+        "band_y": -76.0,
         "tail_style": "husky",
         "tail_base": "#66b5f5",
         "tail_accent": "#f8f9fc",
@@ -176,6 +194,12 @@ FURRY_RIGS: dict[str, dict] = {
         "hat_y": -82.0,
         "glasses_y": -30.5,
         "collar_y": -5.0,
+        "ear_x": 24.6,
+        "ear_y": -59.5,
+        "ear_angle": 21.0,
+        "ear_w": 13.0,
+        "ear_h": 18.6,
+        "band_y": -70.2,
         "tail_style": "fox_chef",
         "tail_base": "#4c5158",
         "tail_accent": "#f6ebd5",
@@ -224,6 +248,12 @@ FURRY_RIGS: dict[str, dict] = {
         "hat_y": -80.0,
         "glasses_y": -38.0,
         "collar_y": -10.0,
+        "ear_x": 29.0,
+        "ear_y": -59.0,
+        "ear_angle": 31.0,
+        "ear_w": 13.6,
+        "ear_h": 19.4,
+        "band_y": -70.6,
         "tail_style": "dragon",
         "tail_base": "#36b6f4",
         "tail_accent": "#f1f9fe",
@@ -277,6 +307,12 @@ DEFAULT_FURRY_RIG: dict = {
     "hat_y": -76.0,
     "glasses_y": -36.0,
     "collar_y": -6.0,
+    "ear_x": 25.8,
+    "ear_y": -58.2,
+    "ear_angle": 22.0,
+    "ear_w": 13.8,
+    "ear_h": 19.4,
+    "band_y": -69.8,
     "tail_style": "fox_chef",
     "tail_base": "#63e56f",
     "tail_accent": "#f5efe6",
@@ -326,6 +362,7 @@ def compute_fullbody_pose(
     audio_groove: float = 0.0,
     audio_beat: float = 0.0,
     gaze=(0.0, 0.0),
+    tail_phase: float | None = None,
 ) -> dict:
     emo = str(emotion or "observando").lower()
     gx = max(-1.0, min(1.0, float(gaze[0])))
@@ -594,7 +631,8 @@ def compute_fullbody_pose(
         tail_amp = 5.0
         tail_bias = -28.0
 
-    tail_rot = tail_bias + math.sin(now * tail_speed) * tail_amp
+    eff_tail_phase = float(tail_phase) if tail_phase is not None else (now * tail_speed)
+    tail_rot = tail_bias + math.sin(eff_tail_phase) * tail_amp
 
     return {
         "body_dx": body_dx,
@@ -611,6 +649,7 @@ def compute_fullbody_pose(
         "lleg_dy": lleg_dy,
         "rleg_dy": rleg_dy,
         "tail_rot": tail_rot,
+        "tail_speed": tail_speed,
         "wing_flap": wing_flap,
         "shadow_scale": shadow_scale,
         "shadow_alpha": shadow_alpha,
@@ -1043,8 +1082,16 @@ def _draw_live_mouth(
         _mask_baked_mouth(p, rig, hide_corners=True)
         if wave < 0.20:
             p.save()
-            _draw_philtrum(p, rig, ink, my + 0.15)
-            _draw_upper_cat_lip(p, mx, my + 0.5, mw, ink, lift=0.15, width_scale=0.88)
+            if use_snout_lip:
+                shut = QPainterPath()
+                shut.moveTo(mx - mw * 0.80, my - 0.1)
+                shut.quadTo(mx, my + 0.65, mx + mw * 0.80, my - 0.1)
+                p.setPen(QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap))
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(shut)
+            else:
+                _draw_philtrum(p, rig, ink, my + 0.15)
+                _draw_upper_cat_lip(p, mx, my + 0.5, mw, ink, lift=0.15, width_scale=0.88)
             p.restore()
         else:
             norm = (wave - 0.20) / 0.80
@@ -1262,8 +1309,9 @@ def draw_organic_furry_overlay(
     yawn: float = 0.0,
     speaking: bool = False,
     speech_phase: float = 0.0,
+    rig_override: dict | None = None,
 ):
-    rig = rig_for_pet(art_id)
+    rig = rig_override if isinstance(rig_override, dict) else rig_for_pet(art_id)
     lx, rx, ey = rig["lx"], rig["rx"], rig["ey"]
     ew, eh = rig["ew"], rig["eh"]
     lid_color = QColor(rig["lid_color"])
@@ -1691,28 +1739,21 @@ def draw_organic_furry_vector(
     smile.quadTo(3.6, -13.5, 7.8, -18.0)
     p.drawPath(smile)
 
-    saved = FURRY_RIGS.get("_vector_tmp")
-    FURRY_RIGS["_vector_tmp"] = custom_rig
-    try:
-        draw_organic_furry_overlay(
-            p,
-            "_vector_tmp",
-            gaze=gaze,
-            blink=blink,
-            emotion=emotion,
-            carinho=carinho,
-            wink_side=wink_side,
-            blush=blush,
-            star_eyes=star_eyes,
-            yawn=yawn,
-            speaking=speaking,
-            speech_phase=speech_phase,
-        )
-    finally:
-        if saved is None:
-            FURRY_RIGS.pop("_vector_tmp", None)
-        else:
-            FURRY_RIGS["_vector_tmp"] = saved
+    draw_organic_furry_overlay(
+        p,
+        "",
+        gaze=gaze,
+        blink=blink,
+        emotion=emotion,
+        carinho=carinho,
+        wink_side=wink_side,
+        blush=blush,
+        star_eyes=star_eyes,
+        yawn=yawn,
+        speaking=speaking,
+        speech_phase=speech_phase,
+        rig_override=custom_rig,
+    )
 
     if head_front_draw_fn is not None:
         head_front_draw_fn()

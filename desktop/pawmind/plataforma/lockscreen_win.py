@@ -27,6 +27,9 @@ def render_lockscreen_image(
     synapses: int = 121451,
     width: int = 1920,
     height: int = 1080,
+    pet_id: str | None = None,
+    hd_art: bool = False,
+    art_dir=None,
 ) -> Path:
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,7 +65,18 @@ def render_lockscreen_image(
     scale = min(width / 1920.0, height / 1080.0) * 3.1
     p.scale(scale, scale)
     shape = dict(EYE_SHAPES.get(emotion, EYE_SHAPES["feliz"]))
-    draw_face(p, shape, gaze=(0.0, 0.0), blink=1.0, emotion=emotion, carinho=(emotion == "feliz"), aparencia=aparencia)
+    draw_face(
+        p,
+        shape,
+        gaze=(0.0, 0.0),
+        blink=1.0,
+        emotion=emotion,
+        carinho=(emotion == "feliz"),
+        aparencia=aparencia,
+        pet_id=pet_id,
+        hd_art=bool(hd_art),
+        art_dir=art_dir,
+    )
     p.restore()
 
     card_w = min(width * 0.68, 1260)

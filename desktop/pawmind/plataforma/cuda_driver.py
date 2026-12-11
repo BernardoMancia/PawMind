@@ -5,9 +5,12 @@ from ctypes import POINTER, byref, c_char_p, c_float, c_int, c_size_t, c_uint, c
 import math
 import os
 from pathlib import Path
+import threading
 import time
 
 from .cuda_loader import attach_runtime_paths, default_runtime_dir
+
+_DLL_DIR_HANDLES: list = []
 
 _CUDA_KERNEL_SRC = r"""
 extern "C" __global__
@@ -15,10 +18,12 @@ void init_synapses_u16_i8(
     unsigned short* __restrict__ indices,
     signed char* __restrict__ weights,
     unsigned long long n_syn,
-    unsigned int seed
+    unsigned int seed,
+    unsigned int n_lif
 ) {
     unsigned long long idx = ((unsigned long long)blockIdx.x) * blockDim.x + threadIdx.x;
     unsigned long long stride = ((unsigned long long)gridDim.x) * blockDim.x;
+    unsigned int lim = n_lif > 0U ? n_lif : 65536U;
     for (unsigned long long i = idx; i < n_syn; i += stride) {
         unsigned int x = (unsigned int)(i ^ ((unsigned long long)seed * 2654435761ULL));
         x ^= x >> 16;
@@ -26,7 +31,7 @@ void init_synapses_u16_i8(
         x ^= x >> 15;
         x *= 0x846ca68bU;
         x ^= x >> 16;
-        indices[i] = (unsigned short)(x & 0xFFFFU);
+        indices[i] = (unsigned short)(x % lim);
         signed char w = (signed char)(((int)((x >> 16) % 208U)) - 96);
         weights[i] = w;
     }
@@ -170,6 +175,7 @@ class NativeCUDACortex:
     def __init__(self, *, seed: int = 7, runtime_dir: Path | None = None):
         self.seed = int(seed or 7)
         self.runtime_dir = runtime_dir
+        self._lock = threading.RLock()
         self._cu = None
         self._ctx = c_void_p(0)
         self._mod = c_void_p(0)
@@ -183,9 +189,18 @@ class NativeCUDACortex:
         self.deg = 0
         self.vram_mb = 0.0
         self.last_spikes = 0
+        self._cur_active_key = "active_a"
+        self._nxt_active_key = "active_b"
         self.step_counter = 0
         self.cc_str = ""
         self.last_error = ""
+
+    def __del__(self):
+        try:
+            if getattr(self, "active", False) or (getattr(self, "_ctx", None) and self._ctx.value):
+                self.release()
+        except Exception:
+            pass
 
     def _check(self, rc: int, op: str):
         if rc != 0:
@@ -197,7 +212,7 @@ class NativeCUDACortex:
             os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
         if hasattr(os, "add_dll_directory"):
             try:
-                os.add_dll_directory(bin_dir)
+                _DLL_DIR_HANDLES.append(os.add_dll_directory(bin_dir))
             except Exception:
                 pass
         nvrtc = ctypes.WinDLL(str(nvrtc_path))
@@ -216,34 +231,46 @@ class NativeCUDACortex:
         nvrtc.nvrtcDestroyProgram.argtypes = [POINTER(c_void_p)]
         nvrtc.nvrtcDestroyProgram.restype = c_int
 
-        prog = c_void_p(0)
         src_b = _CUDA_KERNEL_SRC.encode("utf-8")
-        if nvrtc.nvrtcCreateProgram(byref(prog), src_b, b"pawmind_lif.cu", 0, None, None) != 0:
-            raise RuntimeError("nvrtcCreateProgram falhou")
-        try:
-            arch = f"--gpu-architecture=compute_{cc_major}{cc_minor}".encode("ascii")
-            opts = (c_char_p * 2)(arch, b"--use_fast_math")
-            rc = nvrtc.nvrtcCompileProgram(prog, 2, opts)
-            if rc != 0:
-                opts_fb = (c_char_p * 1)(b"--gpu-architecture=compute_89")
-                rc = nvrtc.nvrtcCompileProgram(prog, 1, opts_fb)
-            if rc != 0:
+        cc_val = int(cc_major) * 10 + int(cc_minor)
+        arch_candidates: list[str] = [f"compute_{cc_major}{cc_minor}"]
+        for fb_cc, fb_arch in ((89, "compute_89"), (80, "compute_80"), (75, "compute_75"), (60, "compute_60"), (52, "compute_52")):
+            if cc_val >= fb_cc and fb_arch not in arch_candidates:
+                arch_candidates.append(fb_arch)
+        if "compute_52" not in arch_candidates:
+            arch_candidates.append("compute_52")
+
+        last_err_msg = ""
+        for arch_str in arch_candidates:
+            prog = c_void_p(0)
+            if nvrtc.nvrtcCreateProgram(byref(prog), src_b, b"pawmind_lif.cu", 0, None, None) != 0:
+                raise RuntimeError("nvrtcCreateProgram falhou")
+            try:
+                arch = f"--gpu-architecture={arch_str}".encode("ascii")
+                opts = (c_char_p * 2)(arch, b"--use_fast_math")
+                rc = nvrtc.nvrtcCompileProgram(prog, 2, opts)
+                if rc == 0:
+                    ptx_sz = c_size_t(0)
+                    if nvrtc.nvrtcGetPTXSize(prog, byref(ptx_sz)) != 0 or ptx_sz.value <= 0:
+                        raise RuntimeError("nvrtcGetPTXSize falhou")
+                    ptx_buf = ctypes.create_string_buffer(ptx_sz.value)
+                    if nvrtc.nvrtcGetPTX(prog, ptx_buf) != 0:
+                        raise RuntimeError("nvrtcGetPTX falhou")
+                    return ptx_buf.raw
                 log_sz = c_size_t(0)
                 nvrtc.nvrtcGetProgramLogSize(prog, byref(log_sz))
                 buf = ctypes.create_string_buffer(max(1, log_sz.value))
                 nvrtc.nvrtcGetProgramLog(prog, buf)
-                raise RuntimeError(f"NVRTC compile erro ({rc}): {buf.value.decode('utf-8', errors='replace')[:240]}")
-            ptx_sz = c_size_t(0)
-            if nvrtc.nvrtcGetPTXSize(prog, byref(ptx_sz)) != 0 or ptx_sz.value <= 0:
-                raise RuntimeError("nvrtcGetPTXSize falhou")
-            ptx_buf = ctypes.create_string_buffer(ptx_sz.value)
-            if nvrtc.nvrtcGetPTX(prog, ptx_buf) != 0:
-                raise RuntimeError("nvrtcGetPTX falhou")
-            return ptx_buf.raw
-        finally:
-            nvrtc.nvrtcDestroyProgram(byref(prog))
+                last_err_msg = f"NVRTC compile erro ({rc}, {arch_str}): {buf.value.decode('utf-8', errors='replace')[:240]}"
+            finally:
+                nvrtc.nvrtcDestroyProgram(byref(prog))
+        raise RuntimeError(last_err_msg or "NVRTC compile falhou em todas as arquiteturas.")
 
     def activate(self, neurons: int = 65536, synapses: int = 280_000_000) -> bool:
+        with self._lock:
+            return self._activate_locked(neurons=neurons, synapses=synapses)
+
+    def _activate_locked(self, neurons: int = 65536, synapses: int = 280_000_000) -> bool:
         if self.active:
             return True
         info = probe_native_cuda(self.runtime_dir)
@@ -327,11 +354,13 @@ class NativeCUDACortex:
             a_w = self._ptrs["weights"]
             a_nsyn = c_uint64(syn)
             a_seed = c_uint(self.seed & 0xFFFFFFFF)
-            params = (c_void_p * 4)(
+            a_nlif = c_uint(n)
+            params = (c_void_p * 5)(
                 ctypes.cast(byref(a_idx), c_void_p),
                 ctypes.cast(byref(a_w), c_void_p),
                 ctypes.cast(byref(a_nsyn), c_void_p),
                 ctypes.cast(byref(a_seed), c_void_p),
+                ctypes.cast(byref(a_nlif), c_void_p),
             )
             self._check(
                 cu.cuLaunchKernel(self._f_init, 4096, 1, 1, 256, 1, 1, 0, None, params, None),
@@ -345,6 +374,8 @@ class NativeCUDACortex:
             self.vram_mb = round(total_bytes / (1024.0 * 1024.0), 1)
             self.active = True
             self.last_spikes = 0
+            self._cur_active_key = "active_a"
+            self._nxt_active_key = "active_b"
             self.step_counter = 0
             self.last_error = ""
             return True
@@ -354,6 +385,10 @@ class NativeCUDACortex:
             return False
 
     def step(self, dt_ms: float, sensory_drive: float = 0.25) -> float:
+        with self._lock:
+            return self._step_locked(dt_ms, sensory_drive)
+
+    def _step_locked(self, dt_ms: float, sensory_drive: float = 0.25) -> float:
         if not self.active or self._cu is None:
             return 0.0
         t0 = time.perf_counter()
@@ -370,8 +405,8 @@ class NativeCUDACortex:
         c_nlif = c_int(self.neurons)
         c_max_act = c_int(4096)
 
-        cur_key = "active_a"
-        nxt_key = "active_b"
+        cur_key = self._cur_active_key
+        nxt_key = self._nxt_active_key
         n_act = self.last_spikes
         blocks_upd = (self.neurons + 255) // 256
 
@@ -430,41 +465,46 @@ class NativeCUDACortex:
             cur_key, nxt_key = nxt_key, cur_key
 
         self._check(cu.cuCtxSynchronize(), "Sync(step)")
+        self._cur_active_key = cur_key
+        self._nxt_active_key = nxt_key
         self.last_spikes = n_act
         return round((time.perf_counter() - t0) * 1000.0, 2)
 
     def release(self) -> float:
-        t0 = time.perf_counter()
-        cu = self._cu
-        if cu is not None and self._ctx.value:
-            try:
-                cu.cuCtxSetCurrent(self._ctx)
-            except Exception:
-                pass
-            for ptr in list(self._ptrs.values()):
-                if ptr.value:
-                    try:
-                        cu.cuMemFree_v2(ptr)
-                    except Exception:
-                        pass
-            self._ptrs.clear()
-            if self._mod.value:
+        with self._lock:
+            t0 = time.perf_counter()
+            cu = self._cu
+            if cu is not None and self._ctx.value:
                 try:
-                    cu.cuModuleUnload(self._mod)
+                    cu.cuCtxSetCurrent(self._ctx)
                 except Exception:
                     pass
-                self._mod = c_void_p(0)
-            try:
-                cu.cuCtxDestroy_v2(self._ctx)
-            except Exception:
-                pass
-            self._ctx = c_void_p(0)
-        self._f_init = c_void_p(0)
-        self._f_prop = c_void_p(0)
-        self._f_upd = c_void_p(0)
-        self.active = False
-        self.neurons = 0
-        self.synapses = 0
-        self.vram_mb = 0.0
-        self.last_spikes = 0
-        return round((time.perf_counter() - t0) * 1000.0, 2)
+                for ptr in list(self._ptrs.values()):
+                    if ptr.value:
+                        try:
+                            cu.cuMemFree_v2(ptr)
+                        except Exception:
+                            pass
+                self._ptrs.clear()
+                if self._mod.value:
+                    try:
+                        cu.cuModuleUnload(self._mod)
+                    except Exception:
+                        pass
+                    self._mod = c_void_p(0)
+                try:
+                    cu.cuCtxDestroy_v2(self._ctx)
+                except Exception:
+                    pass
+                self._ctx = c_void_p(0)
+            self._f_init = c_void_p(0)
+            self._f_prop = c_void_p(0)
+            self._f_upd = c_void_p(0)
+            self.active = False
+            self.neurons = 0
+            self.synapses = 0
+            self.vram_mb = 0.0
+            self.last_spikes = 0
+            self._cur_active_key = "active_a"
+            self._nxt_active_key = "active_b"
+            return round((time.perf_counter() - t0) * 1000.0, 2)

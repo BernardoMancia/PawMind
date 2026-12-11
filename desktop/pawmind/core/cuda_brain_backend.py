@@ -220,6 +220,13 @@ class CUDABrainBackend:
         except Exception as err:
             self.last_error = f"CuPy indisponível: {err}"
             self._gpu_state.clear()
+            gc.collect()
+            if self._cp is not None:
+                try:
+                    self._cp.get_default_memory_pool().free_all_blocks()
+                    self._cp.get_default_pinned_memory_pool().free_all_blocks()
+                except Exception:
+                    pass
             return False
 
     def _try_init_torch(self, neurons: int, syn: int) -> bool:
@@ -254,6 +261,12 @@ class CUDABrainBackend:
         except Exception as err:
             self.last_error = f"PyTorch CUDA indisponível: {err}"
             self._gpu_state.clear()
+            gc.collect()
+            if self._torch is not None:
+                try:
+                    self._torch.cuda.empty_cache()
+                except Exception:
+                    pass
             return False
 
     def release_vram(self) -> float:
@@ -294,66 +307,71 @@ class CUDABrainBackend:
         with self._lock:
             if not self.gpu_active:
                 return 0.0
-            t0 = time.perf_counter()
-            steps = max(1, min(100, int(round(dt_ms / 5.0))))
-            drive = max(0.02, min(0.95, float(sensory_drive)))
-            if self.backend_name == "nvrtc" and self._native_drv is not None:
-                self.last_step_ms = float(self._native_drv.step(dt_ms, sensory_drive=drive))
-                return self.last_step_ms
-            if self.backend_name == "cupy" and self._cp is not None:
-                cp = self._cp
-                st = self._gpu_state
-                n = self.gpu_neurons
-                threads = 256
-                blocks_upd = (n + threads - 1) // threads
-                for _ in range(steps):
-                    act = st["active_idx"]
-                    n_act = int(act.size)
-                    if n_act > 0:
-                        self._k_prop(
-                            (min(n_act, 2048),),
-                            (256,),
-                            (act, min(n_act, 2048), st["indptr"], st["indices"], st["weights_i8"], st["row_scale"], st["v"], n),
+            try:
+                t0 = time.perf_counter()
+                steps = max(1, min(100, int(round(dt_ms / 5.0))))
+                drive = max(0.02, min(0.95, float(sensory_drive)))
+                if self.backend_name == "nvrtc" and self._native_drv is not None:
+                    self.last_step_ms = float(self._native_drv.step(dt_ms, sensory_drive=drive))
+                    return self.last_step_ms
+                if self.backend_name == "cupy" and self._cp is not None:
+                    cp = self._cp
+                    st = self._gpu_state
+                    n = self.gpu_neurons
+                    threads = 256
+                    blocks_upd = (n + threads - 1) // threads
+                    for _ in range(steps):
+                        act = st["active_idx"]
+                        n_act = int(act.size)
+                        if n_act > 0:
+                            self._k_prop(
+                                (min(n_act, 2048),),
+                                (256,),
+                                (act, min(n_act, 2048), st["indptr"], st["indices"], st["weights_i8"], st["row_scale"], st["v"], n),
+                            )
+                        noise = st["rs"].normal(drive * 0.045, 0.032, size=n, dtype=cp.float32)
+                        self._k_upd(
+                            (blocks_upd,),
+                            (threads,),
+                            (st["v"], st["a"], st["ref"], st["decay"], st["adapt_b"], st["adapt_decay"], noise, st["fired"], n),
                         )
-                    noise = st["rs"].normal(drive * 0.045, 0.032, size=n, dtype=cp.float32)
-                    self._k_upd(
-                        (blocks_upd,),
-                        (threads,),
-                        (st["v"], st["a"], st["ref"], st["decay"], st["adapt_b"], st["adapt_decay"], noise, st["fired"], n),
-                    )
-                    st["active_idx"] = cp.nonzero(st["fired"])[0].astype(cp.int32)
-                cp.cuda.Stream.null.synchronize()
-            elif self.backend_name == "torch" and self._torch is not None:
-                torch = self._torch
-                st = self._gpu_state
-                n = self.gpu_neurons
-                deg = st["deg"]
-                v = st["v"]
-                a = st["a"]
-                ref = st["ref"]
-                for _ in range(steps):
-                    act = st["active_idx"]
-                    if act.numel() > 0:
-                        sel = act[:512]
-                        offsets = torch.arange(deg, device=st["dev"], dtype=torch.int64)
-                        flat_edges = (sel.unsqueeze(1) * deg + offsets.unsqueeze(0)).reshape(-1)
-                        cols = st["indices"][flat_edges].to(torch.int64)
-                        vals = st["weights_i8"][flat_edges].to(torch.float32) * 0.00028
-                        v.index_add_(0, cols, vals)
-                    v.mul_(st["decay"]).add_(torch.randn(n, device=st["dev"]) * 0.032 + drive * 0.045)
-                    in_ref = ref > 0
-                    v[in_ref] = 0.0
-                    ref[in_ref] -= 1
-                    v.clamp_(min=-0.5)
-                    fired = v >= (1.0 + a)
-                    a.mul_(st["adapt_decay"])
-                    v[fired] = 0.0
-                    ref[fired] = 3
-                    a[fired] += 0.018
-                    st["active_idx"] = torch.nonzero(fired, as_tuple=False).reshape(-1)
-                torch.cuda.synchronize()
-            self.last_step_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            return self.last_step_ms
+                        st["active_idx"] = cp.nonzero(st["fired"])[0].astype(cp.int32)
+                    cp.cuda.Stream.null.synchronize()
+                elif self.backend_name == "torch" and self._torch is not None:
+                    torch = self._torch
+                    st = self._gpu_state
+                    n = self.gpu_neurons
+                    deg = st["deg"]
+                    v = st["v"]
+                    a = st["a"]
+                    ref = st["ref"]
+                    for _ in range(steps):
+                        act = st["active_idx"]
+                        if act.numel() > 0:
+                            sel = act[:512]
+                            offsets = torch.arange(deg, device=st["dev"], dtype=torch.int64)
+                            flat_edges = (sel.unsqueeze(1) * deg + offsets.unsqueeze(0)).reshape(-1)
+                            cols = st["indices"][flat_edges].to(torch.int64)
+                            vals = st["weights_i8"][flat_edges].to(torch.float32) * 0.00028
+                            v.index_add_(0, cols, vals)
+                        v.mul_(st["decay"]).add_(torch.randn(n, device=st["dev"]) * 0.032 + drive * 0.045)
+                        in_ref = ref > 0
+                        v[in_ref] = 0.0
+                        ref[in_ref] -= 1
+                        v.clamp_(min=-0.5)
+                        fired = v >= (1.0 + a)
+                        a.mul_(st["adapt_decay"])
+                        v[fired] = 0.0
+                        ref[fired] = 3
+                        a[fired] += 0.018
+                        st["active_idx"] = torch.nonzero(fired, as_tuple=False).reshape(-1)
+                    torch.cuda.synchronize()
+                self.last_step_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                return self.last_step_ms
+            except Exception as err:
+                self.last_error = f"Fallback automático para CPU após erro CUDA: {err}"
+                self.release_vram()
+                return 0.0
 
     def stimulate(self, intensities):
         self.cpu_brain.stimulate(intensities)
@@ -438,3 +456,21 @@ class CUDABrainBackend:
 
     def load(self, path):
         return self.cpu_brain.load(path)
+
+    def to_state_dict(self):
+        return self.cpu_brain.to_state_dict()
+
+    def set_neurogenesis_factor(self, factor):
+        return self.cpu_brain.set_neurogenesis_factor(factor)
+
+    def export_runtime_state(self):
+        return self.cpu_brain.export_runtime_state()
+
+    def import_runtime_state(self, state):
+        return self.cpu_brain.import_runtime_state(state)
+
+    def set_recording(self, enabled: bool):
+        return self.cpu_brain.set_recording(enabled)
+
+    def clear_raster(self):
+        return self.cpu_brain.clear_raster()

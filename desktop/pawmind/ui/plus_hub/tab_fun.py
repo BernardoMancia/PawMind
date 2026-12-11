@@ -184,6 +184,9 @@ class FunComedyTabMixin:
         lay.addWidget(g_mis)
 
         self._reflex_armed = False
+        self._reflex_timer = QTimer(self)
+        self._reflex_timer.setSingleShot(True)
+        self._reflex_timer.timeout.connect(self._reflex_ready)
         scroll.setWidget(w)
         return scroll
 
@@ -280,8 +283,9 @@ class FunComedyTabMixin:
             self._reflex_armed = True
             self.btn_reflex.setText("AGUARDE...")
             self.lbl_quiz.setText("Espere o botão ficar PRONTO e clique o mais rápido possível!")
-            QTimer.singleShot(int(wait * 1000), self._reflex_ready)
+            self._reflex_timer.start(int(wait * 1000))
         else:
+            self._reflex_timer.stop()
             res = self.app.quiz.tap_reflex()
             self._reflex_armed = False
             self.btn_reflex.setText("Iniciar Desafio de Reflexo")
@@ -433,6 +437,7 @@ class FunComedyTabMixin:
         folder = QFileDialog.getExistingDirectory(self, "Escolher Pasta de Memes / GIFs / Imagens")
         if folder:
             self.app.meme_engine.set_gallery_folder(folder)
+            self.app.plus_prefs["meme_folder"] = folder
             self.app.plus_prefs["meme_gallery_folder"] = folder
             self.app.save_plus_state()
             self.lbl_free_expr.setText(f"Galeria de memes configurada: {folder}")

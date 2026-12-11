@@ -11,7 +11,7 @@ import java.io.*;
 import java.util.*;
 
 public class MemoryActivity extends Activity {
-    static final String[] FILES = {"nervous.json","drives.json","conditioning.json","protest.json","sad_protest.json","preferences.json","episodes.jsonl","castigo.json","android.json","snapshot.json","progression.json","appearance.json","care.json","cognitive_v3.json","inventory.json","shop.json","daily_reports.json"};
+    static final String[] FILES = {"nervous.json","drives.json","conditioning.json","protest.json","sad_protest.json","preferences.json","episodes.jsonl","castigo.json","android.json","snapshot.json","progression.json","appearance.json","care.json","cognitive_v3.json","inventory.json","shop.json","daily_reports.json","self_identity.json","meme_state.json","self_modules_index.json"};
     private TextView body,identity,summary;
     private PetView portrait;
     private String inspected,pendingPet;
@@ -61,8 +61,29 @@ public class MemoryActivity extends Activity {
     }
     static String read(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream(); byte[] b=new byte[8192]; int n;
-        while ((n=in.read(b))!=-1) { out.write(b,0,n); if(out.size()>4_000_000) throw new IOException("Arquivo maior que 4 MB"); }
+        while ((n=in.read(b))!=-1) { out.write(b,0,n); if(out.size()>12_000_000) throw new IOException("Arquivo maior que 12 MB"); }
         return out.toString("UTF-8");
+    }
+    static void deleteRecursive(File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory()) {
+            File[] kids = target.listFiles();
+            if (kids != null) for (File k : kids) deleteRecursive(k);
+        }
+        target.delete();
+    }
+    static void copyRecursive(File src, File dst) throws IOException {
+        if (src == null || !src.exists()) return;
+        if (src.isDirectory()) {
+            if (!dst.exists() && !dst.mkdirs()) throw new IOException("Falha ao copiar pasta");
+            File[] kids = src.listFiles();
+            if (kids != null) for (File k : kids) copyRecursive(k, new File(dst, k.getName()));
+        } else {
+            try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
+                byte[] buf = new byte[8192]; int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            }
+        }
     }
     static String read(File file) throws IOException { try(InputStream in=new FileInputStream(file)) { return read(in); } }
     static void write(File f,String s) throws IOException {
@@ -72,7 +93,7 @@ public class MemoryActivity extends Activity {
     static void backupFor(Context c,Uri uri,String id) throws Exception {
         String norm = Characters.normalize(c, id);
         JSONObject root=new JSONObject(), entries=new JSONObject();
-        root.put("format","pestinha-plus"); root.put("version",2); root.put("origin","android");
+        root.put("format","pawmind"); root.put("version",2); root.put("origin","android");
         root.put("scope","full"); root.put("pet_id",norm); root.put("pet",norm);
         root.put("custom_name", Characters.customName(c, norm));
         root.put("exported_at",System.currentTimeMillis());
@@ -125,6 +146,7 @@ public class MemoryActivity extends Activity {
                 .setNegativeButton("Cancelar",null).setPositiveButton("Apagar",(d,w)-> {
                     if(PetService.busy) { toast("Guarde o pet primeiro."); return; }
                     for(String name:FILES) new File(inspectedDirectory(),name).delete();
+                    for(String extra:new String[]{"memes","self_modules","vector_rag.db","vector_rag.db-wal","vector_rag.db-shm"}) deleteRecursive(new File(inspectedDirectory(),extra));
                     toast("Memória apagada."); render();
                 }).show();
         });
@@ -156,7 +178,7 @@ public class MemoryActivity extends Activity {
                 JSONObject data=new JSONObject(read(in));
                 String fmt = data.optString("format");
                 int ver = data.optInt("version");
-                boolean isV2 = "pestinha-plus".equals(fmt) && ver == 2;
+                boolean isV2 = ("pawmind".equals(fmt) || "pestinha-plus".equals(fmt)) && ver == 2;
                 boolean isV1 = "pestinha-android".equals(fmt) && ver == 1;
                 String backupPet = isV2 ? data.optString("pet_id", data.optString("pet")) : data.optString("pet");
                 if((!isV2 && !isV1) || !targetPet.equals(backupPet)) throw new IOException("Formato ou personagem incompatível");
@@ -171,14 +193,24 @@ public class MemoryActivity extends Activity {
                     else for(String line:value.split("\n")) if(!line.trim().isEmpty()) new JSONObject(line);
                 }
                 JSONObject neural=new JSONObject(files.getString("nervous.json"));
-                if(neural.optInt("seed")!=Characters.definition(this,targetPet).getInt("seed")||neural.optInt("version")!=1)throw new IOException("Rede incompatível");
+                if(neural.optInt("seed")!=Characters.definition(this,targetPet).getInt("seed")||neural.optInt("version",1)<1)throw new IOException("Rede incompatível");
                 File parent=dest.getParentFile(); if(!parent.exists()&&!parent.mkdirs())throw new IOException("Falha ao preparar pasta");
                 File stage=new File(parent,"restore-"+System.nanoTime()); if(!stage.mkdir())throw new IOException("Falha ao preparar backup");
+                if(dest.isDirectory()) {
+                    File[] existing = dest.listFiles();
+                    if(existing!=null) {
+                        for(File ef:existing) {
+                            if(!allowed.contains(ef.getName())) {
+                                try { copyRecursive(ef, new File(stage, ef.getName())); } catch(Exception ignored) {}
+                            }
+                        }
+                    }
+                }
                 for(String key:allowed) if(files.has(key))write(new File(stage,key),files.getString(key));
                 File previous=new File(parent,"previous-"+System.nanoTime());
                 boolean existed=dest.exists(); if(existed&&!dest.renameTo(previous))throw new IOException("Falha ao guardar memória atual");
                 if(!stage.renameTo(dest)) { if(existed)previous.renameTo(dest); throw new IOException("Falha ao restaurar"); }
-                if(existed) { File[] oldFiles = previous.listFiles(); if(oldFiles!=null) for(File f:oldFiles)f.delete(); previous.delete(); }
+                if(existed) deleteRecursive(previous);
                 if(isV2) {
                     if(data.has("appearance")) Characters.saveAppearanceFromJson(this, targetPet, data.optJSONObject("appearance"));
                     if(data.has("routine")) applyRoutineJson(this, data.optJSONObject("routine"));
@@ -202,7 +234,7 @@ public class MemoryActivity extends Activity {
     private void render() {
         try {
             boolean live=PetService.running&&inspected.equals(petId(this));
-            JSONObject definition=Characters.definition(this,inspected);portrait.jorge=inspected.equals("jorge");portrait.appearance(Characters.appearance(this,inspected));portrait.invalidate();identity.setText(definition.optString("nome")+" • "+(live?"ao vivo":"último estado salvo")+"\n"+definition.optString("descricao","")+"\nConsultar este painel não troca o pet solto.");
+            JSONObject definition=Characters.definition(this,inspected);portrait.appearance(Characters.appearance(this,inspected));portrait.invalidate();identity.setText(definition.optString("nome")+" • "+(live?"ao vivo":"último estado salvo")+"\n"+definition.optString("descricao","")+"\nConsultar este painel não troca o pet solto.");
             objectChart(temperament,definition.optJSONObject("temperamento"),1,android.graphics.Color.rgb(79,179,255),"×");
             String raw=live?PetService.liveSnapshot:"";
             if(raw.isEmpty()) { File f=new File(inspectedDirectory(),"snapshot.json"); if(!f.exists()){summary.setText("Ainda sem estado salvo para "+Characters.name(this,inspected));for(MetricChart c:new MetricChart[]{needs,motors,habituation,usage,interactions})objectChart(c,null,1,Design.ACCENT,"");body.setText("MEMÓRIA • "+inspected+"\n\nSolte o pet para começar a acompanhar o cérebro. A memória antiga será carregada automaticamente.");return;} raw=read(f); }

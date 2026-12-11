@@ -19,6 +19,7 @@ import java.nio.ByteBuffer;
 import java.util.*;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class QrScannerActivity extends Activity {
     public static final String EXTRA_QR_TEXT = "qr_text";
@@ -42,9 +43,18 @@ public class QrScannerActivity extends Activity {
     private boolean hasFlash = false;
     private boolean flashOn = false;
     private volatile boolean found = false;
+    private volatile boolean closing = false;
+    private final Object camStateLock = new Object();
     private long lastDecodeAt = 0L;
     private byte[] yBuf;
     private final Semaphore cameraLock = new Semaphore(1);
+    private final AtomicBoolean lockHeld = new AtomicBoolean(false);
+
+    private void releaseCameraLockSafe() {
+        if (lockHeld.compareAndSet(true, false)) {
+            cameraLock.release();
+        }
+    }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -223,9 +233,10 @@ public class QrScannerActivity extends Activity {
                 hintView.setText("Câmera ocupada, tente novamente.");
                 return;
             }
+            lockHeld.set(true);
             mgr.openCamera(chosenId, stateCallback, camHandler);
         } catch (Exception e) {
-            cameraLock.release();
+            releaseCameraLockSafe();
             hintView.setText("Erro ao abrir câmera: " + e.getMessage());
         }
     }
@@ -248,16 +259,24 @@ public class QrScannerActivity extends Activity {
 
     private final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
         @Override public void onOpened(CameraDevice camera) {
-            cameraLock.release();
-            cameraDevice = camera;
-            startPreviewSession();
+            releaseCameraLockSafe();
+            synchronized (camStateLock) {
+                if (closing || found || isFinishing() || isDestroyed()) {
+                    try { camera.close(); } catch (Throwable ignored) {}
+                    return;
+                }
+                cameraDevice = camera;
+                startPreviewSession();
+            }
         }
         @Override public void onDisconnected(CameraDevice camera) {
-            cameraLock.release();
+            releaseCameraLockSafe();
+            try { camera.close(); } catch (Throwable ignored) {}
             closeCamera();
         }
         @Override public void onError(CameraDevice camera, int error) {
-            cameraLock.release();
+            releaseCameraLockSafe();
+            try { camera.close(); } catch (Throwable ignored) {}
             closeCamera();
             ui.post(() -> { if (!isFinishing()) hintView.setText("Erro na câmera (código " + error + ")."); });
         }
@@ -283,11 +302,16 @@ public class QrScannerActivity extends Activity {
             }
             cameraDevice.createCaptureSession(Arrays.asList(previewSurface, readerSurface), new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession session) {
-                    if (cameraDevice == null) return;
-                    captureSession = session;
-                    try {
-                        captureSession.setRepeatingRequest(previewBuilder.build(), null, camHandler);
-                    } catch (CameraAccessException ignored) {}
+                    synchronized (camStateLock) {
+                        if (closing || cameraDevice == null) {
+                            try { session.close(); } catch (Throwable ignored) {}
+                            return;
+                        }
+                        captureSession = session;
+                        try {
+                            captureSession.setRepeatingRequest(previewBuilder.build(), null, camHandler);
+                        } catch (CameraAccessException ignored) {}
+                    }
                 }
                 @Override public void onConfigureFailed(CameraCaptureSession session) {
                     ui.post(() -> { if (!isFinishing()) hintView.setText("Não foi possível iniciar a visualização da câmera."); });
@@ -382,25 +406,31 @@ public class QrScannerActivity extends Activity {
     }
 
     private void closeCamera() {
-        boolean locked = false;
-        try {
-            locked = cameraLock.tryAcquire(1200, TimeUnit.MILLISECONDS);
-            try { if (captureSession != null) captureSession.close(); } catch (Throwable ignored) {}
+        closing = true;
+        CameraCaptureSession sess;
+        CameraDevice dev;
+        ImageReader reader;
+        Surface surf;
+        synchronized (camStateLock) {
+            sess = captureSession;
             captureSession = null;
-            try { if (cameraDevice != null) cameraDevice.close(); } catch (Throwable ignored) {}
+            dev = cameraDevice;
             cameraDevice = null;
-            try { if (imageReader != null) imageReader.close(); } catch (Throwable ignored) {}
+            reader = imageReader;
             imageReader = null;
-            try { if (previewSurface != null) previewSurface.release(); } catch (Throwable ignored) {}
+            surf = previewSurface;
             previewSurface = null;
-        } catch (InterruptedException ignored) {
-        } finally {
-            if (locked) cameraLock.release();
         }
+        try { if (sess != null) sess.close(); } catch (Throwable ignored) {}
+        try { if (dev != null) dev.close(); } catch (Throwable ignored) {}
+        try { if (reader != null) reader.close(); } catch (Throwable ignored) {}
+        try { if (surf != null) surf.release(); } catch (Throwable ignored) {}
+        releaseCameraLockSafe();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        closing = false;
         if (textureView.isAvailable()) ensureCameraPermissionAndOpen();
     }
 
@@ -460,7 +490,7 @@ public class QrScannerActivity extends Activity {
             float phase = ((SystemClock.uptimeMillis() - startedAt) % 2000L) / 2000f;
             float y = t + 12f + (box - 24f) * (phase < 0.5f ? phase * 2f : (1f - phase) * 2f);
             c.drawLine(l + 10f, y, r - 10f, y, linePaint);
-            postInvalidateDelayed(33);
+            if (isShown() && isAttachedToWindow()) postInvalidateDelayed(33);
         }
     }
 }

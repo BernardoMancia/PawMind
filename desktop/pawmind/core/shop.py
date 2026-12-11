@@ -4,8 +4,28 @@ import time
 from pathlib import Path
 
 from ..store import read_json, write_json
+from .inventory import ITEM_CATALOG
 
 SHOP_REMOVED = True
+
+
+def _safe_int(val, default: int = 0) -> int:
+    try:
+        if isinstance(val, bool) or val is None:
+            return default
+        return int(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_float(val, default: float = 0.0) -> float:
+    try:
+        if isinstance(val, bool) or val is None:
+            return default
+        f = float(val)
+        return f if f == f and abs(f) != float("inf") else default
+    except (TypeError, ValueError, OverflowError):
+        return default
 STARTING_COINS = 0
 
 EVENT_COINS: dict[str, int] = {}
@@ -198,8 +218,8 @@ class PetShopState:
     def _load_dict(self, data: dict):
         if not isinstance(data, dict):
             return
-        self.coins = max(0, int(data.get("coins", 0) or 0))
-        self.total_earned = max(self.coins, int(data.get("total_earned", self.coins) or self.coins))
+        self.coins = max(0, _safe_int(data.get("coins", 0), 0))
+        self.total_earned = max(self.coins, _safe_int(data.get("total_earned", self.coins), self.coins))
         self.owned_items = list(ALL_UNLOCKED_SHOP_IDS)
         theme = str(data.get("notebook_theme", "classic") or "classic")
         self.notebook_theme = theme if theme in NOTEBOOK_THEMES else "classic"
@@ -243,7 +263,7 @@ class PetShopState:
     def has_item(self, item_id: str) -> bool:
         if item_id in self.extras_enabled:
             return bool(self.extras_enabled[item_id])
-        return item_id in SHOP_ITEMS_BY_ID
+        return item_id in SHOP_ITEMS_BY_ID or item_id in ITEM_CATALOG
 
     def set_extra_enabled(self, item_id: str, enabled: bool) -> bool:
         if item_id not in self.extras_enabled:
@@ -340,6 +360,6 @@ def merge_shop_dicts(a: dict, b: dict) -> dict:
         if sig not in seen:
             seen.add(sig)
             out.history.append(dict(h))
-    out.history.sort(key=lambda r: float(r.get("ts", 0.0)))
+    out.history.sort(key=lambda r: _safe_float(r.get("ts", 0.0)))
     out.history = out.history[-40:]
     return out.to_dict()

@@ -28,6 +28,7 @@ class ToyTracker:
 
 def bounce_off(ball, rects):
     b = ball.body
+    hit = False
     for rx, ry, rw, rh in rects:
         nx = max(rx, min(b.x, rx + rw))
         ny = max(ry, min(b.y, ry + rh))
@@ -35,6 +36,7 @@ def bounce_off(ball, rects):
         d2 = dx * dx + dy * dy
         if d2 >= RADIUS * RADIUS:
             continue
+        hit = True
         if d2 < 1e-12:
             options = [(b.x - rx, -1, 0), (rx + rw - b.x, 1, 0), (b.y - ry, 0, -1), (ry + rh - b.y, 0, 1)]
             dist, ux, uy = min(options)
@@ -52,7 +54,8 @@ def bounce_off(ball, rects):
             b.vy -= (1 + REST) * vn * uy
             if abs(b.vy) < 40 and uy < -0.5:
                 b.vy = 0.0
-    ball.place()
+    if hit and (not hasattr(ball, "isVisible") or ball.isVisible()):
+        ball.place()
 
 
 def push_from_cursor(ball, cursor, cursor_vel, now, last_push):

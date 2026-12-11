@@ -12,6 +12,7 @@ public class WidgetActionReceiver extends BroadcastReceiver {
         if (intent == null || !ACTION_WIDGET.equals(intent.getAction())) return;
         String cmd = intent.getStringExtra("cmd");
         if ("toggle".equals(cmd)) {
+            if (PetService.busy && !PetService.running) return;
             if (PetService.running) {
                 context.stopService(new Intent(context, PetService.class));
             } else if (Settings.canDrawOverlays(context)) {

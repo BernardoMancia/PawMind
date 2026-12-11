@@ -39,14 +39,23 @@ class NeuralMonitor(FloatingWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.app.brain.recording = True
+        if hasattr(self.app.brain, "set_recording"):
+            self.app.brain.set_recording(True)
+        else:
+            self.app.brain.recording = True
         if not self.timer.isActive():
             self.timer.start(150)
 
     def hideEvent(self, event):
         self.timer.stop()
-        self.app.brain.recording = False
-        self.app.brain.raster.clear()
+        if hasattr(self.app.brain, "set_recording"):
+            self.app.brain.set_recording(False)
+        else:
+            self.app.brain.recording = False
+            if hasattr(self.app.brain, "clear_raster"):
+                self.app.brain.clear_raster()
+            else:
+                self.app.brain.raster.clear()
         super().hideEvent(event)
 
 

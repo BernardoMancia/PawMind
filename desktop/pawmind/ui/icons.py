@@ -2,12 +2,28 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QCoreApplication, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+_ICON_CACHE_HOOKED = False
+
+
+def _ensure_icon_cleanup_hook():
+    global _ICON_CACHE_HOOKED
+    if _ICON_CACHE_HOOKED:
+        return
+    app = QCoreApplication.instance()
+    if app is not None:
+        try:
+            app.aboutToQuit.connect(vector_icon.cache_clear)
+            _ICON_CACHE_HOOKED = True
+        except Exception:
+            pass
 
 
 @lru_cache(maxsize=256)
 def vector_icon(kind: str, size: int = 20, color_hex: str = "#63e56f") -> QIcon:
+    _ensure_icon_cleanup_hook()
     px = max(16, int(size) * 2)
     pix = QPixmap(px, px)
     pix.fill(Qt.transparent)

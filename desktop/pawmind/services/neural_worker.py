@@ -5,6 +5,8 @@ import threading
 import time
 from collections import deque
 
+from ..log import log
+
 
 class NeuralWorker:
     def __init__(self, brain, name: str = "pawmind-brain", force_async: bool | None = None):
@@ -149,12 +151,12 @@ class NeuralWorker:
                             res = fn()
                         if callable(on_done):
                             on_done(res)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log(f"[neural_worker] erro em call_queue: {exc}")
                     continue
                 if job is None:
                     break
                 try:
                     self._execute(brain, job, chunked=True)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log(f"[neural_worker] erro em step: {exc}")

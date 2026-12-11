@@ -14,7 +14,16 @@ import urllib.parse
 import urllib.request
 from typing import Callable
 
+from ..store import _sem_nan
 from .unified_backup import MAX_BUNDLE_BYTES, merge_unified_bundles, validate_bundle
+
+_LAN_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _lan_urlopen(req: urllib.request.Request, timeout: float):
+    if urllib.request.getproxies():
+        return _LAN_NO_PROXY_OPENER.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
 
 PORT_MIN = 45820
 PORT_MAX = 45890
@@ -26,14 +35,18 @@ MAX_WIRE_BYTES = int(MAX_BUNDLE_BYTES * 1.45) + 65536
 
 
 def local_lan_ip() -> str:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("10.255.255.255", 1))
-        return sock.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
-    finally:
-        sock.close()
+    for probe_ip in ("192.0.2.1", "8.8.8.8"):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect((probe_ip, 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+        except OSError:
+            continue
+        finally:
+            sock.close()
+    return "127.0.0.1"
 
 
 def validate_peer_endpoint(host: str, port: int) -> tuple[str, int]:
@@ -44,15 +57,17 @@ def validate_peer_endpoint(host: str, port: int) -> tuple[str, int]:
         addr = ipaddress.ip_address(clean_host)
     except ValueError as exc:
         raise ValueError("Host deve ser um endereço IP local da mesma rede Wi-Fi.") from exc
-    if clean_host == "169.254.169.254" or addr.is_unspecified or addr.is_multicast:
+    mapped = getattr(addr, "ipv4_mapped", None)
+    eff = mapped if mapped is not None else addr
+    if str(eff) == "169.254.169.254" or eff.is_unspecified or eff.is_multicast:
         raise ValueError("Endereço IP não permitido para sincronização local.")
-    if not (addr.is_private or addr.is_loopback or addr.is_link_local):
+    if not (eff.is_private or eff.is_loopback or eff.is_link_local):
         raise ValueError("A sincronização aceita apenas IPs da rede local (RFC1918/LAN).")
     try:
         p = int(port)
     except (TypeError, ValueError) as exc:
         raise ValueError("Porta inválida.") from exc
-    if addr.is_loopback:
+    if eff.is_loopback:
         if not (1024 <= p <= 65535):
             raise ValueError(f"Porta deve estar entre {PORT_MIN} e {PORT_MAX}.")
     elif not (PORT_MIN <= p <= PORT_MAX):
@@ -139,7 +154,10 @@ def decrypt_payload(pin: str, server_nonce: str, client_nonce: str, path: str, e
     if not hmac.compare_digest(tag.encode("utf-8", errors="ignore"), expected_tag.encode("utf-8")):
         raise ValueError("Falha de autenticação do pacote (PIN ou integridade inválida).")
     plain = _xor_ctr_stream(enc_key, iv, ct)
-    return json.loads(plain.decode("utf-8"))
+    parsed = json.loads(plain.decode("utf-8"), parse_constant=_sem_nan)
+    if not isinstance(parsed, dict):
+        raise ValueError("Payload decifrado inválido.")
+    return parsed
 
 
 def pairing_uri(host: str, port: int, pin: str, mode: str = "teleport", role: str = "receive") -> str:
@@ -226,6 +244,8 @@ class LanSyncServer:
         t.start()
 
     def start(self) -> dict:
+        if self._httpd is not None:
+            self.stop()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -248,41 +268,59 @@ class LanSyncServer:
                 self.wfile.write(payload)
 
             def _check_auth(self, method: str, path: str) -> tuple[str, str] | None:
-                lockout_now = False
-                matched_secret = ""
+                cnonce = (self.headers.get("X-PawMind-Client-Nonce") or "").strip()
+                supplied_tok = (self.headers.get("X-PawMind-Token") or "").strip()
+                err_code = 0
+                err_msg = ""
                 with outer._lock:
                     if outer.completed:
-                        self._send_json(410, {"error": "Sessão já concluída."})
-                        return None
-                    if outer._in_progress:
-                        self._send_json(409, {"error": "Transferência já em andamento."})
-                        return None
-                    if outer.failed_attempts >= MAX_FAILED_PINS:
-                        self._send_json(429, {"error": "PIN bloqueado por excesso de tentativas."})
-                        return None
-                    try:
-                        cnonce = (self.headers.get("X-PawMind-Client-Nonce") or "").strip()
-                        supplied_tok = (self.headers.get("X-PawMind-Token") or "").strip()
+                        err_code, err_msg = 410, "Sessão já concluída."
+                    elif outer._in_progress:
+                        err_code, err_msg = 409, "Transferência já em andamento."
+                    elif outer.failed_attempts >= MAX_FAILED_PINS:
+                        err_code, err_msg = 429, "PIN bloqueado por excesso de tentativas."
+                    else:
+                        nonce_already_used = cnonce in outer._used_nonces
+                        s_nonce = outer.nonce
+                        candidates = (outer.qr_token,) if outer.qr_token == outer.pin else (outer.qr_token, outer.pin)
+                if err_code:
+                    self._send_json(err_code, {"error": err_msg})
+                    return None
+
+                ok = False
+                matched_secret = ""
+                try:
+                    if cnonce and 12 <= len(cnonce) <= 64 and not nonce_already_used and supplied_tok:
+                        for cand in candidates:
+                            expected_tok = request_token(cand, s_nonce, cnonce, method, path)
+                            if hmac.compare_digest(
+                                supplied_tok.encode("utf-8", errors="ignore"),
+                                expected_tok.encode("utf-8"),
+                            ):
+                                ok = True
+                                matched_secret = cand
+                                break
+                except Exception:
+                    ok = False
+
+                lockout_now = False
+                with outer._lock:
+                    if outer.completed:
+                        err_code, err_msg = 410, "Sessão já concluída."
+                    elif outer._in_progress:
+                        err_code, err_msg = 409, "Transferência já em andamento."
+                    elif outer.failed_attempts >= MAX_FAILED_PINS:
+                        err_code, err_msg = 429, "PIN bloqueado por excesso de tentativas."
+                    elif not ok or cnonce in outer._used_nonces:
                         ok = False
-                        if cnonce and len(cnonce) >= 12 and len(cnonce) <= 64 and cnonce not in outer._used_nonces and supplied_tok:
-                            candidates = (outer.qr_token,) if outer.qr_token == outer.pin else (outer.qr_token, outer.pin)
-                            for cand in candidates:
-                                expected_tok = request_token(cand, outer.nonce, cnonce, method, path)
-                                if hmac.compare_digest(
-                                    supplied_tok.encode("utf-8", errors="ignore"),
-                                    expected_tok.encode("utf-8"),
-                                ):
-                                    ok = True
-                                    matched_secret = cand
-                                    break
-                    except Exception:
-                        ok = False
-                    if not ok:
                         outer.failed_attempts += 1
                         lockout_now = outer.failed_attempts >= MAX_FAILED_PINS
                     else:
                         outer._used_nonces.add(cnonce)
                         outer._in_progress = True
+                if err_code:
+                    self._send_json(err_code, {"error": err_msg})
+                    return None
                 if not ok:
                     if lockout_now:
                         self._send_json(429, {"error": "PIN bloqueado por excesso de tentativas."})
@@ -333,10 +371,10 @@ class LanSyncServer:
                         try:
                             bundle = outer.bundle_provider()
                             enc = encrypt_payload(secret, outer.nonce, cnonce, "/bundle", {"ok": True, "mode": outer.mode, "bundle": bundle})
+                            self._send_json(200, enc)
                             with outer._lock:
                                 outer.completed = True
                                 outer._in_progress = False
-                            self._send_json(200, enc)
                             if outer.on_pulled is not None:
                                 try:
                                     outer.on_pulled(outer.mode)
@@ -347,7 +385,10 @@ class LanSyncServer:
                             with outer._lock:
                                 outer._in_progress = False
                             outer.last_error = str(exc)
-                            self._send_json(500, {"error": "Falha interna ao preparar pacote."})
+                            try:
+                                self._send_json(500, {"error": "Falha interna ao preparar pacote."})
+                            except OSError:
+                                pass
                         return
                     self._send_json(404, {"error": "Endpoint não encontrado."})
                 finally:
@@ -391,7 +432,7 @@ class LanSyncServer:
                         return
 
                     if self.path == "/sync":
-                        if outer.bundle_provider is None:
+                        if outer.role != "sync" or outer.bundle_provider is None:
                             self._send_json(405, {"error": "Sincronização bidirecional indisponível neste servidor."})
                             return
                         auth = self._check_auth("POST", "/sync")
@@ -404,7 +445,7 @@ class LanSyncServer:
                                 with outer._lock:
                                     outer._in_progress = False
                                 return
-                            wire = json.loads(raw.decode("utf-8"))
+                            wire = json.loads(raw.decode("utf-8"), parse_constant=_sem_nan)
                             envelope = decrypt_payload(secret, outer.nonce, cnonce, "/sync", wire)
                             remote_bundle = validate_bundle(envelope.get("bundle", envelope))
                             local_bundle = validate_bundle(outer.bundle_provider())
@@ -414,25 +455,36 @@ class LanSyncServer:
                             elif outer.on_receive is not None:
                                 outer.on_receive(merged, "sync")
                             enc = encrypt_payload(secret, outer.nonce, cnonce, "/sync", {"ok": True, "mode": "sync", "bundle": merged})
+                            self._send_json(200, enc)
                             with outer._lock:
                                 outer.completed = True
                                 outer._in_progress = False
-                            self._send_json(200, enc)
                             outer._schedule_close(0.35)
                         except Exception as exc:
                             with outer._lock:
                                 outer._in_progress = False
                             outer.last_error = str(exc)
-                            self._send_json(400, {"error": "Falha ao sincronizar pacotes."})
+                            try:
+                                self._send_json(400, {"error": "Falha ao sincronizar pacotes."})
+                            except OSError:
+                                pass
                         return
 
                     self._send_json(404, {"error": "Endpoint não encontrado."})
                 finally:
                     outer._sem.release()
 
+        server_cls = http.server.ThreadingHTTPServer
+        try:
+            if ipaddress.ip_address(self.bind_host).version == 6:
+                class _IPv6ThreadingHTTPServer(http.server.ThreadingHTTPServer):
+                    address_family = socket.AF_INET6
+                server_cls = _IPv6ThreadingHTTPServer
+        except ValueError:
+            pass
         for candidate_port in range(PORT_MIN, PORT_MAX + 1):
             try:
-                self._httpd = http.server.ThreadingHTTPServer((self.bind_host, candidate_port), Handler)
+                self._httpd = server_cls((self.bind_host, candidate_port), Handler)
                 self._httpd.daemon_threads = True
                 self.port = candidate_port
                 break
@@ -461,14 +513,17 @@ class LanSyncServer:
         }
 
     def stop(self):
-        if self._timer is not None:
-            self._timer.cancel()
+        with self._lock:
+            timer = self._timer
             self._timer = None
-        if self._stop_timer is not None:
-            self._stop_timer.cancel()
+            stop_timer = self._stop_timer
             self._stop_timer = None
-        httpd = self._httpd
-        self._httpd = None
+            httpd = self._httpd
+            self._httpd = None
+        if timer is not None:
+            timer.cancel()
+        if stop_timer is not None:
+            stop_timer.cancel()
         if httpd is not None:
             try:
                 httpd.shutdown()
@@ -486,8 +541,8 @@ def _read_limited(resp, limit: int = MAX_WIRE_BYTES) -> bytes:
 
 def _ping_peer(base: str, timeout: float) -> dict:
     ping_req = urllib.request.Request(f"{base}/ping", method="GET")
-    with urllib.request.urlopen(ping_req, timeout=timeout) as resp:
-        meta = json.loads(_read_limited(resp, 65536).decode("utf-8"))
+    with _lan_urlopen(ping_req, timeout=timeout) as resp:
+        meta = json.loads(_read_limited(resp, 65536).decode("utf-8"), parse_constant=_sem_nan)
     if meta.get("app") != "pawmind":
         raise ValueError("Dispositivo de destino não é um PawMind.")
     nonce = str(meta.get("nonce", "")).strip()
@@ -514,8 +569,8 @@ def send_bundle_to_peer(host: str, port: int, pin: str, bundle: dict, mode: str 
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(_read_limited(resp, 65536).decode("utf-8"))
+    with _lan_urlopen(req, timeout=timeout) as resp:
+        return json.loads(_read_limited(resp, 65536).decode("utf-8"), parse_constant=_sem_nan)
 
 
 def pull_bundle_from_peer(host: str, port: int, pin: str, timeout: float = 15.0) -> dict:
@@ -532,8 +587,8 @@ def pull_bundle_from_peer(host: str, port: int, pin: str, timeout: float = 15.0)
         },
         method="GET",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        wire = json.loads(_read_limited(resp).decode("utf-8"))
+    with _lan_urlopen(req, timeout=timeout) as resp:
+        wire = json.loads(_read_limited(resp).decode("utf-8"), parse_constant=_sem_nan)
     data = decrypt_payload(pin, snonce, cnonce, "/bundle", wire)
     data["bundle"] = validate_bundle(data["bundle"])
     return data
@@ -557,8 +612,8 @@ def sync_bundle_with_peer(host: str, port: int, pin: str, local_bundle: dict, ti
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        resp_wire = json.loads(_read_limited(resp).decode("utf-8"))
+    with _lan_urlopen(req, timeout=timeout) as resp:
+        resp_wire = json.loads(_read_limited(resp).decode("utf-8"), parse_constant=_sem_nan)
     data = decrypt_payload(pin, snonce, cnonce, "/sync", resp_wire)
     data["bundle"] = validate_bundle(data["bundle"])
     return data

@@ -151,7 +151,7 @@ class SemanticVectorMemory:
                 conn.commit()
                 return row_id
 
-    def search(self, query: str, *, top_k: int = 5, embed_fn=None) -> list[dict]:
+    def search(self, query: str, *, top_k: int = 5, embed_fn=None, model_name: str = "") -> list[dict]:
         q_clean = " ".join(str(query or "").split())[:300]
         if not q_clean:
             return []
@@ -163,6 +163,7 @@ class SemanticVectorMemory:
                 q_ext = None
         q_hash = fallback_hash_embedding(q_clean, dim=128)
         q_tokens = set(_TOKEN_RX.findall(q_clean.lower()))
+        ext_model = str(model_name or "").strip()[:48]
 
         with self._lock:
             with self._connect(create=False) as conn:
@@ -173,16 +174,20 @@ class SemanticVectorMemory:
                 ).fetchall()
 
         scored: list[tuple[float, dict]] = []
-        by_dim: dict[int, list[tuple[dict, bytes]]] = {}
+        by_group: dict[tuple[str, int], list[tuple[dict, bytes]]] = {}
         for rid, ts, kind, txt, tags, dim, model, blob in rows:
-            meta = {"id": rid, "ts": ts, "kind": kind, "text": txt, "tags": tags, "dim": dim, "model": model}
-            by_dim.setdefault(int(dim), []).append((meta, blob))
+            dim_i = int(dim or 0)
+            if dim_i <= 0 or not isinstance(blob, (bytes, bytearray)) or len(blob) != dim_i * 4:
+                continue
+            mod_s = str(model or "hash128")
+            meta = {"id": rid, "ts": ts, "kind": kind, "text": txt, "tags": tags, "dim": dim_i, "model": mod_s}
+            by_group.setdefault((mod_s, dim_i), []).append((meta, bytes(blob)))
 
-        for dim, items in by_dim.items():
+        for (mod_s, dim), items in by_group.items():
             q_vec = None
-            if q_ext is not None and q_ext.size == dim:
+            if q_ext is not None and q_ext.size == dim and (not ext_model or mod_s == ext_model) and mod_s != "hash128":
                 q_vec = q_ext
-            elif dim == q_hash.size:
+            elif mod_s == "hash128" and dim == q_hash.size:
                 q_vec = q_hash
 
             if q_vec is not None and items:
@@ -201,7 +206,7 @@ class SemanticVectorMemory:
                 for meta, _ in items:
                     t_toks = set(_TOKEN_RX.findall(meta["text"].lower()))
                     if q_tokens and t_toks:
-                        lex = len(q_tokens & t_toks) / max(1, len(q_tokens))
+                        lex = (len(q_tokens & t_toks) / max(1, len(q_tokens))) * 0.45
                         if lex > 0.08:
                             scored.append((lex, {**meta, "score": round(lex, 4)}))
 

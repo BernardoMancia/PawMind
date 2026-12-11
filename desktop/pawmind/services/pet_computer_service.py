@@ -69,14 +69,15 @@ class PetComputerService(QObject):
     def reload_for_pet(self):
         self.daily_reports = DailyReportStore(self.app.pet_paths.daily_reports)
 
-    def shutdown(self):
+    def shutdown(self, save_state: bool = True, wait: bool = False):
         self._closed = True
+        if save_state and not getattr(self.app, "wiping", False):
+            try:
+                self.save()
+            except Exception:
+                pass
         try:
-            self.save()
-        except Exception:
-            pass
-        try:
-            self.executor.shutdown(wait=False, cancel_futures=True)
+            self.executor.shutdown(wait=bool(wait), cancel_futures=True)
         except Exception:
             pass
 
@@ -100,7 +101,8 @@ class PetComputerService(QObject):
         def _work():
             try:
                 res = self.news_radar.refresh()
-                self.news_radar.save()
+                if not self._closed and not getattr(self.app, "wiping", False):
+                    self.news_radar.save()
                 res["announce"] = announce
                 if not self._closed:
                     self.news_updated.emit(res)

@@ -63,10 +63,17 @@ class Behavior:
             self.target_x = None
             self.travel_target_screen = None
             self.next_roam = now
-        if emotion == "assustado" and self.body.grounded:
+        can_startle = (
+            self.body.grounded
+            and not self.body.held
+            and not self.state.castigo
+            and not self.state.at_desk
+            and not getattr(self.state, "waiting_user", False)
+        )
+        if emotion == "assustado" and can_startle:
             power = self.tone.startle_power()
             self.body.jump(random.uniform(-150, 150), -power, random.uniform(-200, 200))
-        elif emotion == "dramatico" and self.body.grounded:
+        elif emotion == "dramatico" and can_startle:
             self.body.jump(0.0, -460.0, random.choice((-1, 1)) * 360.0)
 
     def start_mission(self, plan, bounds, cursor, now, screens=None):
@@ -230,6 +237,11 @@ class Behavior:
             self.next_roam = now + 1.0
             return
         if getattr(st, "waiting_user", False):
+            if self.mission is not None:
+                if self.mission[0] == "deliver" and len(self.mission) >= 4:
+                    self.mission = (self.mission[0], self.mission[1], self.mission[2], self.mission[3] + dt)
+                elif self.mission[0] == "cross" and len(self.mission) >= 3:
+                    self.mission = (self.mission[0], self.mission[1], self.mission[2] + dt)
             self.target_x = None
             self.travel_target_screen = None
             self._walk_deadline = 0.0

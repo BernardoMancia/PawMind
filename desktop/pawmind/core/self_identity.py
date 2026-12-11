@@ -260,28 +260,44 @@ class AutonomousPreferenceEngine:
         neuromodulators: dict | None = None,
         reason: str = "",
     ) -> float:
-        dom_key = str(domain or "topics").strip().lower()
+        dom_key = str(domain or "topics").strip().lower()[:32]
         item_key = str(item or "").strip().lower()[:36]
         if not item_key:
             return 0.0
         if dom_key not in self.affinities:
-            self.affinities[dom_key] = {}
+            if len(self.affinities) >= 24:
+                dom_key = "topics"
+                self.affinities.setdefault(dom_key, {})
+            else:
+                self.affinities[dom_key] = {}
         nm = neuromodulators if isinstance(neuromodulators, dict) else {}
-        pos_chem = (
-            float(nm.get("DOPAMINE", 0.0) or 0.0)
-            + float(nm.get("ANANDAMIDE", 0.0) or 0.0)
-            + float(nm.get("ENDORPHIN", 0.0) or 0.0)
-            + float(nm.get("OXYTOCIN", 0.0) or 0.0)
-        ) / 80.0
-        neg_chem = (
-            float(nm.get("CORTISOL", 0.0) or 0.0)
-            + float(nm.get("ADENOSINE", 0.0) or 0.0)
-        ) / 60.0
+
+        def _nm(k: str) -> float:
+            try:
+                v = float(nm.get(k, 0.0) or 0.0)
+                return v if v == v and abs(v) != float("inf") else 0.0
+            except (TypeError, ValueError):
+                return 0.0
+
+        pos_chem = (_nm("DOPAMINE") + _nm("ANANDAMIDE") + _nm("ENDORPHIN") + _nm("OXYTOCIN")) / 80.0
+        neg_chem = (_nm("CORTISOL") + _nm("ADENOSINE")) / 60.0
+        try:
+            val_f = float(valence)
+            if not (val_f == val_f and abs(val_f) != float("inf")):
+                val_f = 0.0
+        except (TypeError, ValueError):
+            val_f = 0.0
         chem_bias = max(-0.22, min(0.22, (pos_chem - neg_chem) * 0.16))
-        delta = max(-0.35, min(0.35, float(valence) * 0.18 + chem_bias))
+        delta = max(-0.35, min(0.35, val_f * 0.18 + chem_bias))
         cur = float(self.affinities[dom_key].get(item_key, 0.0))
+        if not (cur == cur and abs(cur) != float("inf")):
+            cur = 0.0
         nxt = round(max(-1.0, min(1.0, cur + delta)), 3)
-        self.affinities[dom_key][item_key] = nxt
+        bucket = self.affinities[dom_key]
+        if item_key not in bucket and len(bucket) >= 120:
+            weakest = min(bucket.items(), key=lambda kv: abs(float(kv[1])))[0]
+            bucket.pop(weakest, None)
+        bucket[item_key] = nxt
         if reason:
             self.opinions_log.append({
                 "ts": round(time.time(), 2),

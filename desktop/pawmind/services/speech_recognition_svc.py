@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import threading
 import unicodedata
 
@@ -19,7 +20,7 @@ def matches_wake_word(transcript: str, pet_name: str = "PawMind") -> bool:
         return False
     pet_norm = _norm_txt(pet_name)
     triggers = [t for t in (pet_norm, "pawmind", "ei pet", "oi pet", "fala pet") if t]
-    return any(tok in clean for tok in triggers)
+    return any(re.search(rf"(?<!\w){re.escape(tok)}(?!\w)", clean) is not None for tok in triggers)
 
 
 class LocalSpeechRecognitionService:
@@ -57,13 +58,22 @@ class LocalSpeechRecognitionService:
             return False
 
     def transcribe_pcm(self, pcm_i16: np.ndarray, sample_rate: int = 16000) -> dict:
-        arr = np.asarray(pcm_i16, dtype=np.float32)
-        if arr.size < 800:
+        raw = np.asarray(pcm_i16)
+        if raw.size < 800:
             return {"ok": False, "text": "", "error": "Áudio muito curto"}
-        if float(np.max(np.abs(arr))) > 1.0:
-            arr = arr / 32768.0
-        if int(sample_rate) != 16000 and arr.size > 16:
-            new_len = max(16, int(round(arr.size * 16000.0 / float(sample_rate))))
+        sr = int(sample_rate) if sample_rate else 0
+        if sr <= 0:
+            return {"ok": False, "text": "", "error": "Taxa de amostragem inválida"}
+        if np.issubdtype(raw.dtype, np.integer):
+            arr = raw.astype(np.float32) / 32768.0
+        else:
+            arr = np.nan_to_num(raw.astype(np.float32), nan=0.0, posinf=1.0, neginf=-1.0)
+            if float(np.max(np.abs(arr))) > 2.0:
+                arr = arr / 32768.0
+        if arr.ndim > 1:
+            arr = arr.mean(axis=1).astype(np.float32)
+        if sr != 16000 and arr.size > 16:
+            new_len = max(16, int(round(arr.size * 16000.0 / float(sr))))
             x_old = np.linspace(0.0, 1.0, arr.size, dtype=np.float32)
             x_new = np.linspace(0.0, 1.0, new_len, dtype=np.float32)
             arr = np.interp(x_new, x_old, arr).astype(np.float32)

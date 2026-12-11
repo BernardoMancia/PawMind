@@ -138,10 +138,12 @@ def parse_unscripted_intent(raw: dict | None, *, pet_name: str = "Pet", fallback
         out["sign_text"] = str(raw.get("sign_text") or raw.get("text") or raw.get("top") or "Atenção na tela!")[:72]
         out["banner"] = bool(raw.get("banner", False))
     elif act == "create_interaction":
+        raw_opts = raw.get("options")
+        opts_list = list(raw_opts) if isinstance(raw_opts, (list, tuple)) else []
         card = build_freeform_card(
             title=str(raw.get("title") or f"Invenção de {pet_name}"),
             question=str(raw.get("question") or out["text"] or "O que você prefere agora?"),
-            options=list(raw.get("options") or []),
+            options=opts_list,
             kind=str(raw.get("kind") or "free_story"),
             topic=str(raw.get("topic") or "livre"),
         )
@@ -157,8 +159,10 @@ def parse_unscripted_intent(raw: dict | None, *, pet_name: str = "Pet", fallback
         out["toy"] = toy if toy in ITEM_CATALOG else "bubble_wand"
     elif act == "compose_combo":
         steps = []
-        for sub in list(raw.get("steps") or [])[:3]:
-            if isinstance(sub, dict) and sub.get("action") != "compose_combo":
+        raw_steps = raw.get("steps")
+        step_iter = list(raw_steps)[:3] if isinstance(raw_steps, (list, tuple)) else []
+        for sub in step_iter:
+            if isinstance(sub, dict) and str(sub.get("action") or "").strip().lower() != "compose_combo":
                 parsed_sub = parse_unscripted_intent(sub, pet_name=pet_name, fallback_emotion=em)
                 if parsed_sub is not None:
                     steps.append(parsed_sub)

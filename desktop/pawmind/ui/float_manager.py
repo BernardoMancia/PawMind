@@ -1,3 +1,4 @@
+from PySide6.QtCore import QRect
 from PySide6.QtGui import QGuiApplication
 
 from .monitor import NeuralMonitor
@@ -15,7 +16,8 @@ class FloatManager:
 
     def window(self, key):
         if key not in self.windows:
-            screen = QGuiApplication.primaryScreen().availableGeometry()
+            scr = QGuiApplication.primaryScreen()
+            screen = scr.availableGeometry() if scr is not None else QRect(0, 0, 1280, 720)
             if key == "neural":
                 self.windows[key] = NeuralMonitor(self.app, (screen.x() + 20, screen.y() + 20))
             else:

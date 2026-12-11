@@ -86,63 +86,62 @@ final class SoundEngine {
         return pcm;
     }
 
-    private static void playPcmAsync(short[] pcm, long maxMs) {
+    private static void playPcmNow(short[] pcm, long maxMs) {
         if (pcm == null || pcm.length == 0) return;
-        EXEC.execute(() -> {
-            AudioTrack track = null;
-            try {
-                int bytes = pcm.length * 2;
-                track = new AudioTrack.Builder()
-                        .setAudioAttributes(new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build())
-                        .setAudioFormat(new AudioFormat.Builder()
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setSampleRate(RATE)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                .build())
-                        .setBufferSizeInBytes(bytes)
-                        .setTransferMode(AudioTrack.MODE_STATIC)
-                        .build();
-                final AudioTrack ref = track;
-                synchronized (TRACK_LOCK) {
-                    if (activeTrack != null) {
-                        try { activeTrack.stop(); } catch (Throwable ignored) {}
-                        try { activeTrack.release(); } catch (Throwable ignored) {}
-                    }
-                    activeTrack = ref;
+        AudioTrack track = null;
+        try {
+            int minBuf = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            int bytes = Math.max(pcm.length * 2, minBuf > 0 ? minBuf : pcm.length * 2);
+            track = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build())
+                    .setBufferSizeInBytes(bytes)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build();
+            final AudioTrack ref = track;
+            synchronized (TRACK_LOCK) {
+                if (activeTrack != null) {
+                    try { activeTrack.stop(); } catch (Throwable ignored) {}
+                    try { activeTrack.release(); } catch (Throwable ignored) {}
                 }
-                track.write(pcm, 0, pcm.length);
-                long durMs = Math.min(maxMs, (pcm.length * 1000L / RATE) + 90L);
-                track.play();
-                CLEANUP.schedule(() -> releaseTrack(ref), durMs, TimeUnit.MILLISECONDS);
-            } catch (Throwable ignored) {
-                releaseTrack(track);
+                activeTrack = ref;
             }
-        });
+            track.write(pcm, 0, pcm.length);
+            long durMs = Math.min(maxMs, (pcm.length * 1000L / RATE) + 90L);
+            track.play();
+            CLEANUP.schedule(() -> releaseTrack(ref), durMs, TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+            releaseTrack(track);
+        }
     }
 
     private static void releaseTrack(AudioTrack ref) {
         if (ref == null) return;
         synchronized (TRACK_LOCK) {
             if (activeTrack == ref) activeTrack = null;
+            try { ref.stop(); } catch (Throwable ignored) {}
+            try { ref.release(); } catch (Throwable ignored) {}
         }
-        try { ref.stop(); } catch (Throwable ignored) {}
-        try { ref.release(); } catch (Throwable ignored) {}
     }
 
     static void playNotes(Context c, double[][] notes) {
         if (c == null || !isEnabled(c) || notes == null || notes.length == 0) return;
-        float vol = volume(c);
+        final float vol = volume(c);
         if (vol <= 0.01f) return;
-        playPcmAsync(synthesizeNotes(notes, vol), 2200L);
+        EXEC.execute(() -> playPcmNow(synthesizeNotes(notes, vol), 2200L));
     }
 
     static void play(Context c, String kind) {
         if (c == null || !isEnabled(c)) return;
-        float vol = volume(c);
+        final float vol = volume(c);
         if (vol <= 0.01f) return;
-        playPcmAsync(synthesize(kind, vol), 900L);
+        EXEC.execute(() -> playPcmNow(synthesize(kind, vol), 900L));
     }
 }

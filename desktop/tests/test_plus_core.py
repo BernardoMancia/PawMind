@@ -236,7 +236,7 @@ def test_ai_local_discovery_autostart_filtering_and_benchmark():
     b_off = benchmark_local_model({"mode": "off"})
     assert b_off["ok"] is True
     assert b_off["provider"] == "offline"
-    assert "LIF v6" in b_off["resolved_model"]
+    assert "LIF v7" in b_off["resolved_model"]
 
     def fake_urlopen_bench(req, timeout=2.5):
         if req.full_url.endswith("/api/tags"):

@@ -10,30 +10,51 @@ import java.util.Locale;
 import java.util.UUID;
 
 public final class PetVoiceEngine {
+    public interface SpeakingListener {
+        void onSpeakingChanged(boolean speaking);
+    }
+
     private final Context ctx;
     private final AudioManager audioManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextToSpeech tts;
     private volatile boolean ready = false;
+    private volatile boolean released = false;
     private volatile boolean enabled = true;
     private volatile boolean allowDynamicVolume = true;
     private volatile float maxShoutCap = 0.85f;
     private volatile String activePetId = "palacio";
+    private volatile SpeakingListener speakingListener = null;
     private Integer savedStreamVol = null;
-    private final Runnable restoreWatchdog = this::restoreVolumeLocked;
+    private final Runnable restoreWatchdog = () -> {
+        restoreVolumeLocked();
+        notifySpeaking(false);
+    };
 
     public PetVoiceEngine(Context context) {
         this.ctx = context.getApplicationContext();
         this.audioManager = (AudioManager) this.ctx.getSystemService(Context.AUDIO_SERVICE);
         this.tts = new TextToSpeech(this.ctx, status -> {
-            if (status == TextToSpeech.SUCCESS && tts != null) {
-                int rc = tts.setLanguage(new Locale("pt", "BR"));
-                ready = rc != TextToSpeech.LANG_MISSING_DATA && rc != TextToSpeech.LANG_NOT_SUPPORTED;
-                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                    @Override public void onStart(String utteranceId) {}
-                    @Override public void onDone(String utteranceId) { restoreVolumeLocked(); }
-                    @Override public void onError(String utteranceId) { restoreVolumeLocked(); }
-                });
+            synchronized (PetVoiceEngine.this) {
+                if (released) {
+                    if (tts != null) {
+                        try { tts.stop(); } catch (Throwable ignored) {}
+                        try { tts.shutdown(); } catch (Throwable ignored) {}
+                        tts = null;
+                    }
+                    ready = false;
+                    return;
+                }
+                if (status == TextToSpeech.SUCCESS && tts != null) {
+                    int rc = tts.setLanguage(new Locale("pt", "BR"));
+                    ready = rc != TextToSpeech.LANG_MISSING_DATA && rc != TextToSpeech.LANG_NOT_SUPPORTED;
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String utteranceId) { notifySpeaking(true); }
+                        @Override public void onDone(String utteranceId) { restoreVolumeLocked(); notifySpeaking(false); }
+                        @Override public void onError(String utteranceId) { restoreVolumeLocked(); notifySpeaking(false); }
+                        @Override public void onStop(String utteranceId, boolean interrupted) { restoreVolumeLocked(); notifySpeaking(false); }
+                    });
+                }
             }
         });
     }
@@ -42,6 +63,14 @@ public final class PetVoiceEngine {
     public void setAllowDynamicVolume(boolean on) { this.allowDynamicVolume = on; }
     public void setMaxShoutCap(float cap) { this.maxShoutCap = Math.max(0.35f, Math.min(1.0f, cap)); }
     public void setPetId(String petId) { this.activePetId = petId == null ? "palacio" : petId.trim().toLowerCase(Locale.ROOT); }
+    public void setSpeakingListener(SpeakingListener listener) { this.speakingListener = listener; }
+
+    private void notifySpeaking(boolean speaking) {
+        SpeakingListener l = speakingListener;
+        if (l != null) {
+            try { l.onSpeakingChanged(speaking); } catch (Throwable ignored) {}
+        }
+    }
 
     private float[] characterTimbre(String petId) {
         String pid = petId == null ? "" : petId.trim().toLowerCase(Locale.ROOT);
@@ -93,7 +122,7 @@ public final class PetVoiceEngine {
     }
 
     public synchronized void speak(String text, String emotion, String delivery) {
-        if (!enabled || !ready || tts == null || text == null || text.trim().isEmpty()) return;
+        if (released || !enabled || !ready || tts == null || text == null || text.trim().isEmpty()) return;
         String clean = text.trim();
         if (clean.length() > 280) clean = clean.substring(0, 280);
         String dlv = delivery == null ? "normal" : delivery.trim().toLowerCase(Locale.ROOT);
@@ -106,7 +135,7 @@ public final class PetVoiceEngine {
                 if (savedStreamVol == null) savedStreamVol = curV;
                 int targetV = curV;
                 if ("whisper".equals(dlv)) {
-                    targetV = Math.max(1, Math.min(curV, Math.round(curV * 0.45f)));
+                    targetV = curV <= 0 ? 0 : Math.max(1, Math.min(curV, Math.round(curV * 0.45f)));
                 } else {
                     int capV = Math.max(1, Math.round(maxV * maxShoutCap));
                     int boostV = Math.min(capV, curV + Math.max(1, Math.round(maxV * 0.18f)));
@@ -135,8 +164,10 @@ public final class PetVoiceEngine {
         }
     }
 
-    public void shutdown() {
+    public synchronized void shutdown() {
+        released = true;
         restoreVolumeLocked();
+        notifySpeaking(false);
         ready = false;
         if (tts != null) {
             try { tts.stop(); } catch (Throwable ignored) {}

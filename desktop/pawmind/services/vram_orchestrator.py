@@ -59,6 +59,7 @@ class VRAMOrchestrator:
         self._last_llm_at = 0.0
         self._llm_active = 0
         self._last_probe: dict = {}
+        self._last_probe_at: float = 0.0
         self._last_telemetry: dict = {}
         self._last_reason = "Inicializando orquestrador de VRAM"
         self.transitions: list[dict] = []
@@ -160,8 +161,11 @@ class VRAMOrchestrator:
 
             free_mb = float(tel.get("free_mb", 0.0) or 0.0)
             if not self.backend.gpu_active:
-                if not self._last_probe:
+                if not self._last_probe or (
+                    not self._last_probe.get("cuda_ready") and (now_m - self._last_probe_at) >= 60.0
+                ):
                     self._last_probe = dict(self._probe_fn() or {})
+                    self._last_probe_at = now_m
                 if not self._last_probe.get("cuda_ready"):
                     self._record_mode("CPU_FALLBACK", self._last_probe.get("detail", "Acelerador CUDA ausente"), now_m)
                     return self.snapshot()
@@ -188,6 +192,7 @@ class VRAMOrchestrator:
     def refresh_probe(self) -> dict:
         with self._lock:
             self._last_probe = dict(self._probe_fn() or {})
+            self._last_probe_at = time.monotonic()
             return dict(self._last_probe)
 
     @contextmanager
@@ -235,8 +240,13 @@ class VRAMOrchestrator:
                 with self._eval_flag_lock:
                     self._eval_inflight = False
 
-        threading.Thread(target=_worker, name="PawMindVRAMOrch", daemon=True).start()
-        return True
+        try:
+            threading.Thread(target=_worker, name="PawMindVRAMOrch", daemon=True).start()
+            return True
+        except Exception:
+            with self._eval_flag_lock:
+                self._eval_inflight = False
+            return False
 
     def _build_snapshot_unlocked(self) -> dict:
         return {

@@ -25,6 +25,15 @@ CARD_KINDS = (
     "image_play",
 )
 
+_GENERATABLE_CARD_KINDS = (
+    "poll",
+    "quiz",
+    "rps",
+    "mystery_box",
+    "checkin",
+    "quick_reply",
+) + tuple(PLAY_CATEGORIES)
+
 _PREF_POLLS = [
     {
         "question": "Qual combustível salva o seu dia{name_tag}?",
@@ -216,14 +225,14 @@ def generate_interactive_card(
 ) -> dict:
     r = rng or random
     name_tag = f", {owner_name}" if owner_name else ""
-    chosen_kind = kind if kind in CARD_KINDS else None
+    chosen_kind = kind if kind in _GENERATABLE_CARD_KINDS else None
     if chosen_kind is None:
         if pet_id and r.random() < 0.65:
             chosen_kind = r.choice(PLAY_CATEGORIES)
         elif cognitive is not None and hasattr(cognitive, "choose_contextual"):
-            chosen_kind = cognitive.choose_contextual("card_kind", CARD_KINDS)
+            chosen_kind = cognitive.choose_contextual("card_kind", _GENERATABLE_CARD_KINDS)
         else:
-            chosen_kind = r.choice(CARD_KINDS)
+            chosen_kind = r.choice(_GENERATABLE_CARD_KINDS)
 
     if chosen_kind in PLAY_CATEGORIES:
         return pick_character_play(
@@ -313,14 +322,16 @@ def generate_interactive_card(
 
     if chosen_kind == "quiz":
         q = r.choice(_QUIZ_BANK)
+        q_opts = [dict(o) for o in q["options"]]
+        r.shuffle(q_opts)
         return {
             "id": cid,
             "kind": "quiz",
-            "title": "Mini-Quiz (+10 moedas)",
+            "title": "Mini-Quiz Relâmpago",
             "question": q["question"].format(name_tag=name_tag),
             "correct": q["correct"],
             "topic": q["topic"],
-            "options": [dict(o) for o in q["options"]],
+            "options": q_opts,
             "duration": 20.0,
         }
 
@@ -405,7 +416,7 @@ def resolve_card_choice(card: dict, option_id: str, *, cognitive=None, owner_nam
         "choice_label": opt_label,
         "reply": f"Anotado{name_tag}! Gostei da sua escolha!",
         "action": "anim:joy_bounce",
-        "coins": 5,
+        "coins": 0,
         "xp_event": "poll_answered",
         "reward": 0.6,
         "quiet_mode": False,
@@ -534,15 +545,15 @@ def resolve_card_choice(card: dict, option_id: str, *, cognitive=None, owner_nam
         if opt_id == "water_done":
             res["reply"] = f"Hidratação em dia{name_tag}! +1 copo no seu registro!"
             res["action"] = "water_done"
-            res["coins"] = 6
+            res["coins"] = 0
         elif opt_id == "stretch_done":
             res["reply"] = "Show! Eu vou me espreguiçar junto com você!"
             res["action"] = "anim:stretch_yawn"
-            res["coins"] = 6
+            res["coins"] = 0
         else:
             res["reply"] = f"Sem pressão{name_tag}, te lembro mais tarde!"
             res["action"] = "anim:wave_hello"
-            res["coins"] = 2
+            res["coins"] = 0
             res["reward"] = 0.2
 
     elif kind == "quick_reply":

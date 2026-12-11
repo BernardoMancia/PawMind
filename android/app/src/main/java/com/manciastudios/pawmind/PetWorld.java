@@ -481,7 +481,7 @@ final class PetWorld {
     }
 
     void remove(View v) {
-        if (v != null && v.isAttachedToWindow()) {
+        if (v != null) {
             try { wm.removeView(v); } catch (RuntimeException ignored) {}
         }
     }

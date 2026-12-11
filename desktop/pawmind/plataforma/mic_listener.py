@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import queue
 import threading
 import time
 
@@ -27,11 +28,15 @@ def list_qt_audio_inputs() -> list[dict]:
 
 
 def analyze_pcm_frame(pcm_i16: np.ndarray, vad_threshold: float = 0.028) -> dict:
-    arr = np.asarray(pcm_i16, dtype=np.float32)
-    if arr.size == 0:
+    raw = np.asarray(pcm_i16)
+    if raw.size == 0:
         return {"rms": 0.0, "peak": 0.0, "zcr": 0.0, "voice_active": False, "energy": 0.0, "tone": "calmo"}
-    if float(np.max(np.abs(arr))) > 1.0:
-        arr = arr / 32768.0
+    if np.issubdtype(raw.dtype, np.integer):
+        arr = raw.astype(np.float32) / 32768.0
+    else:
+        arr = np.nan_to_num(raw.astype(np.float32), nan=0.0, posinf=1.0, neginf=-1.0)
+        if float(np.max(np.abs(arr))) > 2.0:
+            arr = arr / 32768.0
     rms = float(np.sqrt(np.mean(arr * arr)))
     peak = float(np.max(np.abs(arr)))
     signs = np.signbit(arr)
@@ -58,7 +63,8 @@ class PetMicListener:
         mode: str = "wake_word",
         on_utterance=None,
     ):
-        self.sample_rate = int(sample_rate)
+        self.requested_sample_rate = max(8000, int(sample_rate))
+        self.sample_rate = self.requested_sample_rate
         self.vad_threshold = float(vad_threshold)
         self.mode = str(mode or "wake_word")
         self._on_utterance = on_utterance
@@ -66,17 +72,22 @@ class PetMicListener:
         self.suppressed = False
         self.preferred_input = ""
         self.active_input_name = ""
+        self._available_inputs: list[str] = []
         self._source = None
         self._io = None
         self._timer = None
         self._capture_channels = 1
         self._capture_format = "int16"
+        self._pcm_remainder = bytearray()
         self._lock = threading.Lock()
         self._speech_chunks: list[np.ndarray] = []
+        self._speech_samples = 0
         self._in_speech = False
         self._last_voice_at = 0.0
         self._speech_started_at = 0.0
         self._ptt_active = False
+        self._utt_queue: queue.Queue[tuple[np.ndarray, int] | None] = queue.Queue(maxsize=2)
+        self._utt_worker: threading.Thread | None = None
         self._snapshot = {
             "enabled": False,
             "suppressed": False,
@@ -89,11 +100,18 @@ class PetMicListener:
             "updated_at": 0.0,
         }
 
+    def refresh_inputs(self) -> list[str]:
+        names = [d["name"] for d in list_qt_audio_inputs()]
+        with self._lock:
+            self._available_inputs = names
+        return list(names)
+
     def set_suppressed(self, suppressed: bool):
         with self._lock:
             self.suppressed = bool(suppressed)
             if self.suppressed:
                 self._speech_chunks.clear()
+                self._speech_samples = 0
                 self._in_speech = False
             self._snapshot["suppressed"] = self.suppressed
 
@@ -106,22 +124,31 @@ class PetMicListener:
             self._snapshot["mode"] = m
 
     def set_push_to_talk(self, pressed: bool):
+        to_dispatch: tuple[np.ndarray, int] | None = None
         with self._lock:
             was = self._ptt_active
             self._ptt_active = bool(pressed)
-            if was and not self._ptt_active and self._speech_chunks:
+            if self._ptt_active and not was:
+                self._speech_chunks.clear()
+                self._speech_samples = 0
+            elif was and not self._ptt_active and self._speech_chunks:
                 pcm = np.concatenate(self._speech_chunks)
                 self._speech_chunks.clear()
+                self._speech_samples = 0
                 self._in_speech = False
-                self._dispatch_utterance(pcm)
+                to_dispatch = (pcm, self.sample_rate)
+        if to_dispatch is not None:
+            self._dispatch_utterance(to_dispatch[0], to_dispatch[1])
 
     def start(self, preferred_name: str = "") -> bool:
         if preferred_name:
             self.preferred_input = str(preferred_name)
+        self.sample_rate = self.requested_sample_rate
         if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
             self.enabled = True
             self.active_input_name = self.preferred_input or "Microfone Virtual (Offscreen)"
             with self._lock:
+                self._available_inputs = [self.active_input_name]
                 self._snapshot["enabled"] = True
                 self._snapshot["device"] = self.active_input_name
             return True
@@ -131,6 +158,8 @@ class PetMicListener:
             from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
 
             inputs = list_qt_audio_inputs()
+            with self._lock:
+                self._available_inputs = [d["name"] for d in inputs]
             chosen = None
             if self.preferred_input:
                 low = self.preferred_input.lower()
@@ -146,12 +175,14 @@ class PetMicListener:
                 return False
 
             fmt = QAudioFormat()
-            fmt.setSampleRate(self.sample_rate)
+            fmt.setSampleRate(self.requested_sample_rate)
             fmt.setChannelCount(1)
             fmt.setSampleFormat(QAudioFormat.Int16)
             if not chosen.isFormatSupported(fmt):
                 fmt = chosen.preferredFormat()
-                self.sample_rate = int(fmt.sampleRate()) if fmt.sampleRate() > 0 else 16000
+                self.sample_rate = int(fmt.sampleRate()) if fmt.sampleRate() > 0 else self.requested_sample_rate
+            else:
+                self.sample_rate = self.requested_sample_rate
             self._capture_channels = max(1, int(fmt.channelCount()))
             sfmt = fmt.sampleFormat()
             if sfmt == QAudioFormat.Float:
@@ -192,61 +223,74 @@ class PetMicListener:
                 pass
             self._source = None
         self._io = None
+        self._pcm_remainder.clear()
         with self._lock:
             self._speech_chunks.clear()
+            self._speech_samples = 0
             self._in_speech = False
             self._snapshot["enabled"] = False
             self._snapshot["voice_active"] = False
             self._snapshot["rms"] = 0.0
             self._snapshot["energy"] = 0.0
+            worker = self._utt_worker
+            self._utt_worker = None
+        while True:
+            try:
+                self._utt_queue.get_nowait()
+            except queue.Empty:
+                break
+        if worker is not None and worker.is_alive():
+            try:
+                self._utt_queue.put_nowait(None)
+            except Exception:
+                pass
+            if threading.current_thread() is not worker:
+                worker.join(timeout=1.0)
 
     def _poll_qt_io(self):
         if self._io is None or not self.enabled:
             return
         try:
-            raw = bytes(self._io.readAll())
+            incoming = bytes(self._io.readAll())
         except Exception:
             return
-        if not raw or len(raw) < 4:
+        if not incoming:
             return
+        self._pcm_remainder.extend(incoming)
+        ch = max(1, int(self._capture_channels))
+        sample_bytes = 4 if self._capture_format in ("float32", "int32") else (1 if self._capture_format == "uint8" else 2)
+        frame_bytes = sample_bytes * ch
+        usable = len(self._pcm_remainder) - (len(self._pcm_remainder) % frame_bytes)
+        if usable < frame_bytes:
+            return
+        raw = bytes(self._pcm_remainder[:usable])
+        del self._pcm_remainder[:usable]
         if self._capture_format == "float32":
-            usable = len(raw) - (len(raw) % 4)
-            if usable < 4:
-                return
-            arr = np.frombuffer(raw[:usable], dtype=np.float32)
-            if self._capture_channels > 1 and arr.size >= self._capture_channels:
-                n_frames = arr.size // self._capture_channels
-                arr = arr[: n_frames * self._capture_channels].reshape(n_frames, self._capture_channels).mean(axis=1)
+            arr = np.nan_to_num(np.frombuffer(raw, dtype=np.float32), nan=0.0, posinf=1.0, neginf=-1.0)
+            if ch > 1:
+                arr = arr.reshape(-1, ch).mean(axis=1)
             pcm = np.clip(arr * 32767.0, -32768.0, 32767.0).astype(np.int16)
         elif self._capture_format == "int32":
-            usable = len(raw) - (len(raw) % 4)
-            if usable < 4:
-                return
-            arr = np.frombuffer(raw[:usable], dtype=np.int32).astype(np.float32) / 65536.0
-            if self._capture_channels > 1 and arr.size >= self._capture_channels:
-                n_frames = arr.size // self._capture_channels
-                arr = arr[: n_frames * self._capture_channels].reshape(n_frames, self._capture_channels).mean(axis=1)
+            arr = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 65536.0
+            if ch > 1:
+                arr = arr.reshape(-1, ch).mean(axis=1)
             pcm = np.clip(arr, -32768.0, 32767.0).astype(np.int16)
         elif self._capture_format == "uint8":
             arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) * 256.0
-            if self._capture_channels > 1 and arr.size >= self._capture_channels:
-                n_frames = arr.size // self._capture_channels
-                arr = arr[: n_frames * self._capture_channels].reshape(n_frames, self._capture_channels).mean(axis=1)
+            if ch > 1:
+                arr = arr.reshape(-1, ch).mean(axis=1)
             pcm = np.clip(arr, -32768.0, 32767.0).astype(np.int16)
         else:
-            usable = len(raw) - (len(raw) % 2)
-            if usable < 2:
-                return
-            arr = np.frombuffer(raw[:usable], dtype=np.int16)
-            if self._capture_channels > 1 and arr.size >= self._capture_channels:
-                n_frames = arr.size // self._capture_channels
-                arr = arr[: n_frames * self._capture_channels].reshape(n_frames, self._capture_channels).mean(axis=1).astype(np.int16)
+            arr = np.frombuffer(raw, dtype=np.int16)
+            if ch > 1:
+                arr = arr.reshape(-1, ch).mean(axis=1).astype(np.int16)
             pcm = arr.copy()
         if pcm.size > 0:
             self.feed_pcm(pcm)
 
     def feed_pcm(self, pcm_i16: np.ndarray, now: float | None = None) -> dict:
         now_m = time.monotonic() if now is None else float(now)
+        to_dispatch: tuple[np.ndarray, int] | None = None
         with self._lock:
             if self.suppressed:
                 self._snapshot.update({"rms": 0.0, "energy": 0.0, "voice_active": False, "updated_at": now_m})
@@ -261,7 +305,13 @@ class PetMicListener:
             })
             if self.mode == "push_to_talk":
                 if self._ptt_active:
-                    self._speech_chunks.append(np.asarray(pcm_i16, dtype=np.int16))
+                    chunk = np.asarray(pcm_i16, dtype=np.int16).ravel()
+                    max_samples = max(16000, int(self.sample_rate * 15))
+                    if self._speech_samples < max_samples:
+                        take = chunk[: max_samples - self._speech_samples]
+                        if take.size > 0:
+                            self._speech_chunks.append(take)
+                            self._speech_samples += int(take.size)
                 return dict(self._snapshot)
 
             if info["voice_active"]:
@@ -269,32 +319,76 @@ class PetMicListener:
                     self._in_speech = True
                     self._speech_started_at = now_m
                     self._speech_chunks = []
+                    self._speech_samples = 0
                 self._last_voice_at = now_m
-                self._speech_chunks.append(np.asarray(pcm_i16, dtype=np.int16))
+                chunk = np.asarray(pcm_i16, dtype=np.int16).ravel()
+                self._speech_chunks.append(chunk)
+                self._speech_samples += int(chunk.size)
                 if (now_m - self._speech_started_at) >= 7.5:
                     pcm = np.concatenate(self._speech_chunks)
                     self._speech_chunks.clear()
+                    self._speech_samples = 0
                     self._in_speech = False
-                    self._dispatch_utterance(pcm)
+                    to_dispatch = (pcm, self.sample_rate)
             elif self._in_speech:
-                self._speech_chunks.append(np.asarray(pcm_i16, dtype=np.int16))
+                chunk = np.asarray(pcm_i16, dtype=np.int16).ravel()
+                self._speech_chunks.append(chunk)
+                self._speech_samples += int(chunk.size)
                 if (now_m - self._last_voice_at) >= 0.85:
                     dur = now_m - self._speech_started_at
                     pcm = np.concatenate(self._speech_chunks) if self._speech_chunks else np.zeros(0, dtype=np.int16)
                     self._speech_chunks.clear()
+                    self._speech_samples = 0
                     self._in_speech = False
                     if dur >= 0.35 and pcm.size >= int(self.sample_rate * 0.25):
-                        self._dispatch_utterance(pcm)
-            return dict(self._snapshot)
+                        to_dispatch = (pcm, self.sample_rate)
+            snap = dict(self._snapshot)
+        if to_dispatch is not None:
+            self._dispatch_utterance(to_dispatch[0], to_dispatch[1])
+        return snap
 
-    def _dispatch_utterance(self, pcm_i16: np.ndarray):
-        cb = self._on_utterance
-        if callable(cb):
-            sr = self.sample_rate
-            threading.Thread(target=cb, args=(pcm_i16, sr), daemon=True).start()
+    def _ensure_utterance_worker(self):
+        with self._lock:
+            if self._utt_worker is not None and self._utt_worker.is_alive():
+                return
+            t = threading.Thread(target=self._utterance_worker_loop, name="PawMindMicSTT", daemon=True)
+            self._utt_worker = t
+        t.start()
+
+    def _utterance_worker_loop(self):
+        while True:
+            item = self._utt_queue.get()
+            if item is None:
+                break
+            if not self.enabled:
+                continue
+            pcm, sr = item
+            cb = self._on_utterance
+            if callable(cb):
+                try:
+                    cb(pcm, sr)
+                except Exception:
+                    pass
+
+    def _dispatch_utterance(self, pcm_i16: np.ndarray, sample_rate: int | None = None):
+        if not callable(self._on_utterance):
+            return
+        sr = int(sample_rate if sample_rate is not None else self.sample_rate)
+        self._ensure_utterance_worker()
+        try:
+            self._utt_queue.put_nowait((pcm_i16, sr))
+        except queue.Full:
+            try:
+                self._utt_queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._utt_queue.put_nowait((pcm_i16, sr))
+            except queue.Full:
+                pass
 
     def snapshot(self) -> dict:
         with self._lock:
             snap = dict(self._snapshot)
-            snap["available_inputs"] = [d["name"] for d in list_qt_audio_inputs()]
+            snap["available_inputs"] = list(self._available_inputs)
             return snap

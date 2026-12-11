@@ -4,7 +4,7 @@ from ..log import log
 import time
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 from .. import config
-from ..plataforma.autostart import set_autostart
+from ..plataforma.autostart import is_autostart_enabled, set_autostart
 from ..ui.ui import SettingsDialog
 
 
@@ -20,13 +20,24 @@ class SessaoMixin:
         was_audio = bool(self.perms.get("ouvir_audio", True))
         was_media = bool(self.perms.get("identificar_midia", True))
         was_hide = bool(self.perms.get("esconder_janelas", False))
+        was_asst = bool(self.perms.get("modo_assistente", True))
         self.store.update(new)
         now_active = bool(self.perms.get("ativo", True))
         if was_routine and not self.perms["rotina"]:
             self.timeline.close()
         now_autostart = bool(self.perms.get("iniciar_windows", False))
-        if now_autostart != was_autostart and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
-            set_autostart(now_autostart)
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            if now_autostart != was_autostart or now_autostart != is_autostart_enabled():
+                set_autostart(now_autostart)
+        now_asst = bool(self.perms.get("modo_assistente", True))
+        if hasattr(self, "assistant_director") and (now_asst != was_asst or now_asst != bool(self.assistant_director.enabled)):
+            self.assistant_director.set_enabled(now_asst)
+            hub = getattr(self, "plus_hub", None)
+            if hub is not None and hasattr(hub, "_refresh_reminders_tab"):
+                try:
+                    hub._refresh_reminders_tab()
+                except Exception:
+                    pass
         now_audio = bool(self.perms.get("ouvir_audio", True)) and now_active
         if (now_audio != (was_audio and was_active)) and hasattr(self, "audio_listener"):
             if now_audio:
@@ -41,6 +52,12 @@ class SessaoMixin:
                 self.media_listener.start()
             else:
                 self.media_listener.stop()
+        if hasattr(self, "mic_listener"):
+            want_mic = now_active and bool(getattr(self, "plus_prefs", {}).get("mic_enabled", False))
+            if want_mic and not self.mic_listener.enabled:
+                self.mic_listener.start(str(getattr(self, "plus_prefs", {}).get("mic_device", "") or ""))
+            elif not want_mic and self.mic_listener.enabled:
+                self.mic_listener.stop()
         now_hide = bool(self.perms.get("esconder_janelas", False))
         if was_hide and not now_hide and hasattr(self, "hide_ctl") and self.hide_ctl.hidden:
             self.hide_ctl.exit_hide(time.monotonic(), int(self.pet.winId()), self.pet.body, hop=False)
@@ -111,17 +128,34 @@ class SessaoMixin:
             self.speech_bubble.hide()
         if not visible and hasattr(self, "interactive_card"):
             self.interactive_card.hide()
+        if not visible and hasattr(self, "meme_card"):
+            self.meme_card.hide()
+        toy_map = (
+            ("laser", "laser_toy"),
+            ("music_box", "music_box_toy"),
+            ("treat", "treat_toy"),
+            ("yarn_ball", "yarn_ball_toy"),
+            ("bubble_wand", "bubble_wand_toy"),
+            ("paper_plane", "paper_plane_toy"),
+            ("rubber_duck", "rubber_duck_toy"),
+            ("disco_ball", "disco_ball_toy"),
+            ("sketchpad", "sketchpad_toy"),
+            ("trampoline", "trampoline_toy"),
+            ("magic_dice", "magic_dice_toy"),
+        )
         if not visible:
-            for attr in ("laser_toy", "music_box_toy", "treat_toy"):
+            for _tid, attr in toy_map:
                 w = getattr(self, attr, None)
                 if w is not None:
                     w.hide()
         else:
             if hasattr(self, "inventory"):
-                if hasattr(self, "laser_toy") and self.inventory.is_out("laser"):
-                    self.laser_toy.show()
-                if hasattr(self, "music_box_toy") and self.inventory.is_out("music_box"):
-                    self.music_box_toy.show()
+                for tid, attr in toy_map:
+                    if tid == "treat":
+                        continue
+                    w = getattr(self, attr, None)
+                    if w is not None and self.inventory.is_out(tid):
+                        w.show()
         self.tray.set_state(self.paused, self.hidden, self.perms["modo_teste"])
         if visible and hasattr(self, "ensure_overlays_on_top"):
             self.ensure_overlays_on_top(force=True)
@@ -182,6 +216,15 @@ class SessaoMixin:
             self.pet.set_audio_level(0.0, 0.0, 0.0)
         if hasattr(self, "media_listener"):
             self.media_listener.stop()
+        if hasattr(self, "voice_engine"):
+            self.voice_engine.stop()
+        if hasattr(self, "mic_listener"):
+            self.mic_listener.stop()
+        if hasattr(self, "music_player"):
+            self.music_player.stop()
+        if hasattr(self, "jetpack") and (self.jetpack.flying or self.jetpack.landing):
+            self.jetpack.stop(time.monotonic(), self.pet.body, cooldown=2.0)
+            self.pet.jetpack_thrust = 0.0
         if hasattr(self, "hide_ctl") and self.hide_ctl.hidden:
             self.hide_ctl.exit_hide(time.monotonic(), int(self.pet.winId()), self.pet.body, hop=False)
         self.pet.cancel_interaction()
@@ -199,9 +242,64 @@ class SessaoMixin:
             QSystemTrayIcon.Warning, 4000,
         )
 
+    def _stop_background_services(self):
+        for timer in list(getattr(self, "_timers", ())):
+            try:
+                timer.stop()
+            except Exception:
+                pass
+        if hasattr(self, "neural_worker"):
+            try:
+                self.neural_worker.stop()
+            except Exception:
+                pass
+        if hasattr(self, "focus_timer"):
+            try:
+                self.focus_timer.stop()
+            except Exception:
+                pass
+        if hasattr(self, "persistence"):
+            try:
+                self.persistence.shutdown()
+            except Exception:
+                pass
+        if hasattr(self, "hybrid_cortex"):
+            try:
+                self.hybrid_cortex.shutdown(wait=bool(self.wiping))
+            except Exception:
+                pass
+        if hasattr(self, "pet_computer_svc"):
+            try:
+                self.pet_computer_svc.shutdown(save_state=not self.wiping, wait=bool(self.wiping))
+            except Exception:
+                pass
+        for svc_attr in ("audio_listener", "media_listener", "voice_engine", "mic_listener", "music_player"):
+            svc = getattr(self, svc_attr, None)
+            if svc is not None:
+                try:
+                    svc.stop()
+                except Exception:
+                    pass
+        if hasattr(self, "cuda_backend"):
+            try:
+                self.cuda_backend.release_vram()
+            except Exception:
+                pass
+        if hasattr(self, "vector_memory"):
+            try:
+                self.vector_memory.close()
+            except Exception:
+                pass
+        if hasattr(self, "sound"):
+            try:
+                self.sound.close()
+            except Exception:
+                pass
+
     def wipe_all_data(self):
         import shutil
         self.wiping = True
+        self._stop_background_services()
         log_module.desligar_arquivo()
         falhas = []
         if self.paths.memory.exists():
@@ -225,54 +323,30 @@ class SessaoMixin:
                     timer.stop()
                 except Exception:
                     pass
+            pht = getattr(self, "_portal_hide_timer", None)
+            if pht is not None:
+                try:
+                    pht.stop()
+                except Exception:
+                    pass
             if hasattr(self, "neural_worker"):
                 try:
                     self.neural_worker.stop()
                 except Exception:
                     pass
-            try:
-                self.save()
-            except Exception as err:
-                log(f"[app] erro ao salvar no encerramento: {err}")
-            if hasattr(self, "focus_timer"):
-                self.focus_timer.stop()
-            if hasattr(self, "persistence"):
-                self.persistence.shutdown()
-            if hasattr(self, "hybrid_cortex"):
+            if not self.wiping:
                 try:
-                    self.hybrid_cortex.shutdown()
-                except Exception:
-                    pass
-            if hasattr(self, "pet_computer_svc"):
-                self.pet_computer_svc.shutdown()
-            if hasattr(self, "audio_listener"):
-                self.audio_listener.stop()
-            if hasattr(self, "media_listener"):
-                self.media_listener.stop()
-            if hasattr(self, "voice_engine"):
-                self.voice_engine.stop()
-            if hasattr(self, "mic_listener"):
-                self.mic_listener.stop()
-            if hasattr(self, "music_player"):
-                self.music_player.stop()
-            if hasattr(self, "cuda_backend"):
-                try:
-                    self.cuda_backend.release_vram()
-                except Exception:
-                    pass
-            if hasattr(self, "vector_memory"):
-                try:
-                    self.vector_memory.close()
-                except Exception:
-                    pass
-            if hasattr(self, "sound"):
-                self.sound.close()
+                    self.save()
+                except Exception as err:
+                    log(f"[app] erro ao salvar no encerramento: {err}")
+            self._stop_background_services()
             try:
                 from ..plataforma import parar_atalho
                 parar_atalho()
             except Exception:
                 pass
             for attr in (
+                "pet", "ball",
                 "speech_bubble", "interactive_card", "meme_card", "plus_hub", "emotion_debug_dialog", "pet_os_dialog",
                 "laser_toy", "music_box_toy", "treat_toy", "yarn_ball_toy", "bubble_wand_toy", "paper_plane_toy",
                 "rubber_duck_toy", "disco_ball_toy", "sketchpad_toy", "trampoline_toy", "magic_dice_toy",
@@ -284,8 +358,32 @@ class SessaoMixin:
                         w.close()
                     except Exception:
                         pass
+            if hasattr(self, "floats") and hasattr(self.floats, "windows"):
+                for fw in list(self.floats.windows.values()):
+                    try:
+                        fw.close()
+                    except Exception:
+                        pass
+                self.floats.windows.clear()
+            qapp = QApplication.instance()
+            if qapp is not None and hasattr(self, "_on_screens_changed"):
+                for sig_name in ("screenAdded", "screenRemoved"):
+                    try:
+                        getattr(qapp, sig_name).disconnect(self._on_screens_changed)
+                    except Exception:
+                        pass
+            if hasattr(self, "castigo"):
+                for c_attr in ("plaquinha", "cartaz"):
+                    cw = getattr(self.castigo, c_attr, None)
+                    if cw is not None:
+                        try:
+                            cw.close()
+                        except Exception:
+                            pass
             if hasattr(self, "duo"):
                 try:
+                    if getattr(self.duo, "bubble", None) is not None:
+                        self.duo.bubble.close()
                     self.duo.stop()
                 except Exception:
                     pass

@@ -95,15 +95,17 @@ def unprotect_secret(stored: str) -> str:
 
 def protect_ai_config(cfg: dict | None) -> dict:
     out = dict(cfg) if isinstance(cfg, dict) else {}
-    key = str(out.get("gemini_api_key", "") or "").strip()
-    if key:
-        out["gemini_api_key"] = protect_secret(key)
+    for field in ("gemini_api_key", "ollama_api_key"):
+        key = str(out.get(field, "") or "").strip()
+        if key:
+            out[field] = protect_secret(key)
     return out
 
 
 def unprotect_ai_config(cfg: dict | None) -> dict:
     out = dict(cfg) if isinstance(cfg, dict) else {}
-    key = str(out.get("gemini_api_key", "") or "").strip()
-    if key:
-        out["gemini_api_key"] = unprotect_secret(key)
+    for field in ("gemini_api_key", "ollama_api_key"):
+        key = str(out.get(field, "") or "").strip()
+        if key:
+            out[field] = unprotect_secret(key)
     return out

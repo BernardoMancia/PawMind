@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 from contextlib import contextmanager
 import ctypes
+import math
 from ctypes import (
     POINTER,
     Structure,
@@ -21,6 +22,8 @@ from ctypes import (
 )
 import sys
 import threading
+import time
+import weakref
 
 import numpy as np
 
@@ -278,6 +281,15 @@ def play_pcm_winmm(
             cbSize=0,
         )
 
+    def _resample_to(arr_src: np.ndarray, from_sr: int, to_sr: int) -> np.ndarray:
+        arr_f = np.asarray(arr_src, dtype=np.float32)
+        if arr_f.ndim > 1:
+            arr_f = arr_f.mean(axis=1)
+        new_n = max(64, int(round(arr_f.size * float(to_sr) / float(max(8000, from_sr)))))
+        x_old = np.linspace(0.0, 1.0, arr_f.size, dtype=np.float32)
+        x_new = np.linspace(0.0, 1.0, new_n, dtype=np.float32)
+        return np.clip(np.interp(x_new, x_old, arr_f), -32768.0, 32767.0).astype(np.int16)
+
     ev_handle = kernel32.CreateEventW(None, 0, 0, None)
     if not ev_handle:
         return False
@@ -287,22 +299,36 @@ def play_pcm_winmm(
     c_buf = ctypes.create_string_buffer(raw, len(raw))
     hdr = _WAVEHDR()
     try:
+        src_sr = max(8000, int(sample_rate))
         wfx = _build_wfx(sr, ch)
         rc = winmm.waveOutOpen(byref(hwo), dev_id, byref(wfx), int(ev_handle), 0, _CALLBACK_EVENT)
         if rc != 0 and dev_id != _WAVE_MAPPER:
-            rc = winmm.waveOutOpen(byref(hwo), _WAVE_MAPPER, byref(wfx), int(ev_handle), 0, _CALLBACK_EVENT)
-        if rc != 0 and sr != 44100:
-            arr_f = np.asarray(pcm_i16, dtype=np.float32)
-            if arr_f.ndim > 1:
-                arr_f = arr_f.mean(axis=1)
-            new_n = max(64, int(round(arr_f.size * 44100.0 / float(max(8000, sr)))))
-            x_old = np.linspace(0.0, 1.0, arr_f.size, dtype=np.float32)
-            x_new = np.linspace(0.0, 1.0, new_n, dtype=np.float32)
-            resamp = np.clip(np.interp(x_new, x_old, arr_f), -32768.0, 32767.0).astype(np.int16)
-            raw, sr, ch = prepare_pcm_for_winmm(resamp, 44100, channels=2)
-            c_buf = ctypes.create_string_buffer(raw, len(raw))
+            for alt_sr in (44100, 48000):
+                if alt_sr == sr:
+                    continue
+                resamp = _resample_to(pcm_i16, src_sr, alt_sr)
+                raw_alt, sr_alt, ch_alt = prepare_pcm_for_winmm(resamp, alt_sr, channels=2)
+                wfx_alt = _build_wfx(sr_alt, ch_alt)
+                rc = winmm.waveOutOpen(byref(hwo), dev_id, byref(wfx_alt), int(ev_handle), 0, _CALLBACK_EVENT)
+                if rc == 0 and hwo.value:
+                    raw, sr, ch = raw_alt, sr_alt, ch_alt
+                    c_buf = ctypes.create_string_buffer(raw, len(raw))
+                    break
+        if rc != 0 and dev_id != _WAVE_MAPPER:
             wfx = _build_wfx(sr, ch)
             rc = winmm.waveOutOpen(byref(hwo), _WAVE_MAPPER, byref(wfx), int(ev_handle), 0, _CALLBACK_EVENT)
+        if rc != 0:
+            for alt_sr in (44100, 48000):
+                if alt_sr == sr:
+                    continue
+                resamp = _resample_to(pcm_i16, src_sr, alt_sr)
+                raw_alt, sr_alt, ch_alt = prepare_pcm_for_winmm(resamp, alt_sr, channels=2)
+                wfx_alt = _build_wfx(sr_alt, ch_alt)
+                rc = winmm.waveOutOpen(byref(hwo), _WAVE_MAPPER, byref(wfx_alt), int(ev_handle), 0, _CALLBACK_EVENT)
+                if rc == 0 and hwo.value:
+                    raw, sr, ch = raw_alt, sr_alt, ch_alt
+                    c_buf = ctypes.create_string_buffer(raw, len(raw))
+                    break
         if rc != 0 or not hwo.value:
             return False
 
@@ -324,9 +350,9 @@ def play_pcm_winmm(
             return False
 
         dur_s = len(raw) / float(max(1, sr * ch * 2))
-        max_wait_steps = max(20, int((dur_s + 2.5) / 0.025))
+        deadline = time.monotonic() + dur_s + 2.5
         aborted = False
-        for _ in range(max_wait_steps):
+        while time.monotonic() < deadline:
             if (hdr.dwFlags & _WHDR_DONE) != 0:
                 break
             if _should_abort(stop_events):
@@ -335,8 +361,12 @@ def play_pcm_winmm(
                 break
             kernel32.WaitForSingleObject(ev_handle, 25)
 
-        if not aborted and (hdr.dwFlags & _WHDR_DONE) == 0:
-            winmm.waveOutReset(hwo)
+        if (hdr.dwFlags & _WHDR_DONE) == 0:
+            if not aborted:
+                winmm.waveOutReset(hwo)
+            drain_deadline = time.monotonic() + 0.35
+            while (hdr.dwFlags & _WHDR_DONE) == 0 and time.monotonic() < drain_deadline:
+                kernel32.WaitForSingleObject(ev_handle, 20)
         return not aborted
     except Exception:
         return False
@@ -402,13 +432,11 @@ def resolve_active_audio_output(
                     best = d
                     break
             if best is None and devices:
-                best = max(
-                    devices,
-                    key=lambda d: (
-                        float(d.get("peak", d.get("level", 0.0)) or 0.0),
-                        1 if d.get("is_default") else 0,
-                    ),
-                )
+                def _dev_rank(d: dict) -> tuple[float, int]:
+                    pk = float(d.get("peak", d.get("level", 0.0)) or 0.0)
+                    eff_pk = pk if pk >= 0.015 else 0.0
+                    return (eff_pk, 1 if d.get("is_default") else 0)
+                best = max(devices, key=_dev_rank)
             if best is not None:
                 active_name = str(best.get("name") or "")
                 wasapi_id = str(best.get("id") or "")
@@ -527,13 +555,28 @@ def get_endpoint_volume_scalar(wasapi_device_id: str = "") -> float | None:
 
 
 def set_endpoint_volume_scalar(level: float, wasapi_device_id: str = "") -> bool:
-    clamped = max(0.0, min(1.0, float(level)))
+    try:
+        val = float(level)
+    except Exception:
+        return False
+    if not math.isfinite(val):
+        return False
+    clamped = max(0.0, min(1.0, val))
 
     def _write(vol_ptr):
         rc = _vtbl_call(vol_ptr, 7, c_long, (c_float, clamped), (c_void_p, None))
         return rc == 0
 
     return bool(_with_endpoint_volume(wasapi_device_id, _write))
+
+
+def _atexit_volume_restore(ref: weakref.ReferenceType) -> None:
+    guard = ref()
+    if guard is not None:
+        try:
+            guard.emergency_restore()
+        except Exception:
+            pass
 
 
 class VolumeGuard:
@@ -549,18 +592,39 @@ class VolumeGuard:
     ):
         self._get_vol = get_vol_fn or get_endpoint_volume_scalar
         self._set_vol = set_vol_fn or set_endpoint_volume_scalar
-        self.max_shout_cap = max(0.30, min(1.0, float(max_shout_cap)))
-        self.max_shout_boost = max(0.05, min(0.35, float(max_shout_boost)))
-        self.whisper_scale = max(0.15, min(0.80, float(whisper_scale)))
-        self.max_hold_s = max(2.0, float(max_hold_s))
+        cap = float(max_shout_cap)
+        boost = float(max_shout_boost)
+        wscale = float(whisper_scale)
+        hold = float(max_hold_s)
+        self.max_shout_cap = max(0.30, min(1.0, cap)) if math.isfinite(cap) else 0.85
+        self.max_shout_boost = max(0.05, min(0.35, boost)) if math.isfinite(boost) else 0.20
+        self.whisper_scale = max(0.15, min(0.80, wscale)) if math.isfinite(wscale) else 0.45
+        self.max_hold_s = max(2.0, hold) if math.isfinite(hold) else 18.0
+        self._guard_lock = threading.RLock()
         self._lock = threading.Lock()
         self._saved: tuple[str, float] | None = None
         self._watchdog: threading.Timer | None = None
         self.last_record: dict = {}
-        atexit.register(self.emergency_restore)
+        atexit.register(_atexit_volume_restore, weakref.ref(self))
 
     def set_max_shout_cap(self, cap: float):
-        self.max_shout_cap = max(0.30, min(1.0, float(cap)))
+        try:
+            val = float(cap)
+        except Exception:
+            return
+        if math.isfinite(val):
+            self.max_shout_cap = max(0.30, min(1.0, val))
+
+    def _restore_with_retry(self, orig: float, dev_id: str) -> bool:
+        for attempt in range(3):
+            try:
+                if bool(self._set_vol(orig, dev_id)):
+                    return True
+            except Exception:
+                pass
+            if attempt < 2:
+                time.sleep(0.03)
+        return False
 
     def emergency_restore(self):
         with self._lock:
@@ -575,16 +639,21 @@ class VolumeGuard:
                 pass
         if saved is not None:
             dev_id, orig = saved
-            try:
-                self._set_vol(orig, dev_id)
-            except Exception:
-                pass
+            self._restore_with_retry(orig, dev_id)
 
     def compute_target_volume(self, original: float, delivery: str) -> float:
-        orig = max(0.0, min(1.0, float(original)))
+        try:
+            raw = float(original)
+        except Exception:
+            raw = 0.0
+        if not math.isfinite(raw):
+            raw = 0.0
+        orig = max(0.0, min(1.0, raw))
         mode = str(delivery or "normal").strip().lower()
         if mode == "whisper":
-            return round(max(0.08, min(orig, orig * self.whisper_scale)), 4)
+            if orig <= 0.08:
+                return round(orig * self.whisper_scale, 4)
+            return round(min(orig, max(0.08, orig * self.whisper_scale)), 4)
         if mode == "shout":
             boosted = min(self.max_shout_cap, orig + self.max_shout_boost)
             return round(max(orig, boosted), 4)
@@ -604,47 +673,57 @@ class VolumeGuard:
             yield self.last_record
             return
 
-        orig = self._get_vol(wasapi_device_id)
-        if orig is None:
-            self.last_record = {"delivery": mode, "changed": False, "reason": "endpoint_unavailable"}
-            yield self.last_record
-            return
+        with self._guard_lock:
+            orig = self._get_vol(wasapi_device_id)
+            if orig is None:
+                self.last_record = {"delivery": mode, "changed": False, "reason": "endpoint_unavailable"}
+                yield self.last_record
+                return
 
-        target = self.compute_target_volume(orig, mode)
-        changed = abs(target - orig) >= 0.005
-        rec = {
-            "delivery": mode,
-            "device_id": wasapi_device_id,
-            "original": round(orig, 4),
-            "target": round(target, 4),
-            "changed": changed,
-            "restored": False,
-        }
-        with self._lock:
-            self._saved = (wasapi_device_id, orig)
-            if self._watchdog is not None:
+            target = self.compute_target_volume(orig, mode)
+            want_change = abs(target - orig) >= 0.005
+            applied = False
+            rec = {
+                "delivery": mode,
+                "device_id": wasapi_device_id,
+                "original": round(orig, 4),
+                "target": round(target, 4),
+                "changed": False,
+                "restored": False,
+            }
+            if want_change:
+                with self._lock:
+                    self._saved = (wasapi_device_id, orig)
+                    if self._watchdog is not None:
+                        try:
+                            self._watchdog.cancel()
+                        except Exception:
+                            pass
+                    wd = threading.Timer(self.max_hold_s, self.emergency_restore)
+                    wd.daemon = True
+                    wd.start()
+                    self._watchdog = wd
                 try:
-                    self._watchdog.cancel()
+                    applied = bool(self._set_vol(target, wasapi_device_id))
                 except Exception:
-                    pass
-            wd = threading.Timer(self.max_hold_s, self.emergency_restore)
-            wd.daemon = True
-            wd.start()
-            self._watchdog = wd
-        try:
-            if changed:
-                self._set_vol(target, wasapi_device_id)
-            self.last_record = rec
-            yield rec
-        finally:
-            restored = False
+                    applied = False
+                rec["changed"] = applied
+                if not applied:
+                    with self._lock:
+                        wd_fail = self._watchdog
+                        self._watchdog = None
+                        self._saved = None
+                    if wd_fail is not None:
+                        try:
+                            wd_fail.cancel()
+                        except Exception:
+                            pass
             try:
-                if changed:
-                    restored = bool(self._set_vol(orig, wasapi_device_id))
-                else:
-                    restored = True
+                self.last_record = rec
+                yield rec
             finally:
                 with self._lock:
+                    saved = self._saved
                     wd_cur = self._watchdog
                     self._watchdog = None
                     self._saved = None
@@ -653,5 +732,11 @@ class VolumeGuard:
                         wd_cur.cancel()
                     except Exception:
                         pass
+                if not applied:
+                    restored = True
+                elif saved is not None:
+                    restored = self._restore_with_retry(saved[1], saved[0])
+                else:
+                    restored = True
                 rec["restored"] = restored
                 self.last_record = rec

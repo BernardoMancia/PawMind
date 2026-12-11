@@ -283,6 +283,11 @@ class VisualAudioTabMixin:
         self.bar_mic_level.setRange(0, 100)
         self.bar_mic_level.setFormat("Microfone: %p%")
         ml_mic.addWidget(self.bar_mic_level)
+        self.btn_mic_ptt = QPushButton("Segurar para Falar (Push-to-Talk)")
+        self.btn_mic_ptt.pressed.connect(self._on_mic_ptt_pressed)
+        self.btn_mic_ptt.released.connect(self._on_mic_ptt_released)
+        self.btn_mic_ptt.setEnabled(bool(self.app.mic_listener.enabled and self.app.mic_listener.mode == "push_to_talk"))
+        ml_mic.addWidget(self.btn_mic_ptt)
         right_col.addWidget(g_mic)
 
         g_mus = QGroupBox("Músico Polifônico & Reprodutor de Músicas Locais")
@@ -379,6 +384,10 @@ class VisualAudioTabMixin:
         had_jp = self.app.has_jetpack()
         self.app.apply_custom_appearance(self._ap_dict)
         now_jp = self.app.has_jetpack()
+        if had_jp and not now_jp:
+            if hasattr(self.app, "jetpack"):
+                self.app.jetpack.stop(time.monotonic(), self.app.pet.body, cooldown=2.0)
+            self.app.pet.jetpack_thrust = 0.0
         if hasattr(self.app, "inventory"):
             self.app.inventory.set_out("jetpack", now_jp, auto=False)
         if now_jp and not had_jp and hasattr(self.app, "trigger_jetpack_flight"):
@@ -390,9 +399,17 @@ class VisualAudioTabMixin:
         self._refresh_visual_tab()
 
     def _reset_appearance(self):
+        had_jp = self.app.has_jetpack()
         pet_def = config.load_pet(self.app.paths, self.app.pet_id)
         self._ap_dict = aparencia_para_dict(aparencia_de(pet_def.get("aparencia")))
         self.app.apply_custom_appearance(self._ap_dict)
+        now_jp = self.app.has_jetpack()
+        if had_jp and not now_jp:
+            if hasattr(self.app, "jetpack"):
+                self.app.jetpack.stop(time.monotonic(), self.app.pet.body, cooldown=2.0)
+            self.app.pet.jetpack_thrust = 0.0
+        if hasattr(self.app, "inventory"):
+            self.app.inventory.set_out("jetpack", now_jp, auto=False)
         self._refresh_visual_tab()
 
     def _on_hd_art_toggle(self, on: bool):
@@ -464,7 +481,7 @@ class VisualAudioTabMixin:
         else:
             st = self.app.audio_state()
             ids = [d["id"] for d in st.get("devices", []) if d.get("id")]
-            self.app.set_audio_prefs(selected_ids=ids if ids else None)
+            self.app.set_audio_prefs(selected_ids=ids)
         self._refresh_audio_panel()
 
     def _on_audio_output_item_changed(self, _item):
@@ -478,16 +495,16 @@ class VisualAudioTabMixin:
                 did = it.data(Qt.UserRole)
                 if did:
                     ids.append(str(did))
-        if ids and len(ids) < total:
-            self.chk_audio_all.blockSignals(True)
-            self.chk_audio_all.setChecked(False)
-            self.chk_audio_all.blockSignals(False)
-            self.app.set_audio_prefs(selected_ids=ids)
-        else:
+        if total > 0 and len(ids) == total:
             self.chk_audio_all.blockSignals(True)
             self.chk_audio_all.setChecked(True)
             self.chk_audio_all.blockSignals(False)
             self.app.set_audio_prefs(selected_ids=None)
+        else:
+            self.chk_audio_all.blockSignals(True)
+            self.chk_audio_all.setChecked(False)
+            self.chk_audio_all.blockSignals(False)
+            self.app.set_audio_prefs(selected_ids=ids)
 
     def _on_rescan_audio(self):
         self.app.refresh_audio_outputs()
@@ -544,19 +561,23 @@ class VisualAudioTabMixin:
         if hasattr(self, "lbl_media_live") and time.monotonic() >= getattr(self, "_media_override_until", 0.0):
             ms = self.app.media_state()
             kind = ms.get("kind", "none")
+            src_app = ms.get("source") or ms.get("process") or ""
+            app_tag = f" ({src_app})" if src_app else ""
             if kind == "music":
                 title = ms.get("title") or "Música"
                 artist = ms.get("artist") or ""
                 pair = f"{title} — {artist}" if artist else title
-                self.lbl_media_live.setText(f"🎵 Tocando música: {pair} ({ms.get('app', '')})")
+                self.lbl_media_live.setText(f"🎵 Tocando música: {pair}{app_tag}")
             elif kind == "youtube_video":
                 self.lbl_media_live.setText(f"▶ YouTube: {ms.get('title') or 'Vídeo em reprodução'}")
+            elif kind == "video":
+                self.lbl_media_live.setText(f"🎬 Vídeo: {ms.get('title') or 'Vídeo em reprodução'}{app_tag}")
             elif kind == "whatsapp_audio":
                 self.lbl_media_live.setText(f"💬 Áudio no WhatsApp ({int(ms.get('duration_s', 0))}s)")
             elif kind == "telegram_audio":
                 self.lbl_media_live.setText(f"✈ Áudio no Telegram ({int(ms.get('duration_s', 0))}s)")
             elif kind == "voice_call":
-                self.lbl_media_live.setText(f"🎧 Chamada de voz ({ms.get('app', '')})")
+                self.lbl_media_live.setText(f"🎧 Chamada de voz{app_tag}")
             else:
                 self.lbl_media_live.setText("Mídia identificada: nenhuma música/vídeo/áudio de mensagem ativo agora.")
         if hasattr(self, "bar_jetpack_fuel"):
@@ -571,6 +592,12 @@ class VisualAudioTabMixin:
         if hasattr(self, "bar_mic_level") and hasattr(self.app, "mic_listener"):
             ms = self.app.mic_listener.snapshot()
             self.bar_mic_level.setValue(int(round(max(0.0, min(1.0, float(ms.get("energy", 0.0)))) * 100)))
+            if hasattr(self, "chk_mic_enabled") and self.chk_mic_enabled.isChecked() != bool(self.app.mic_listener.enabled):
+                self.chk_mic_enabled.blockSignals(True)
+                self.chk_mic_enabled.setChecked(bool(self.app.mic_listener.enabled))
+                self.chk_mic_enabled.blockSignals(False)
+            if hasattr(self, "btn_mic_ptt"):
+                self.btn_mic_ptt.setEnabled(bool(self.app.mic_listener.enabled and self.app.mic_listener.mode == "push_to_talk"))
         if hasattr(self, "lbl_music_status") and hasattr(self.app, "music_player"):
             mst = self.app.music_player.status()
             if mst.get("playing"):
@@ -603,7 +630,19 @@ class VisualAudioTabMixin:
         self.app.plus_prefs["voice_max_shout_cap"] = round(cap, 2)
         self._schedule_visual_save()
 
+    def _ensure_voice_enabled_for_test(self) -> bool:
+        if self.app.voice_engine.enabled:
+            return True
+        QMessageBox.information(
+            self,
+            "Voz Emocional Desativada",
+            "Marque 'Ativar Voz Emocional do Pet' acima antes de testar a voz.",
+        )
+        return False
+
     def _on_test_voice_normal(self):
+        if not self._ensure_voice_enabled_for_test():
+            return
         self.app.voice_engine.speak(
             f"Oi {self.app.owner_name() or 'amigo'}! Eu sou {self.app.nome} falando na sua saída de áudio ativa!",
             emotion=self.app.pet_state.emotion,
@@ -612,6 +651,8 @@ class VisualAudioTabMixin:
         )
 
     def _on_test_voice_whisper(self):
+        if not self._ensure_voice_enabled_for_test():
+            return
         self.app.voice_engine.speak(
             "Ei... psiu... estou sussurrando baixinho e já devolvo o volume ao normal!",
             emotion="envergonhado",
@@ -620,6 +661,8 @@ class VisualAudioTabMixin:
         )
 
     def _on_test_voice_shout(self):
+        if not self._ensure_voice_enabled_for_test():
+            return
         self.app.voice_engine.speak(
             "UOUU!! ISSO É UM GRITO EMPOLGADO COM RESTAURAÇÃO AUTOMÁTICA DE VOLUME!",
             emotion="empolgado",
@@ -628,18 +671,45 @@ class VisualAudioTabMixin:
         )
 
     def _on_mic_enabled_toggle(self, on: bool):
-        self.app.plus_prefs["mic_enabled"] = bool(on)
         if on:
-            self.app.mic_listener.start()
+            ok = self.app.mic_listener.start()
+            if not ok:
+                self.chk_mic_enabled.blockSignals(True)
+                self.chk_mic_enabled.setChecked(False)
+                self.chk_mic_enabled.blockSignals(False)
+                self.app.plus_prefs["mic_enabled"] = False
+                self.app.save_plus_state()
+                QMessageBox.warning(
+                    self,
+                    "Microfone Indisponível",
+                    "Não foi possível iniciar o microfone neste dispositivo.",
+                )
+                return
+            self.app.plus_prefs["mic_enabled"] = True
         else:
             self.app.mic_listener.stop()
+            self.app.plus_prefs["mic_enabled"] = False
+        if hasattr(self, "btn_mic_ptt"):
+            self.btn_mic_ptt.setEnabled(bool(self.app.mic_listener.enabled and self.app.mic_listener.mode == "push_to_talk"))
         self.app.save_plus_state()
 
     def _on_mic_mode_changed(self):
         mode = str(self.cmb_mic_mode.currentData() or "wake_word")
         self.app.mic_listener.set_mode(mode)
         self.app.plus_prefs["mic_mode"] = mode
+        if hasattr(self, "btn_mic_ptt"):
+            self.btn_mic_ptt.setEnabled(bool(self.app.mic_listener.enabled and mode == "push_to_talk"))
         self.app.save_plus_state()
+
+    def _on_mic_ptt_pressed(self):
+        if hasattr(self.app, "mic_listener"):
+            self.app.mic_listener.set_push_to_talk(True)
+            self.btn_mic_ptt.setText("Ouvindo... solte para enviar 🎙️")
+
+    def _on_mic_ptt_released(self):
+        if hasattr(self.app, "mic_listener"):
+            self.app.mic_listener.set_push_to_talk(False)
+            self.btn_mic_ptt.setText("Segurar para Falar (Push-to-Talk)")
 
     def _on_compose_music_now(self):
         style = str(self.cmb_music_style.currentData() or "lofi")

@@ -19,6 +19,7 @@ public class MainActivity extends Activity {
     private Button launch,retract,permission,autonomyBtn;
     private Spinner character;
     private ArrayAdapter<String> characterAdapter;
+    private int lastCharacterCount = -1;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private boolean pendingStartAfterPermission = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -98,15 +99,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams qrLp=new LinearLayout.LayoutParams(-1,-2);qrLp.topMargin=dp(8);hero.addView(quickRow,qrLp);
         TextView hint=Design.text(this,"Segure o pet para atalhos. Dois toques fazem carinho.",13,Design.MUTED);hint.setPadding(0,dp(10),0,0);hero.addView(hint);
 
-        LinearLayout plusCat=Design.fold(this,layout,"plus","panel","Recursos PawMind","PawOS, Mochila, Notícias PT-BR, Super Cérebro v6, Chat IA, Memória e Portal QR",true);
+        LinearLayout plusCat=Design.fold(this,layout,"plus","panel","Recursos PawMind","PawOS, Mochila, Notícias PT-BR, Super Cérebro v7, Chat IA, Memória e Portal QR",true);
         navigation(plusCat,"terminal","Notebook PawOS & Terminal /comandos","Jornal PT-BR, Saúde do Celular, Clima, Cotações BRL, Foco e Relatório",()->startActivity(new Intent(this,PetComputerActivity.class)));
         navigation(plusCat,"backpack","Mochila & 14 Brinquedos Livres","Todos os 14 brinquedos, petiscos ilimitados, temas do notebook e extras 100% liberados",()->startActivity(new Intent(this,BackpackShopActivity.class)));
         navigation(plusCat,"news","Radar de Notícias 100% PT-BR","Leitura autônoma pelo pet • 16 fontes brasileiras oficiais",()->startActivity(new Intent(this,NewsActivity.class)));
-        navigation(plusCat,"brain","Super Cérebro v6 & Truques","4.266 neurônios, 1,07M+ sinapses, 10 neuromoduladores, 6 camadas cognitivas e sonhos",()->startActivity(new Intent(this,BrainTricksActivity.class)));
+        navigation(plusCat,"brain","Super Cérebro v7 & Truques","152 núcleos, até 3,3M+ sinapses (teto 8 GB RAM), 14 neuromoduladores, 10 camadas cognitivas e sonhos",()->startActivity(new Intent(this,BrainTricksActivity.class)));
         navigation(plusCat,"debug","Modo Debug: Sentimentos & Motivos","Veja ao vivo como ele está se sentindo e os motivos reais disso",()->startActivity(new Intent(this,EmotionDebugActivity.class)));
         navigation(plusCat,"fun","Diversão, Comédia & Mini-Games","Roleta da Zueira, Piadas, Caça-Bugs, Jokenpô, Quiz e Missões",()->startActivity(new Intent(this,FunArcadeActivity.class)));
         navigation(plusCat,"chat","Chat Inteligente (Opt-in)","Offline com memória e seu nome, Gemini API ou Ollama local",()->startActivity(new Intent(this,ChatActivity.class)));
-        navigation(plusCat,"trophy","XP, Níveis e Conquistas","Evolução, 34 conquistas, 19 acessórios combináveis (incl. Halo Sináptico e Óculos Neural)",()->startActivity(new Intent(this,ProgressionActivity.class)));
+        navigation(plusCat,"trophy","XP, Níveis e Conquistas","Evolução, 48 conquistas e 30 acessórios combináveis 100% liberados",()->startActivity(new Intent(this,ProgressionActivity.class)));
         navigation(plusCat,"memory","Memória, Gráficos & Backups","Estado neural e backup unificado por personagem",()->startActivity(new Intent(this,MemoryActivity.class)));
         navigation(plusCat,"lock","Tela Viva sobre Tela Bloqueada","Relógio interativo com seu pet sem precisar desbloquear",()->startActivity(new Intent(this,LockScreenActivity.class)));
         navigation(plusCat,"qr_scan","Teletransporte & Sync PC ↔ Android","Escaneie o QR Code do PC para sincronizar em 2 vias (cifrado)",()->startActivity(new Intent(this,TeleportActivity.class)));
@@ -164,7 +165,7 @@ public class MainActivity extends Activity {
                 }).show());
         CheckBox cardsAuto=check(appearance,"Pet cria enquetes e desafios interativos na tela","cards_enabled",true);
         cardsAuto.setOnCheckedChangeListener((b,value)->{getSharedPreferences("pet",0).edit().putBoolean("cards_enabled",value).apply();if(PetService.running)send("cards_enabled:"+(value?"1":"0"));});
-        CheckBox mischief=check(appearance,"Travessuras automáticas","mischief",false);mischief.setOnCheckedChangeListener((b,value)->{getSharedPreferences("pet",0).edit().putBoolean("mischief",value).apply();if(PetService.running)send("mischief");});
+        CheckBox mischief=check(appearance,"Travessuras automáticas","mischief",false);mischief.setOnCheckedChangeListener((b,value)->{getSharedPreferences("pet",0).edit().putBoolean("mischief",value).apply();if(PetService.running)send("mischief:"+(value?"1":"0"));});
         CheckBox fireworks=check(appearance,"Fogos quando ficar feliz","fireworks",true);fireworks.setOnCheckedChangeListener((b,value)->getSharedPreferences("pet",0).edit().putBoolean("fireworks",value).apply());
 
         LinearLayout settings=Design.fold(this,layout,"settings","settings","Configurações & Privacidade","Autostart, Tela Bloqueada, som retrô, sensores e privacidade",false);
@@ -195,9 +196,9 @@ public class MainActivity extends Activity {
         iconButton(physics,"speed","Calibrar nesta posição",()->send("calibrate"));iconButton(physics,"sync","Restaurar gravidade natural",()->send("reset_tilt"));
         LinearLayout about=Design.fold(this,settings,"privacy","shield","Privacidade e informações","Dados locais, permissões e licença",false);
         text(about,"A memória fica no aparelho. A internet consulta somente os feeds escolhidos ou o provedor de IA que você ativar. A sincronização Wi-Fi com o PC usa criptografia local ponto a ponto. Sem leitura de tela ou da agenda. Sensores desligam com a tela apagada.",14,Design.MUTED);
-        text(about,"PawMind Android • v"+BuildConfig.VERSION_NAME+" (com.manciastudios.pawmind) • Super Cérebro LIF v6 (4.266 neurônios / 1,07M+ sinapses / 10 neuromoduladores / 6 camadas cognitivas) + Autonomia + Enquetes\nBaseado em duOCELOT/pestinha-duOCELOT e mille-okws/pestinha (GPL-3.0-or-later).",14,Design.MUTED);
+        text(about,"PawMind Android • v"+BuildConfig.VERSION_NAME+" (com.manciastudios.pawmind) • Super Cérebro LIF v7 (152 núcleos / 1,1M–3,3M+ sinapses / 14 neuromoduladores / 10 camadas cognitivas) + Autonomia + Enquetes\nMancia Studios • Licença GPL-3.0-or-later.",14,Design.MUTED);
         iconButton(about,"speed","Modo de teste • tempos curtos",()->send("fast"));
-        iconButton(about,"shield","Licença e projeto original",()->new AlertDialog.Builder(this).setTitle("PawMind • GPL-3.0-or-later").setMessage("Adaptação independente de mille-okws/pestinha. Código-fonte: github.com/duOCELOT/pestinha-duOCELOT, branch android.\n\n"+license()).setPositiveButton("Fechar",null).show());
+        iconButton(about,"shield","Licença e créditos",()->new AlertDialog.Builder(this).setTitle("PawMind • GPL-3.0-or-later").setMessage("PawMind — Mascote Neural Autônomo (Mancia Studios).\nSoftware livre sob GNU GPL-3.0-or-later.\n\n"+license()).setPositiveButton("Fechar",null).show());
         setContentView(scroll);Design.install(this,scroll);loadAppearance();updateStatus();
         if (getIntent() != null && getIntent().getBooleanExtra("auto_launch", false) && !PetService.running && Settings.canDrawOverlays(this)) {
             startPet();
@@ -212,7 +213,9 @@ public class MainActivity extends Activity {
         parent.addView(cell,lp);cell.setOnClickListener(v->action.run());
     }
     private void rebuildCharacterAdapter(){
-        characterAdapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,Characters.names(this)){
+        String[] names = Characters.names(this);
+        lastCharacterCount = names.length;
+        characterAdapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names){
             @Override public View getView(int position,View convert,android.view.ViewGroup parent){View v=super.getView(position,convert,parent);if(v instanceof TextView){((TextView)v).setTextColor(Design.textColor(MainActivity.this));((TextView)v).setTextSize(17);}return v;}
             @Override public View getDropDownView(int position,View convert,android.view.ViewGroup parent){View v=super.getDropDownView(position,convert,parent);v.setBackgroundColor(Design.raised(MainActivity.this));if(v instanceof TextView)((TextView)v).setTextColor(Design.textColor(MainActivity.this));return v;}
         };
@@ -307,7 +310,7 @@ public class MainActivity extends Activity {
         }
     }
     private void loadAppearance(){
-        String id=MemoryActivity.petId(this);nameTitle.setText(Characters.name(this,id));preview.jorge=id.equals("jorge");
+        String id=MemoryActivity.petId(this);nameTitle.setText(Characters.name(this,id));
         launch.setContentDescription("Mostrar "+nameTitle.getText());retract.setContentDescription("Recolher "+nameTitle.getText());
         if(ownerHint!=null){String ow=Characters.ownerName(this);ownerHint.setText(ow.isEmpty()?"Toque em 'Seu Nome' para personalizar como o pet te chama":"Conversando com: "+ow);}
         if(autonomyBtn!=null)autonomyBtn.setText(autonomyButtonLabel());
@@ -318,8 +321,10 @@ public class MainActivity extends Activity {
     private void navigation(LinearLayout parent,String icon,String title,String subtitle,Runnable action){LinearLayout row=new LinearLayout(this);row.setGravity(android.view.Gravity.CENTER_VERTICAL);row.setPadding(dp(18),dp(18),dp(16),dp(18));row.setBackground(Design.touch(this,Design.cardColor(this),Design.border(this)));row.setFocusable(true);row.setContentDescription(title+". "+subtitle);
         ActionIcon graphic=new ActionIcon(this,icon);row.addView(graphic,new LinearLayout.LayoutParams(dp(28),dp(28)));LinearLayout labels=Design.column(this);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.leftMargin=dp(16);row.addView(labels,lp);labels.addView(Design.text(this,title,17,Design.TEXT));TextView sub=Design.text(this,subtitle,13,Design.MUTED);sub.setPadding(0,dp(3),0,0);labels.addView(sub);row.addView(Design.text(this,"›",24,Design.MUTED));LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);rp.bottomMargin=dp(10);parent.addView(row,rp);row.setOnClickListener(v->action.run());}
     private void slider(LinearLayout layout,String label,String key,int min,int max){
-        TextView title=text(layout,label+": "+getSharedPreferences("pet",0).getInt(key,100)+"%",15,Design.TEXT);
-        SeekBar bar=new SeekBar(this);bar.setMax(max-min);bar.setProgress(getSharedPreferences("pet",0).getInt(key,100)-min);layout.addView(bar);
+        int fallback = "sound_volume".equals(key) ? 40 : 100;
+        int cur = Math.max(min, Math.min(max, getSharedPreferences("pet",0).getInt(key,fallback)));
+        TextView title=text(layout,label+": "+cur+"%",15,Design.TEXT);
+        SeekBar bar=new SeekBar(this);bar.setMax(max-min);bar.setProgress(cur-min);layout.addView(bar);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onStartTrackingTouch(SeekBar b){}
             public void onProgressChanged(SeekBar b,int value,boolean fromUser){if(fromUser)title.setText(label+": "+(value+min)+"%");}
@@ -373,7 +378,7 @@ public class MainActivity extends Activity {
         else {preview.emotion="observando";preview.caressing=false;preview.notebook=false;preview.face(null,false);}
         preview.invalidate();
     }
-    @Override protected void onResume() { super.onResume(); loadAppearance();handler.post(refresh);handler.post(()->{if(!isFinishing()&&!isDestroyed()&&(radarDialog==null||!radarDialog.isShowing())&&(radarRestore||NewsRepository.askToday(this))){radarRestore=false;radarDialog=InterestsDialog.show(this,()->android.widget.Toast.makeText(this,"Radar salvo. Mostre o pet para receber as manchetes.",android.widget.Toast.LENGTH_LONG).show());}}); }
+    @Override protected void onResume() { super.onResume(); if (Characters.allIds(this).size() != lastCharacterCount) rebuildCharacterAdapter(); loadAppearance();handler.post(refresh);handler.post(()->{if(!isFinishing()&&!isDestroyed()&&(radarDialog==null||!radarDialog.isShowing())&&(radarRestore||NewsRepository.askToday(this))){radarRestore=false;radarDialog=InterestsDialog.show(this,()->android.widget.Toast.makeText(this,"Radar salvo. Mostre o pet para receber as manchetes.",android.widget.Toast.LENGTH_LONG).show());}}); }
     @Override protected void onPause() { handler.removeCallbacks(refresh); super.onPause(); }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putBoolean("radarOpen",radarDialog!=null&&radarDialog.isShowing());}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdownNow();if(radarDialog!=null)radarDialog.dismiss();super.onDestroy();}

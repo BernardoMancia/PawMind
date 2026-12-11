@@ -5,11 +5,34 @@ import time
 from ..plataforma.monitors import physical_to_logical_rect
 
 
+_ALL_TOY_ATTRS = (
+    "laser_toy",
+    "music_box_toy",
+    "treat_toy",
+    "yarn_ball_toy",
+    "bubble_wand_toy",
+    "paper_plane_toy",
+    "rubber_duck_toy",
+    "disco_ball_toy",
+    "sketchpad_toy",
+    "trampoline_toy",
+    "magic_dice_toy",
+)
+
+
 class WindowRegistryService:
     def __init__(self, app_ref, senses_mod):
         self.app = app_ref
         self._senses = senses_mod
         self.last_scan = 0.0
+
+    def all_toy_widgets(self) -> list:
+        out = []
+        for attr in _ALL_TOY_ATTRS:
+            w = getattr(self.app, attr, None)
+            if w is not None:
+                out.append(w)
+        return out
 
     def exclude_hwnds(self) -> set[int]:
         app = self.app
@@ -22,11 +45,16 @@ class WindowRegistryService:
             exclude.add(int(app.mesa.caderno.winId()))
         if app.castigo.plaquinha is not None and app.castigo.plaquinha.isVisible():
             exclude.add(int(app.castigo.plaquinha.winId()))
+        if getattr(app.castigo, "cartaz", None) is not None and app.castigo.cartaz.isVisible():
+            exclude.add(int(app.castigo.cartaz.winId()))
         if app.speech_bubble.isVisible():
             exclude.add(int(app.speech_bubble.winId()))
         icard = getattr(app, "interactive_card", None)
         if icard is not None and icard.isVisible():
             exclude.add(int(icard.winId()))
+        mcard = getattr(app, "meme_card", None)
+        if mcard is not None and mcard.isVisible():
+            exclude.add(int(mcard.winId()))
         if app.ball.isVisible():
             exclude.add(int(app.ball.winId()))
         if app.duo.active and app.duo.window is not None:
@@ -37,14 +65,12 @@ class WindowRegistryService:
             "plus_hub",
             "emotion_debug_dialog",
             "settings",
-            "laser_toy",
-            "music_box_toy",
-            "treat_toy",
             "pet_os_dialog",
             "brick_game",
             "slingshot_game",
             "bughunt_game",
             "standby_window",
+            *_ALL_TOY_ATTRS,
         ):
             w = getattr(app, attr, None)
             if w is not None and w.isVisible():
@@ -59,13 +85,14 @@ class WindowRegistryService:
             widgets.append(app.ball)
         if app.castigo.plaquinha is not None and app.castigo.plaquinha.isVisible():
             widgets.append(app.castigo.plaquinha)
+        if getattr(app.castigo, "cartaz", None) is not None and app.castigo.cartaz.isVisible():
+            widgets.append(app.castigo.cartaz)
         widgets.extend(t for t in app.mischief.things if t.isVisible())
         widgets.extend(w for w in app.revolucao.janelas() if w.isVisible())
         widgets.extend(w for w in app.protest_ctl.sign_windows() if w.isVisible())
         widgets.extend(w for w in app.sad_ctl.sign_windows() if w.isVisible())
-        for attr in ("laser_toy", "music_box_toy", "treat_toy"):
-            w = getattr(app, attr, None)
-            if w is not None and w.isVisible():
+        for w in self.all_toy_widgets():
+            if w.isVisible():
                 widgets.append(w)
         if app.duo.active and app.duo.window is not None and app.duo.window.isVisible():
             widgets.append(app.duo.window)
@@ -79,6 +106,9 @@ class WindowRegistryService:
             widgets.append(app.mesa.caderno)
         if app.speech_bubble.isVisible():
             widgets.append(app.speech_bubble)
+        mcard = getattr(app, "meme_card", None)
+        if mcard is not None and mcard.isVisible():
+            widgets.append(mcard)
         icard = getattr(app, "interactive_card", None)
         if icard is not None and icard.isVisible():
             widgets.append(icard)

@@ -1,3 +1,4 @@
+import math
 import time
 
 from ..mathutil import clamp, valor_real
@@ -60,21 +61,39 @@ class Drives:
 
 
     def update(self, dt, prof, asleep, moving, arousal, user_away, engaged=False, preso=False, visitado=False):
+        try:
+            dt_f = float(dt)
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(dt_f) or dt_f <= 0.0:
+            return
+        try:
+            ar_f = float(arousal)
+            if not math.isfinite(ar_f):
+                ar_f = 0.0
+        except (TypeError, ValueError):
+            ar_f = 0.0
+        sleep_rec = max(1e-3, float(prof.get("sleep_recover", 120.0) or 120.0))
+        energy_span = max(1e-3, float(prof.get("energy_span", 600.0) or 600.0))
+        stim_decay = max(1e-3, float(prof.get("stim_decay", 300.0) or 300.0))
+        contact_span = max(1e-3, float(prof.get("contact_span", 300.0) or 300.0))
         if asleep:
-            self.energy = clamp(self.energy + dt / prof["sleep_recover"])
+            self.energy = clamp(self.energy + dt_f / sleep_rec)
         else:
-            effort = 1.0 + 1.5 * moving + max(0.0, arousal)
-            self.energy = clamp(self.energy - dt * effort / prof["energy_span"])
+            effort = 1.0 + 1.5 * float(bool(moving)) + max(0.0, ar_f)
+            self.energy = clamp(self.energy - dt_f * effort / energy_span)
         if engaged and not asleep:
-            self.stimulation += (ENGAGED_LEVEL - self.stimulation) * min(1.0, dt / ENGAGED_RISE_S)
+            self.stimulation = clamp(
+                self.stimulation + (ENGAGED_LEVEL - self.stimulation) * min(1.0, dt_f / ENGAGED_RISE_S)
+            )
         else:
             tedio = TEDIO_PRESO if preso else 1.0
-            self.stimulation = clamp(self.stimulation - dt * tedio / prof["stim_decay"])
+            self.stimulation = clamp(self.stimulation - dt_f * tedio / stim_decay)
         if asleep:
             falta = 0.0
         else:
             falta = 0.3 if user_away else (CARENCIA_PRESO if preso and not visitado else 1.0)
-        self.contact = clamp(self.contact + dt / prof["contact_span"] * falta)
+        self.contact = clamp(self.contact + dt_f / contact_span * falta)
 
     def channels(self):
         return {
@@ -109,8 +128,12 @@ class Drives:
             contact = valor_real(data.get("contact", 0.0), 0.0, 1.0)
         except (TypeError, ValueError):
             return False
-        self.energy = clamp(energy + elapsed / prof["sleep_recover"])
-        self.stimulation = clamp(stimulation - elapsed / prof["stim_decay"])
+        p = prof if isinstance(prof, dict) else {}
+        sleep_rec = max(1e-3, float(p.get("sleep_recover", 280.0)))
+        stim_dec = max(1e-3, float(p.get("stim_decay", 600.0)))
+        contact_sp = max(1e-3, float(p.get("contact_span", 1800.0)))
+        self.energy = clamp(energy + elapsed / sleep_rec)
+        self.stimulation = clamp(stimulation - elapsed / stim_dec)
         offline_cap = max(contact, 0.45)
-        self.contact = min(offline_cap, clamp(contact + 0.15 * elapsed / prof["contact_span"]))
+        self.contact = min(offline_cap, clamp(contact + 0.15 * elapsed / contact_sp))
         return True

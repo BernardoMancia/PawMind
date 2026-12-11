@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import io
+import os
 import re
 import subprocess
 import tokenize
@@ -65,8 +66,22 @@ SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9]{20,}"),
     re.compile(r"AIza[0-9A-Za-z_-]{30,}"),
     re.compile(r"BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY"),
-    re.compile(r"82\.112\.245\.99"),
 )
+
+
+def _active_secret_patterns() -> tuple[re.Pattern, ...]:
+    extra_raw = os.environ.get("PAWMIND_AUDIT_EXTRA_PATTERNS", "").strip()
+    if not extra_raw:
+        return SECRET_PATTERNS
+    extra: list[re.Pattern] = []
+    for piece in extra_raw.split(";"):
+        p = piece.strip()
+        if p:
+            try:
+                extra.append(re.compile(p))
+            except re.error:
+                pass
+    return SECRET_PATTERNS + tuple(extra)
 
 
 def _git_files(repo: Path) -> list[str]:
@@ -112,10 +127,9 @@ def audit_repository(repo: Path = ROOT, *, check_comments: bool = True) -> list[
         except Exception:
             continue
 
-        if rel != "tools/audit_clean_repo.py":
-            for pat in SECRET_PATTERNS:
-                if pat.search(src):
-                    issues.append(f"SEGREDO_DETECTADO em {rel}: {pat.pattern}")
+        for pat in _active_secret_patterns():
+            if pat.search(src):
+                issues.append(f"SEGREDO_DETECTADO em {rel}: {pat.pattern}")
 
         if check_comments and ext == ".py":
             try:

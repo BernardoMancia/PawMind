@@ -69,9 +69,10 @@ final class BugHuntOverlay extends View {
         petX = b.width() * 0.5f;
         petY = b.height() * 0.55f;
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                b.width(), b.height(),
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.TOP | Gravity.LEFT;
@@ -79,6 +80,22 @@ final class BugHuntOverlay extends View {
         spawnBug(b.width(), b.height());
         spawnBug(b.width(), b.height());
         ui.post(loop);
+    }
+
+    void resized() {
+        if (closed) return;
+        Rect b = ScreenBoundsHelper.fullBounds(wm);
+        float d = getResources().getDisplayMetrics().density;
+        float pad = 28 * d;
+        float maxW = Math.max(300f, b.width());
+        float maxH = Math.max(400f, b.height());
+        petX = Math.max(pad, Math.min(maxW - pad, petX));
+        petY = Math.max(100 * d, Math.min(maxH - 60 * d, petY));
+        for (Bug bug : bugs) {
+            bug.x = Math.max(pad, Math.min(maxW - pad, bug.x));
+            bug.y = Math.max(100 * d, Math.min(maxH - 60 * d, bug.y));
+        }
+        invalidate();
     }
 
     void screen(boolean on) {
@@ -95,7 +112,7 @@ final class BugHuntOverlay extends View {
         if (closed) return;
         closed = true;
         ui.removeCallbacks(loop);
-        try { if (isAttachedToWindow()) wm.removeView(this); } catch (Exception ignored) {}
+        try { wm.removeView(this); } catch (Exception ignored) {}
         if (listener != null) listener.onClosed(score, caught);
     }
 

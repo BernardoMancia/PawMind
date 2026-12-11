@@ -807,7 +807,17 @@ def pick_character_play(
     name_tag = f", {owner_name}" if owner_name else ""
     chosen["id"] = f"{chosen.get('id', pid)}_{int(time.time() * 1000) % 10000}"
     chosen["question"] = str(chosen.get("question", "")).replace("{name_tag}", name_tag)
-    chosen["options"] = [dict(o) for o in chosen.get("options", [])]
+    formatted_opts = []
+    for raw_opt in chosen.get("options", []):
+        o = dict(raw_opt)
+        if "label" in o:
+            o["label"] = str(o["label"]).replace("{name_tag}", name_tag)
+        if "reply" in o:
+            o["reply"] = str(o["reply"]).replace("{name_tag}", name_tag)
+        formatted_opts.append(o)
+    if chosen.get("kind") in ("riddle", "character_quiz") and len(formatted_opts) > 1:
+        r.shuffle(formatted_opts)
+    chosen["options"] = formatted_opts
     return chosen
 
 

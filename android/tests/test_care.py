@@ -1,5 +1,5 @@
 import unittest
-from care_state import CareState
+from pawmind.core.care_state import CareState
 class CareTest(unittest.TestCase):
     def test_feed_treatment_and_temperature_are_bounded(self):
         c=CareState(dict(hunger=.9,illness=.5,temperature=-.9))

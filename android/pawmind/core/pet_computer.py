@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 import time
 import unicodedata
@@ -9,7 +10,7 @@ import urllib.request
 from datetime import date
 from pathlib import Path
 
-from ..store import read_json, write_json
+from ..store import _sem_nan, read_json, write_json
 
 PETOS_APPS: dict[str, dict] = {
     "news": {"nome": "Jornal PT-BR", "curto": "NOTÍCIAS", "cor": "#4fc3f7", "icone": "news"},
@@ -61,11 +62,14 @@ def weather_mood(weather_code: int, temp_c: float, is_day: bool = True) -> tuple
 def _http_get_json(url: str, timeout: float = 7.0) -> dict:
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "PawMind/3.3"},
+        headers={"User-Agent": "PawMind/1.4"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read(256 * 1024).decode("utf-8", errors="replace")
-    data = json.loads(raw)
+        raw_bytes = resp.read(256 * 1024 + 1)
+        if len(raw_bytes) > 256 * 1024:
+            raise ValueError("Resposta JSON excedeu o limite permitido.")
+        raw = raw_bytes.decode("utf-8", errors="replace")
+    data = json.loads(raw, parse_constant=_sem_nan)
     if not isinstance(data, dict):
         raise ValueError("Resposta JSON inesperada.")
     return data
@@ -96,23 +100,37 @@ def search_city_open_meteo(query: str, timeout: float = 7.0) -> dict | None:
     }
 
 
+def _safe_num(val, default: float) -> float:
+    try:
+        if val is None or isinstance(val, bool):
+            return default
+        f = float(val)
+        return f if math.isfinite(f) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def fetch_weather_open_meteo(lat: float, lon: float, city_name: str = "São Paulo", timeout: float = 7.0) -> dict:
+    lat_f = _safe_num(lat, float("nan"))
+    lon_f = _safe_num(lon, float("nan"))
+    if not (math.isfinite(lat_f) and -90.0 <= lat_f <= 90.0 and math.isfinite(lon_f) and -180.0 <= lon_f <= 180.0):
+        raise ValueError("Coordenadas geográficas inválidas.")
     url = (
-        f"https://api.open-meteo.com/v1/forecast?latitude={float(lat):.4f}&longitude={float(lon):.4f}"
+        f"https://api.open-meteo.com/v1/forecast?latitude={lat_f:.4f}&longitude={lon_f:.4f}"
         "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day&timezone=auto"
     )
     data = _http_get_json(url, timeout=timeout)
-    cur = data.get("current") or {}
-    temp = float(cur.get("temperature_2m", 22.0))
-    feels = float(cur.get("apparent_temperature", temp))
-    code = int(cur.get("weather_code", 0))
-    wind = float(cur.get("wind_speed_10m", 0.0))
-    is_day = bool(int(cur.get("is_day", 1)))
+    cur = data.get("current") if isinstance(data.get("current"), dict) else {}
+    temp = _safe_num(cur.get("temperature_2m"), 22.0)
+    feels = _safe_num(cur.get("apparent_temperature"), temp)
+    code = int(_safe_num(cur.get("weather_code"), 0.0))
+    wind = max(0.0, _safe_num(cur.get("wind_speed_10m"), 0.0))
+    is_day = bool(int(_safe_num(cur.get("is_day"), 1.0)))
     desc, mood = weather_mood(code, temp, is_day=is_day)
     return {
         "city": str(city_name or "Sua cidade"),
-        "lat": float(lat),
-        "lon": float(lon),
+        "lat": lat_f,
+        "lon": lon_f,
         "temp_c": round(temp, 1),
         "feels_c": round(feels, 1),
         "wind_kmh": round(wind, 1),
@@ -186,6 +204,16 @@ def fetch_quotes_brl(timeout: float = 7.0) -> dict:
     }
 
 
+def _opt_finite(v: float | None) -> float | None:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
 def evaluate_system_health(
     *,
     cpu_pct: float | None = None,
@@ -195,6 +223,11 @@ def evaluate_system_health(
     plugged: bool | None = None,
     temp_c: float | None = None,
 ) -> dict:
+    cpu_pct = _opt_finite(cpu_pct)
+    ram_pct = _opt_finite(ram_pct)
+    disk_pct = _opt_finite(disk_pct)
+    battery_pct = _opt_finite(battery_pct)
+    temp_c = _opt_finite(temp_c)
     alerts: list[str] = []
     status = "saudavel"
     if cpu_pct is not None and cpu_pct >= 90.0:
@@ -291,7 +324,7 @@ def build_daily_report(
     day = day_str or date.today().isoformat()
     lines = [
         f"Cápsula Diária de {pet_name} ({day})",
-        f"Nível {level} ({xp} XP) · QI {iq} · Saldo: {coins} PawCoins · Humor: {emotion}",
+        f"Nível {level} ({xp} XP) · QI {iq} · Humor: {emotion}",
         f"Rotina: {water_today} copo(s) de água · {tasks_done}/{tasks_total} tarefa(s) · {focus_sessions} sessão(ões) de foco",
         f"Informação: {news_read} manchete(s) PT-BR acompanhada(s)",
     ]
@@ -368,9 +401,8 @@ TERMINAL_HELP = (
     "  /tocar              — compõe e toca melodia chiptune\n"
     "  /relatorio          — gera a Cápsula / Relatório Diário\n"
     "  /mochila            — lista itens na tela e guardados\n"
-    "  /pegar <item>       — pet pega item (bolinha, notebook, laser, musica, petisco, jetpack)\n"
-    "  /guardar <item>     — pet guarda item na mochila\n"
-    "  /moedas             — mostra saldo de PawCoins"
+    "  /pegar <item>       — pet pega item (bolinha, notebook, laser, musica, petisco, jetpack, novelo, bolhas, aviao, pato, globo, caderno, trampolim, dado)\n"
+    "  /guardar <item>     — pet guarda item na mochila"
 )
 
 ITEM_ALIASES: dict[str, str] = {
@@ -388,6 +420,33 @@ ITEM_ALIASES: dict[str, str] = {
     "petisco": "treat",
     "biscoito": "treat",
     "treat": "treat",
+    "novelo": "yarn_ball",
+    "la": "yarn_ball",
+    "yarn": "yarn_ball",
+    "yarn_ball": "yarn_ball",
+    "bolhas": "bubble_wand",
+    "bolha": "bubble_wand",
+    "varinha": "bubble_wand",
+    "bubble_wand": "bubble_wand",
+    "aviao": "paper_plane",
+    "aviaozinho": "paper_plane",
+    "paper_plane": "paper_plane",
+    "pato": "rubber_duck",
+    "patinho": "rubber_duck",
+    "rubber_duck": "rubber_duck",
+    "globo": "disco_ball",
+    "disco": "disco_ball",
+    "disco_ball": "disco_ball",
+    "caderno": "sketchpad",
+    "desenho": "sketchpad",
+    "lousa": "sketchpad",
+    "sketchpad": "sketchpad",
+    "trampolim": "trampoline",
+    "camaelastica": "trampoline",
+    "trampoline": "trampoline",
+    "dado": "magic_dice",
+    "d20": "magic_dice",
+    "magic_dice": "magic_dice",
 }
 
 
@@ -441,5 +500,7 @@ def parse_and_run_command(line: str, handlers: dict) -> dict:
         return {"ok": True, "app": "focus", "output": fn(item_id) if fn else f"Não consegui guardar '{arg}'."}
     if cmd in ("/moedas", "/loja", "/pawcoins"):
         fn = handlers.get("coins")
-        return {"ok": True, "app": "studio", "output": fn(arg) if fn else "Loja indisponível."}
+        if fn:
+            return {"ok": True, "app": "studio", "output": fn(arg)}
+        return {"ok": True, "app": "studio", "output": "Todos os 14 brinquedos, 30 acessórios e 7 temas do Notebook já estão 100% liberados na Mochila!"}
     return {"ok": False, "output": f"Comando desconhecido: {cmd}. Digite /ajuda para ver os comandos."}

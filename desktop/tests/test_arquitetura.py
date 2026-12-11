@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 
-RAIZ = Path(__file__).resolve().parent.parent / "pestinha"
+RAIZ = Path(__file__).resolve().parent.parent / "pawmind"
 ORDEM = ["core", "sense", "body", "world", "mind", "services", "ui", "controle", "app"]
 COMPARTILHADOS = {"ajustes", "config", "store", "log", "mathutil", "paths", "settings_store", "__init__",
                   "plataforma"}
@@ -25,8 +25,10 @@ def importacoes(arquivo):
 
 
 def test_camadas_so_importam_de_baixo():
+    arquivos = list(RAIZ.rglob("*.py"))
+    assert len(arquivos) > 0
     violacoes = []
-    for arquivo in RAIZ.rglob("*.py"):
+    for arquivo in arquivos:
         for origem, alvo, linha in importacoes(arquivo):
             if alvo[0] == "externo":
                 continue
@@ -39,8 +41,10 @@ def test_camadas_so_importam_de_baixo():
 
 
 def test_core_e_puro():
+    arquivos = list((RAIZ / "core").rglob("*.py"))
+    assert len(arquivos) > 0
     impuros = []
-    for arquivo in (RAIZ / "core").rglob("*.py"):
+    for arquivo in arquivos:
         for origem, alvo, linha in importacoes(arquivo):
             if alvo[0] == "externo" and alvo[1].split(".")[0] in ("PySide6", "win32gui", "win32api", "win32con",
                                                                      "win32process", "pywintypes", "ctypes"):

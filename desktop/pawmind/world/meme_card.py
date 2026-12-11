@@ -18,10 +18,12 @@ class _MemeVisualCanvas(QWidget):
         super().__init__(parent)
         self._spec: dict = {}
         self._pixmap: QPixmap | None = None
+        self._scaled_pixmap: QPixmap | None = None
         self._movie: QMovie | None = None
         self._art_dir = Path(art_dir) if art_dir is not None else None
         self._pet_id = str(pet_id or "palacio").strip().lower()
         self._avatar: QPixmap | None = None
+        self._avatar_small: QPixmap | None = None
         self.setFixedSize(304, 212)
 
     def _refresh_avatar(self, pid: str):
@@ -29,14 +31,27 @@ class _MemeVisualCanvas(QWidget):
         if clean != self._pet_id or self._avatar is None:
             self._pet_id = clean
             self._avatar = load_pet_art(clean, art_dir=self._art_dir, size=56)
+            if self._avatar is not None and not self._avatar.isNull():
+                self._avatar_small = self._avatar.scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            else:
+                self._avatar_small = None
+
+    def stop_movie(self):
+        if self._movie is not None:
+            try:
+                self._movie.stop()
+            except Exception:
+                pass
 
     def set_spec(self, spec: dict):
         self._spec = dict(spec or {})
         self._refresh_avatar(str(self._spec.get("pet_id") or self._pet_id))
         self._pixmap = None
+        self._scaled_pixmap = None
         if self._movie is not None:
             try:
                 self._movie.stop()
+                self._movie.deleteLater()
             except Exception:
                 pass
             self._movie = None
@@ -53,6 +68,12 @@ class _MemeVisualCanvas(QWidget):
                 pm = QPixmap(img_path)
                 if not pm.isNull():
                     self._pixmap = pm
+                    self._scaled_pixmap = pm.scaled(
+                        max(1, self.width() - 10),
+                        max(1, self.height() - 10),
+                        Qt.KeepAspectRatio,
+                        Qt.SmoothTransformation,
+                    )
         self.update()
 
     def paintEvent(self, _event):
@@ -87,10 +108,11 @@ class _MemeVisualCanvas(QWidget):
         p.setPen(QPen(QColor("#ffd54f") if tpl == "certificate" else accent, 2.0))
         p.drawRoundedRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0), 10.0, 10.0)
 
-        if tpl == "local_image" and (self._movie is not None or self._pixmap is not None):
-            pm = self._movie.currentPixmap() if self._movie is not None else self._pixmap
-            if pm is not None and not pm.isNull():
-                scaled = pm.scaled(int(w - 10), int(h - 10), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        if tpl == "local_image" and (self._movie is not None or self._scaled_pixmap is not None):
+            scaled = self._movie.currentPixmap() if self._movie is not None else self._scaled_pixmap
+            if scaled is not None and not scaled.isNull():
+                if self._movie is not None and (scaled.width() > w - 10 or scaled.height() > h - 10):
+                    scaled = scaled.scaled(int(w - 10), int(h - 10), Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 ix = (w - scaled.width()) / 2.0
                 iy = (h - scaled.height()) / 2.0
                 p.drawPixmap(int(ix), int(iy), scaled)
@@ -126,7 +148,7 @@ class _MemeVisualCanvas(QWidget):
             p.setPen(accent)
             p.setFont(QFont("Segoe UI", 9, QFont.Bold))
             p.drawText(QRectF(10, 8, w - 20, 22), Qt.AlignCenter, f"{emoji} {title}")
-            bars = list(spec.get("bars") or [])
+            bars = [b for b in (spec.get("bars") or []) if isinstance(b, dict)] if isinstance(spec.get("bars"), (list, tuple)) else []
             if not bars:
                 bars = [
                     {"label": "Foco", "value": 65, "color": "#69f0ae"},
@@ -136,8 +158,13 @@ class _MemeVisualCanvas(QWidget):
             y = 44.0
             for b in bars[:4]:
                 lbl = str(b.get("label", "Item"))[:18]
-                val = max(5, min(100, int(b.get("value", 50))))
+                try:
+                    val = max(5, min(100, int(float(b.get("value", 50)))))
+                except (TypeError, ValueError):
+                    val = 50
                 col = QColor(str(b.get("color", "#69f0ae")))
+                if not col.isValid():
+                    col = QColor("#69f0ae")
                 p.setPen(QColor("#e8f5e9"))
                 p.setFont(QFont("Segoe UI", 8))
                 p.drawText(QRectF(12, y, 108, 22), Qt.AlignVCenter | Qt.AlignLeft, lbl)
@@ -152,7 +179,8 @@ class _MemeVisualCanvas(QWidget):
             p.setPen(accent)
             p.setFont(QFont("Segoe UI", 8, QFont.Bold))
             p.drawText(QRectF(8, 5, w - 16, 18), Qt.AlignCenter, title)
-            grid = spec.get("pixel_grid") or []
+            raw_grid = spec.get("pixel_grid")
+            grid = [r for r in raw_grid if isinstance(r, (list, tuple))] if isinstance(raw_grid, (list, tuple)) else []
             box = QRectF(72, 26, 148, 138)
             p.setBrush(QColor("#0a100d"))
             p.setPen(QPen(QColor("#2c4a38"), 1.0))
@@ -168,7 +196,10 @@ class _MemeVisualCanvas(QWidget):
                     for cx, col_hex in enumerate(row):
                         if not col_hex:
                             continue
-                        p.setBrush(QColor(col_hex))
+                        qc = QColor(str(col_hex))
+                        if not qc.isValid():
+                            continue
+                        p.setBrush(qc)
                         p.drawRect(QRectF(ox + cx * cell, oy + ry * cell, cell + 0.4, cell + 0.4))
             p.setPen(QColor("#e8f5e9"))
             p.setFont(QFont("Segoe UI", 8))
@@ -181,30 +212,37 @@ class _MemeVisualCanvas(QWidget):
             p.setBrush(QColor("#0a100d"))
             p.setPen(QPen(QColor("#2c4a38"), 1.0))
             p.drawRoundedRect(box, 6, 6)
-            for prim in (spec.get("primitives") or []):
+            prims = spec.get("primitives")
+            for prim in (prims if isinstance(prims, (list, tuple)) else ()):
                 if not isinstance(prim, dict):
                     continue
-                kind = str(prim.get("kind", ""))
-                col = QColor(str(prim.get("color", "#69f0ae")))
-                p.setPen(QPen(col, float(prim.get("width", 2.0))))
-                p.setBrush(col if prim.get("fill", False) else Qt.NoBrush)
-                if kind == "circle":
-                    rx = box.x() + float(prim.get("x", 0.5)) * box.width()
-                    ry = box.y() + float(prim.get("y", 0.5)) * box.height()
-                    rad = float(prim.get("r", 0.14)) * min(box.width(), box.height())
-                    p.drawEllipse(QPointF(rx, ry), rad, rad)
-                elif kind == "rect":
-                    rx = box.x() + float(prim.get("x", 0.2)) * box.width()
-                    ry = box.y() + float(prim.get("y", 0.2)) * box.height()
-                    rw = float(prim.get("w", 0.3)) * box.width()
-                    rh = float(prim.get("h", 0.3)) * box.height()
-                    p.drawRect(QRectF(rx, ry, rw, rh))
-                elif kind == "line":
-                    x1 = box.x() + float(prim.get("x1", 0.1)) * box.width()
-                    y1 = box.y() + float(prim.get("y1", 0.1)) * box.height()
-                    x2 = box.x() + float(prim.get("x2", 0.9)) * box.width()
-                    y2 = box.y() + float(prim.get("y2", 0.9)) * box.height()
-                    p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+                try:
+                    kind = str(prim.get("kind", ""))
+                    col = QColor(str(prim.get("color", "#69f0ae")))
+                    if not col.isValid():
+                        col = QColor("#69f0ae")
+                    pw = max(0.5, min(12.0, float(prim.get("width", 2.0))))
+                    p.setPen(QPen(col, pw))
+                    p.setBrush(col if prim.get("fill", False) else Qt.NoBrush)
+                    if kind == "circle":
+                        rx = box.x() + max(0.0, min(1.0, float(prim.get("x", 0.5)))) * box.width()
+                        ry = box.y() + max(0.0, min(1.0, float(prim.get("y", 0.5)))) * box.height()
+                        rad = max(0.01, min(0.5, float(prim.get("r", 0.14)))) * min(box.width(), box.height())
+                        p.drawEllipse(QPointF(rx, ry), rad, rad)
+                    elif kind == "rect":
+                        rx = box.x() + max(0.0, min(1.0, float(prim.get("x", 0.2)))) * box.width()
+                        ry = box.y() + max(0.0, min(1.0, float(prim.get("y", 0.2)))) * box.height()
+                        rw = max(0.01, min(1.0, float(prim.get("w", 0.3)))) * box.width()
+                        rh = max(0.01, min(1.0, float(prim.get("h", 0.3)))) * box.height()
+                        p.drawRect(QRectF(rx, ry, rw, rh))
+                    elif kind == "line":
+                        x1 = box.x() + max(0.0, min(1.0, float(prim.get("x1", 0.1)))) * box.width()
+                        y1 = box.y() + max(0.0, min(1.0, float(prim.get("y1", 0.1)))) * box.height()
+                        x2 = box.x() + max(0.0, min(1.0, float(prim.get("x2", 0.9)))) * box.width()
+                        y2 = box.y() + max(0.0, min(1.0, float(prim.get("y2", 0.9)))) * box.height()
+                        p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+                except (TypeError, ValueError):
+                    continue
             p.setPen(QColor("#e8f5e9"))
             p.setFont(QFont("Segoe UI", 8))
             p.drawText(QRectF(10, h - 26, w - 20, 22), Qt.AlignCenter, bottom)
@@ -217,8 +255,8 @@ class _MemeVisualCanvas(QWidget):
             p.setPen(QColor("#e8f5e9"))
             p.setFont(QFont("Segoe UI", 9, QFont.Bold))
             p.drawText(QRectF(12, 126, w - 24, 74), Qt.AlignCenter | Qt.TextWordWrap, bottom)
-        if self._avatar is not None and not self._avatar.isNull() and tpl not in ("local_image", "two_panel_comic", "fake_chart"):
-            av = self._avatar.scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        if self._avatar_small is not None and not self._avatar_small.isNull() and tpl not in ("local_image", "two_panel_comic", "fake_chart"):
+            av = self._avatar_small
             p.drawPixmap(int(w - av.width() - 8), int(h - av.height() - 6), av)
         p.end()
 
@@ -297,6 +335,14 @@ class PetMemeCard(QWidget):
         super().showEvent(event)
         set_no_activate(self)
 
+    def hideEvent(self, event):
+        self._canvas.stop_movie()
+        super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self._canvas.stop_movie()
+        super().closeEvent(event)
+
     def present(self, spec: dict):
         if not isinstance(spec, dict):
             return
@@ -308,6 +354,8 @@ class PetMemeCard(QWidget):
         self._until = now + max(8.0, float(spec.get("duration", 24.0)))
         self.adjustSize()
         self.show()
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            self.raise_()
         self.update()
 
     def _on_feedback(self, liked: bool):
@@ -364,5 +412,3 @@ class PetMemeCard(QWidget):
         if self._last_pos != (bx, by):
             self._last_pos = (bx, by)
             self.move(bx, by)
-        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
-            self.raise_()

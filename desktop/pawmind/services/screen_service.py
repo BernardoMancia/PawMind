@@ -163,27 +163,64 @@ class ScreenService:
             nx, ny = clamp_point_to_screen(thing.x, thing.y, hw, hh, rect)
             if abs(nx - thing.x) > 0.5 or abs(ny - thing.y) > 0.5:
                 thing.place(nx, ny)
-        for toy_name in ("laser_toy", "music_box_toy", "treat_toy"):
+        for toy_name in (
+            "laser_toy",
+            "music_box_toy",
+            "treat_toy",
+            "yarn_ball_toy",
+            "bubble_wand_toy",
+            "paper_plane_toy",
+            "rubber_duck_toy",
+            "disco_ball_toy",
+            "sketchpad_toy",
+            "trampoline_toy",
+            "magic_dice_toy",
+        ):
             toy = getattr(self.app, toy_name, None)
             if toy is not None and toy.isVisible():
                 tx = float(getattr(toy, "cx", toy.x() + toy.width() / 2.0))
                 ty = float(getattr(toy, "cy", toy.y() + toy.height() / 2.0))
                 if not any(screen_contains_point(tx, ty, r) for r in sc):
                     nx, ny = clamp_point_to_screen(tx, ty, toy.width() / 2.0 + 8.0, toy.height() / 2.0 + 8.0, primary)
-                    if hasattr(toy, "place"):
-                        toy.place(nx, ny)
+                    if hasattr(toy, "move_to"):
+                        toy.move_to(nx, ny)
                     else:
+                        if hasattr(toy, "cx"):
+                            toy.cx = float(nx)
+                        if hasattr(toy, "cy"):
+                            toy.cy = float(ny)
                         toy.move(int(nx - toy.width() / 2.0), int(ny - toy.height() / 2.0))
+        mesa = getattr(self.app, "mesa", None)
+        if mesa is not None and getattr(mesa, "caderno", None) is not None:
+            cad = mesa.caderno
+            cx = float(cad.x() + cad.width() / 2.0)
+            cy = float(cad.y() + cad.height() / 2.0)
+            if not any(screen_contains_point(cx, cy, r) for r in sc):
+                nx, ny = clamp_point_to_screen(cx, cy, cad.width() / 2.0 + 12.0, cad.height() / 2.0 + 12.0, primary)
+                cad.move(int(nx - cad.width() / 2.0), int(ny - cad.height() / 2.0))
+                if getattr(mesa, "ancora", None) is not None:
+                    mesa.ancora = (float(cad.x() + cad.width() / 2.0), float(cad.y()))
+        castigo = getattr(self.app, "castigo", None)
+        if castigo is not None:
+            for w_attr in ("plaquinha", "cartaz"):
+                cw = getattr(castigo, w_attr, None)
+                if cw is not None and cw.isVisible():
+                    cx = float(cw.x() + cw.width() / 2.0)
+                    cy = float(cw.y() + cw.height() / 2.0)
+                    if not any(screen_contains_point(cx, cy, r) for r in sc):
+                        nx, ny = clamp_point_to_screen(cx, cy, cw.width() / 2.0 + 8.0, cw.height() / 2.0 + 8.0, primary)
+                        cw.move(int(nx - cw.width() / 2.0), int(ny - cw.height() / 2.0))
         duo = getattr(self.app, "duo", None)
-        if duo is not None and duo.active and getattr(duo, "buddy", None) is not None:
-            bb = duo.buddy.body
+        if duo is not None and duo.active and getattr(duo, "window", None) is not None:
+            bb = duo.window.body
             if not any(screen_contains_point(bb.x, bb.y, r) for r in sc):
                 ex, ey = bb.extents()
                 bb.x, bb.y = clamp_point_to_screen(bb.x, bb.y, ex, ey, primary)
                 bb.vx = bb.vy = 0.0
                 bb.grounded = False
+                duo.window.animate(time.monotonic())
         now = time.monotonic()
-        for overlay_name in ("speech_bubble", "interactive_card"):
+        for overlay_name in ("speech_bubble", "interactive_card", "meme_card"):
             ov = getattr(self.app, overlay_name, None)
             if ov is not None and ov.isVisible() and hasattr(ov, "follow"):
                 ov.follow(body.x, body.y, sc, now, pet_visible=self.app.pet.isVisible(), hidden_behind=self.app.hide_ctl.hidden)

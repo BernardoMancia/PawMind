@@ -207,7 +207,6 @@ public class ChatActivity extends Activity {
                         startService(new Intent(this, PetService.class).setAction(trigAct));
                     }
                 }
-                PythonBridge.module(this).callAttr("progression_event", memDir.getAbsolutePath(), "chat", "Chat");
 
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;

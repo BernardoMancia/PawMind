@@ -263,7 +263,7 @@ def _load_version() -> str:
                     return val
         except OSError:
             continue
-    return "1.3.0"
+    return "1.5.0"
 
 
 APP_NOME = "PawMind"
@@ -298,8 +298,8 @@ def escolher_pet(paths, pedido):
 
 
 def _numero_ok(valor, minimo=0.0):
-    return (type(valor) in (int, float) and valor == valor and valor not in (float("inf"),)
-            and valor >= minimo)
+    import math as _math
+    return (type(valor) in (int, float) and _math.isfinite(valor) and valor >= minimo)
 
 
 def _pet_valido(saved):
@@ -335,7 +335,7 @@ def load_pet(paths, name):
 def list_images(folder):
     if not folder.exists():
         return []
-    return [p for p in folder.iterdir() if p.suffix.lower() in IMAGE_EXT]
+    return [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXT]
 
 
 def meme_for(memes_dir, emotion):

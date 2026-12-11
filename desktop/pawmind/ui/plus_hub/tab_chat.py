@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 
+import shiboken6
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -140,6 +141,7 @@ class ChatTabMixin:
             "gemini_model": self.txt_gemini_model.text().strip() or DEFAULT_GEMINI_MODEL,
             "ollama_url": self.txt_ollama_url.text().strip() or DEFAULT_OLLAMA_URL,
             "ollama_model": self.txt_ollama_model.text().strip() or DEFAULT_OLLAMA_MODEL,
+            "ollama_api_key": str(self.chat_session.config.get("ollama_api_key", "") or "").strip(),
         }
 
     def _sync_chat_session_config(self) -> dict:
@@ -171,7 +173,12 @@ class ChatTabMixin:
         )
 
         def _work():
-            self.local_models_found.emit(discover_local_models(url))
+            try:
+                res = discover_local_models(url)
+            except Exception as exc:
+                res = {"ok": False, "url": url, "error": str(exc)}
+            if shiboken6.isValid(self):
+                self.local_models_found.emit(res)
 
         threading.Thread(target=_work, daemon=True).start()
 
@@ -226,7 +233,12 @@ class ChatTabMixin:
             self.lbl_local_status.setText("Medindo latência do Super Cérebro Offline...")
 
         def _work():
-            self.local_bench_done.emit(benchmark_local_model(cfg))
+            try:
+                res = benchmark_local_model(cfg)
+            except Exception as exc:
+                res = {"ok": False, "error": str(exc)}
+            if shiboken6.isValid(self):
+                self.local_bench_done.emit(res)
 
         threading.Thread(target=_work, daemon=True).start()
 
@@ -256,6 +268,8 @@ class ChatTabMixin:
         QMessageBox.information(self, "Chat IA", "Configuração salva com chave protegida localmente (DPAPI).")
 
     def _send_chat(self):
+        if not self.btn_chat_send.isEnabled():
+            return
         msg = self.txt_chat_msg.text().strip()
         if not msg:
             return
@@ -280,6 +294,7 @@ class ChatTabMixin:
             self.refresh_header()
             return
         self.btn_chat_send.setEnabled(False)
+        self.txt_chat_msg.setEnabled(False)
         state = {
             "emotion": self.app.pet_state.emotion,
             "energy": self.app.drives.energy,
@@ -334,12 +349,14 @@ class ChatTabMixin:
                     "fallback_reason": str(exc),
                     "triggered_action": matched_trick["action"] if matched_trick else None,
                 }
-            self.chat_reply_ready.emit(res)
+            if shiboken6.isValid(self):
+                self.chat_reply_ready.emit(res)
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_chat_reply(self, res: dict):
         self.btn_chat_send.setEnabled(True)
+        self.txt_chat_msg.setEnabled(True)
         tag = f" [{res.get('provider', 'offline')}]"
         self.txt_chat_log.appendPlainText(f"{self.app.nome}{tag}: {res.get('reply', '')}")
         if res.get("fallback_reason"):
@@ -359,10 +376,18 @@ class ChatTabMixin:
             return
         if self.app.mic_listener.enabled:
             self.app.mic_listener.stop()
+            self.app.plus_prefs["mic_enabled"] = False
+            self.app.save_plus_state()
             self.txt_chat_log.appendPlainText("🎙️ Microfone desligado.")
         else:
             ok = self.app.mic_listener.start()
+            self.app.plus_prefs["mic_enabled"] = bool(ok)
+            self.app.save_plus_state()
             self.txt_chat_log.appendPlainText("🎙️ Microfone ativo!" if ok else "🎙️ Microfone indisponível neste dispositivo.")
+        if hasattr(self, "chk_mic_enabled"):
+            self.chk_mic_enabled.blockSignals(True)
+            self.chk_mic_enabled.setChecked(bool(self.app.mic_listener.enabled))
+            self.chk_mic_enabled.blockSignals(False)
 
     def _chat_send_meme(self):
         spec = self.app.meme_engine.generate_contextual_meme(

@@ -164,6 +164,7 @@ class PetInteractiveCard(QWidget):
         now: float,
         pet_visible: bool = True,
         hidden_behind: bool = False,
+        avoid_rect: tuple[int, int, int, int] | None = None,
     ):
         if not self.isVisible():
             return
@@ -186,6 +187,20 @@ class PetInteractiveCard(QWidget):
         l, t, r, b = sc
         bx = int(min(r - self.width() - 10, max(l + 10, pet_x - self.width() / 2.0)))
         by = int(max(t + 10, min(b - self.height() - 10, pet_y - self.height() - 90)))
+        if avoid_rect is not None and len(avoid_rect) == 4:
+            ax, ay, aw, ah = avoid_rect
+            gap = 12
+            if bx < ax + aw and bx + self.width() > ax and by < ay + ah and by + self.height() > ay:
+                right_x = ax + aw + gap
+                left_x = ax - self.width() - gap
+                if right_x + self.width() <= r - 8:
+                    bx = int(right_x)
+                elif left_x >= l + 8:
+                    bx = int(left_x)
+                else:
+                    above_y = ay - self.height() - gap
+                    if above_y >= t + 8:
+                        by = int(above_y)
         if self._last_pos != (bx, by):
             self._last_pos = (bx, by)
             self.move(bx, by)
