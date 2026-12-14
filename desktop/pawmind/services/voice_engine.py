@@ -16,6 +16,13 @@ import numpy as np
 
 from ..plataforma.audio_router import VolumeGuard, play_pcm_winmm, resolve_active_audio_output
 from ..plataforma.cuda_loader import attach_runtime_paths
+from .voice_neural_client import (
+    has_trained_voice,
+    stop_neural_voice_worker,
+    synthesize_neural_character_pcm,
+    trained_voice_info,
+    warmup_neural_voice_async,
+)
 
 EMOTION_VOICE_PROFILES: dict[str, dict] = {
     "observando":   {"rate": 1.00, "pitch": 1.00, "gain": 0.86, "dsp": "clean",   "sapi_rate": 0},
@@ -61,6 +68,7 @@ def apply_emotion_dsp(
     pet_id: str = "",
     engine_applied_prosody: bool = False,
     engine_applied_rate: bool = False,
+    preserve_trained_voice: bool = False,
 ) -> tuple[np.ndarray, int]:
     raw_arr = np.asarray(pcm_i16)
     if raw_arr.size == 0:
@@ -77,6 +85,28 @@ def apply_emotion_dsp(
     sr = max(8000, int(sample_rate))
     prof = EMOTION_VOICE_PROFILES.get(str(emotion or "observando").lower(), EMOTION_VOICE_PROFILES["observando"])
     mode = str(delivery or "normal").strip().lower()
+    if preserve_trained_voice:
+        gain = 0.94
+        if mode == "whisper":
+            hp = np.empty_like(arr)
+            hp[0] = arr[0]
+            hp[1:] = arr[1:] - 0.78 * arr[:-1]
+            env = np.abs(arr)
+            active = (env > 0.012).astype(np.float32)
+            rng = np.random.default_rng(1337)
+            breath = rng.standard_normal(arr.size).astype(np.float32) * (0.04 * env * active)
+            arr = hp * 0.80 + breath
+            gain = 0.74
+        elif mode == "shout":
+            arr = np.tanh(arr * 1.25) * 0.96
+            gain = 1.00
+        arr = np.nan_to_num(arr * gain, nan=0.0, posinf=0.94, neginf=-0.94)
+        m = float(np.max(np.abs(arr))) if arr.size else 0.0
+        if m > 0.94:
+            arr = arr * (0.94 / m)
+        out = np.clip(arr * 32767.0, -32768.0, 32767.0).astype(np.int16)
+        return out, sr
+
     char_pitch, char_rate = CHARACTER_VOICE_SIGNATURES.get(str(pet_id or "").strip().lower(), (1.0, 1.0))
 
     pitch = float(prof["pitch"]) * char_pitch if not engine_applied_prosody else char_pitch
@@ -406,6 +436,12 @@ class PetVoiceEngine:
         self._thread = threading.Thread(target=self._worker, name="PawMindVoiceEngine", daemon=True)
         self._thread.start()
 
+    def warmup_async(self):
+        if not self.enabled or self._offscreen:
+            return
+        if self.engine_preference in ("auto", "neural") and has_trained_voice(self.pet_id):
+            warmup_neural_voice_async(self.pet_id)
+
     def stop(self):
         self._stop_ev.set()
         self._interrupt_ev.set()
@@ -425,6 +461,7 @@ class PetVoiceEngine:
                     break
             self._worker_active = False
             self._queued_items = 0
+        stop_neural_voice_worker()
         self.volume_guard.emergency_restore()
 
     @property
@@ -459,7 +496,17 @@ class PetVoiceEngine:
         pref = self.engine_preference
         res = None
         used = "fallback"
-        if pref in ("auto", "piper"):
+        if pref == "neural" or (pref == "auto" and not self._offscreen):
+            if has_trained_voice(self.pet_id):
+                res = synthesize_neural_character_pcm(
+                    clean,
+                    pet_id=self.pet_id,
+                    emotion=emotion,
+                    delivery=delivery,
+                )
+                if res is not None:
+                    used = "neural"
+        if res is None and pref in ("auto", "piper", "neural"):
             res = synthesize_piper_pcm(clean)
             if res is not None:
                 used = "piper"
@@ -467,7 +514,7 @@ class PetVoiceEngine:
             res = synthesize_edge_tts_pcm(clean, emotion=emotion)
             if res is not None:
                 used = "edge-tts"
-        if res is None and pref in ("auto", "sapi5", "piper", "edge"):
+        if res is None and pref in ("auto", "sapi5", "piper", "edge", "neural"):
             res = synthesize_sapi5_pcm(clean, emotion=emotion)
             if res is not None:
                 used = "sapi5"
@@ -481,8 +528,9 @@ class PetVoiceEngine:
             emotion=emotion,
             delivery=delivery,
             pet_id=self.pet_id,
-            engine_applied_prosody=(used == "edge-tts"),
-            engine_applied_rate=(used == "sapi5"),
+            engine_applied_prosody=(used in ("edge-tts", "neural")),
+            engine_applied_rate=(used in ("sapi5", "neural")),
+            preserve_trained_voice=(used == "neural"),
         )
         return pcm_fx, sr_fx, used
 
@@ -668,12 +716,15 @@ class PetVoiceEngine:
             allow_qt=False,
         )
         piper_avail = _has_piper_onnx_cached()
+        neural_info = trained_voice_info(self.pet_id)
         return {
             "enabled": self.enabled,
             "speaking": self.speaking,
             "engine_preference": self.engine_preference,
             "last_engine_used": self.last_engine_used,
             "piper_voice_ready": piper_avail,
+            "neural_voice_ready": neural_info is not None,
+            "neural_voice_info": neural_info,
             "active_output": route["name"],
             "available_outputs": route["available_outputs"],
             "allow_dynamic_volume": self.allow_dynamic_volume,

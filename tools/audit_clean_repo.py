@@ -16,6 +16,7 @@ FORBIDDEN_PATH_PARTS = (
     "dados_portateis/",
     "cuda_runtime/",
     "voices/",
+    "Treinamento de Voz/",
     "custom_pets/",
     "self_modules/",
     "releases/",

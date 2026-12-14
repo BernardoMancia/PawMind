@@ -228,7 +228,8 @@ class VisualAudioTabMixin:
         row_v1.addWidget(QLabel("Motor:"))
         self.cmb_voice_engine = QComboBox()
         for vk, vlbl in (
-            ("auto", "Automático (Piper → SAPI5 → Sintetizador)"),
+            ("auto", "Automático (Voz IA Treinada → Piper → SAPI5)"),
+            ("neural", "Voz IA Treinada do Personagem (GPU Offline)"),
             ("piper", "Piper Neural PT-BR (Offline)"),
             ("sapi5", "Windows SAPI5 PT-BR"),
             ("edge", "Edge Neural PT-BR (Online Opcional)"),
@@ -606,9 +607,14 @@ class VisualAudioTabMixin:
                 self.btn_jetpack_fly.setText("Turbo Afterburner! ⚡" if self.app.jetpack.flying else "Decolar Agora! 🚀")
         if hasattr(self, "lbl_voice_output") and hasattr(self.app, "voice_engine"):
             vst = self.app.voice_engine.status()
-            piper_tag = "Piper PT-BR pronto" if vst.get("piper_voice_ready") else "SAPI5/Sintetizador nativo"
+            if vst.get("neural_voice_ready"):
+                eng_tag = f"Voz IA {self.app.nome} treinada pronta ✓"
+            elif vst.get("piper_voice_ready"):
+                eng_tag = "Piper PT-BR pronto"
+            else:
+                eng_tag = "SAPI5/Sintetizador nativo"
             self.lbl_voice_output.setText(
-                f"Saída ativa detectada: {vst.get('active_output', 'padrão')} · Motor: {vst.get('last_engine_used') or vst.get('engine_preference')} ({piper_tag})"
+                f"Saída ativa detectada: {vst.get('active_output', 'padrão')} · Motor: {vst.get('last_engine_used') or vst.get('engine_preference')} ({eng_tag})"
             )
         if hasattr(self, "bar_mic_level") and hasattr(self.app, "mic_listener"):
             ms = self.app.mic_listener.snapshot()

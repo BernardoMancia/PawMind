@@ -416,6 +416,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             preferred_output=str(self.plus_prefs.get("voice_output_device", "")),
             pet_id=pet_id,
         )
+        self.voice_engine.warmup_async()
         self.stt_service = LocalSpeechRecognitionService(vram_orchestrator=self.vram_orchestrator)
         self.music_player = PetMusicPlayer(
             audio_snapshot_fn=self.audio_listener.snapshot,

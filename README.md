@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versão-1.6.2-38bdf8?style=for-the-badge" alt="Versão 1.6.2" />
+  <img src="https://img.shields.io/badge/Versão-1.6.3-38bdf8?style=for-the-badge" alt="Versão 1.6.3" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Android-22c55e?style=for-the-badge" alt="Windows e Android" />
   <img src="https://img.shields.io/badge/Visual-Corpo%20Inteiro%20Furry%20Animado-f472b6?style=for-the-badge" alt="Corpo Inteiro Furry Animado" />
   <img src="https://img.shields.io/badge/Privacidade-Zero%20Memória%20no%20Git-a855f7?style=for-the-badge" alt="Zero Memória no Git" />
@@ -34,7 +34,7 @@
 
 ---
 
-## 📸 Screenshots Reais (PawMind v1.6.2 em Execução)
+## 📸 Screenshots Reais (PawMind v1.6.3 em Execução)
 
 ### 1. Mascote Furry de Corpo Inteiro na Área de Trabalho (Assistente + Jetpack)
 <p align="center">
@@ -125,7 +125,7 @@ pawmind/
 ├── tools/                       # Scripts de sincronização, auditoria, screenshots, build EXE e ZIP portátil
 ├── docs/                        # Banner, elenco e screenshots reais do app em funcionamento
 ├── shared-core.txt              # Manifesto dos 47 módulos compartilhados PC <-> Android
-├── VERSION                      # Versão oficial (1.6.2)
+├── VERSION                      # Versão oficial (1.6.3)
 ├── CHANGELOG.md                 # Histórico de versões
 ├── PRIVACIDADE.md               # Política de privacidade local
 ├── NOTICE.md                    # Créditos e histórico de licenciamento GPL-3.0
@@ -137,7 +137,7 @@ pawmind/
 ## 🚀 Como Instalar e Executar
 
 ### Opção 1 — Pacote Portátil para Windows (Recomendado / Compatível com Smart App Control)
-1. Baixe `PawMind_v1.6.2_Portatil.zip` na aba **Releases**.
+1. Baixe `PawMind_v1.6.3_Portatil.zip` na aba **Releases**.
 2. Extraia em qualquer pasta e clique em:
    - **`Iniciar_PawMind.bat`** (salva suas memórias em `%LOCALAPPDATA%\PawMind`), ou
    - **`Iniciar_PawMind_Portatil.bat`** (modo 100% portátil: salva tudo em `dados_locais/` ao lado do app), ou

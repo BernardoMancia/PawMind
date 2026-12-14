@@ -23,6 +23,7 @@ except Exception:
 datas = [
     (str(spec_dir / "assets"), "assets"),
     (str(spec_dir / "pets"), "pets"),
+    (str(spec_dir / "pawmind" / "services" / "voice_neural_worker.py"), "pawmind/services"),
 ]
 if version_file.is_file():
     datas.append((str(version_file), "."))
@@ -70,6 +71,8 @@ a = Analysis(
         "pawmind.services.neural_worker",
         "pawmind.services.speech_recognition_svc",
         "pawmind.services.voice_engine",
+        "pawmind.services.voice_neural_client",
+        "pawmind.services.voice_neural_worker",
         "pawmind.services.vram_orchestrator",
         "pawmind.ui.emotion_debug_dialog",
         "pawmind.ui.plus_hub.tab_reminders",

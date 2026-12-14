@@ -2,6 +2,17 @@
 
 Todas as mudanças notáveis do **PawMind** são documentadas neste arquivo.
 
+## [1.6.3] — 2026-12-14
+
+### Adicionado (IA de Voz Neural Treinada por Personagem — F5-TTS PT-BR + Multi-Emoção em GPU)
+- **Pipeline de Treinamento Local de Voz por Personagem (`tools/train_character_voice.py`):**
+  - Pipeline reutilizável de fine-tuning neural baseado em `F5-TTS-pt-br` + `Vocos` 24 kHz na GPU NVIDIA (TF32/FP32 + EMA + cosine LR) a partir de gravações locais colocadas em `Treinamento de Voz/` (pasta 100% ignorada no Git via `.gitignore`, garantindo que nenhum áudio `.ogg` de treinamento ou peso local seja versionado).
+  - Masterização automática (24 kHz mono, filtro passa-alta 55 Hz, normalização de RMS e proteção contra ruídos/cortes), segmentação por emoção (`normal`, `triste`, `bravo`, `animado`), avaliação comparativa por checkpoint (similaridade MFCC + desvio F0) e registro automático em `%LOCALAPPDATA%\PawMind\voices\neural\registry.json`.
+  - Primeiro modelo treinado e validado para o **Dokkie** (`160` passos EMA na RTX 5070, `mfcc_sim = 0.9962`, `f0_diff = 9.8 Hz`, com 4 referências emocionais dedicadas).
+- **Motor de Voz Neural Persistente & Integração Total (`voice_neural_worker.py`, `voice_neural_client.py`, `voice_engine.py`, `tab_visual.py`, `app.py`):**
+  - Worker persistente isolado em GPU (`voice_neural_worker.py`) com pré-aquecimento assíncrono no boot (`warmup_async()`), modo offline automático quando o cache local do `Vocos` está presente (`0,63s`), normalizador fonético PT-BR (números por extenso, `R$`, `%`, `°C`, horários, siglas e termos como `PawMind`, `Jetpack`, `PetOS`), roteamento das 18 emoções + sussurro/grito para os 4 registros treinados e desligamento limpo liberando VRAM.
+  - Novo modo **Voz IA Treinada do Personagem (GPU Offline)** na Central Visual (`tab_visual.py`), prioridade automática no modo `auto` com preservação do timbre/pitch autêntico (`preserve_trained_voice=True`) e fallback transparente para Piper / SAPI5 nos demais mascotes.
+
 ## [1.6.2] — 2026-12-13
 
 ### Refinado & Adicionado (Jetpack Mk.III: Visual Aeroespacial, Arnês Frontal, 8 Manobras Aéreas, Afterburner & Áudio de Turbina)
