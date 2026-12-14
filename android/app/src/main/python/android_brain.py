@@ -26,7 +26,7 @@ from pawmind.core.episodic import EpisodicMemory
 from pawmind.core.expression_planner import ProceduralExpressionComposer, normalize_initiative_mode
 from pawmind.core.homeostasis import Drives
 from pawmind.core.interactive_cards import build_custom_poll, generate_interactive_card, resolve_card_choice
-from pawmind.core.inventory import PetInventory
+from pawmind.core.inventory import ALL_PLAYABLE_TOY_IDS, EXTRA_TOY_IDS, ITEM_CATALOG, PetInventory, TOY_CATEGORY_LABELS
 from pawmind.core.meme_engine import MemeEngine
 from pawmind.core.music_composer import compose_polyphonic_track
 from pawmind.core.self_identity import AutonomousPreferenceEngine
@@ -268,6 +268,7 @@ class AndroidBrain:
         self._notebook_since = 0.0
         self._notebook_auto_until = 0.0
         self._focus_active = False
+        self._extra_since: dict[str, float] = {}
         counters = data.get("counts", {}) if isinstance(data, dict) else {}
         self.counts = {k: max(0, v) for k, v in counters.items() if type(v) is int} if isinstance(counters, dict) else {}
         durations = data.get("durations", {}) if isinstance(data, dict) else {}
@@ -439,6 +440,16 @@ class AndroidBrain:
             self.inventory.set_out("treat", False, auto=True)
             self._record_xp("treat_caught", detail="Petisco pego")
             self._action("care", "Nhac! Petisco delicioso! +5 PawCoins!")
+            return
+        if kind.startswith("extra_toy_play:"):
+            tid = kind.split(":", 1)[1].strip()
+            if tid in ITEM_CATALOG:
+                self._extra_since[tid] = self.elapsed
+                self.drives.stimulate("play", 0.35)
+                self.drives.touched("play", 0.25)
+                self.events["TOY_NEAR"] = 1.1
+                self.self_identity.reinforce_experience("toys", tid, valence=0.3)
+                self._record_xp("toy_play", detail=f"Brincou com {ITEM_CATALOG[tid]['nome']}")
             return
         if kind.startswith("plus:"):
             sub = kind.split(":", 1)[1]
@@ -794,6 +805,11 @@ class AndroidBrain:
                 self._jetpack_since = self.elapsed
             elif not jp_out:
                 self._jetpack_since = 0.0
+            extra_idle = {
+                tid: max(0.0, self.elapsed - self._extra_since.get(tid, self.elapsed))
+                for tid in EXTRA_TOY_IDS
+                if self.inventory.is_out(tid)
+            }
             bp_act = self.inventory.decide_action(
                 self.elapsed,
                 emotion=emotion,
@@ -809,8 +825,10 @@ class AndroidBrain:
                 jetpack_equipped=jp_out,
                 jetpack_idle_s=(self.elapsed - self._jetpack_since) if jp_out else 0.0,
                 jetpack_flying=False,
+                extra_idle_s=extra_idle,
                 autonomy_level=self.autonomy_level,
                 cognitive=self.cognitive,
+                self_identity=self.self_identity,
                 allow_autonomy=True,
             )
             if bp_act and bp_act["action"] == "take" and bp_act["item"] == "treat" and self.shop.consume_treat():
@@ -820,26 +838,36 @@ class AndroidBrain:
                 self.sad.relieve(0.25)
                 self._record_xp("treat_caught", detail="Auto-petisco")
                 self._action("care", "Tava com fominha e comi um petisco da mochila! Nhac!")
-            elif bp_act and bp_act["action"] in ("take", "stow") and bp_act["item"] in ("ball", "notebook", "laser", "music_box", "jetpack"):
+            elif bp_act and bp_act["action"] in ("take", "stow") and bp_act["item"] in ITEM_CATALOG:
                 want_out = bp_act["action"] == "take"
-                if self.inventory.set_out(bp_act["item"], want_out, auto=True):
-                    if bp_act["item"] == "notebook":
+                item_k = bp_act["item"]
+                if self.inventory.set_out(item_k, want_out, auto=True):
+                    if item_k == "notebook":
                         self.notebook = want_out
                         self._notebook_since = self.elapsed
                         self._notebook_auto_until = (self.elapsed + 35.0) if (want_out and not self._focus_active) else 0.0
-                    elif bp_act["item"] == "ball":
+                    elif item_k == "ball":
                         self._ball_out = want_out
                         self._ball_since = self.elapsed
-                    elif bp_act["item"] == "laser":
+                    elif item_k == "laser":
                         self._laser_out = want_out
                         self._laser_since = self.elapsed
-                    elif bp_act["item"] == "jetpack":
+                    elif item_k == "jetpack":
                         self._jetpack_since = self.elapsed if want_out else 0.0
-                    self._record_xp("item_managed", detail=f"{bp_act['action']} {bp_act['item']}")
+                    elif item_k in EXTRA_TOY_IDS:
+                        if want_out:
+                            self._extra_since[item_k] = self.elapsed
+                        else:
+                            self._extra_since.pop(item_k, None)
+                    nome_item = ITEM_CATALOG[item_k]["nome"]
+                    self._record_xp("item_managed", detail=f"{bp_act['action']} {nome_item}")
+                    if want_out and item_k in ALL_PLAYABLE_TOY_IDS:
+                        self._record_xp("toy_play", detail=f"Brincou com {nome_item}")
+                        self.self_identity.reinforce_experience("toys", item_k, valence=0.25)
                     self._action(
                         "auto_backpack",
-                        f"{'Peguei' if want_out else 'Guardei'} {bp_act['item']} na mochila!",
-                        item=bp_act["item"],
+                        f"{'Peguei' if want_out else 'Guardei'} {nome_item} na mochila!",
+                        item=item_k,
                         op=bp_act["action"],
                     )
         if not self.gaming and not self.corner and not self.asleep and (self.elapsed - self._last_auto_decide >= 20.0):
@@ -1562,33 +1590,76 @@ def inventory_api(memory_dir, action="status", payload_json="{}"):
         item_id = str(data.get("item", "") or "")
         msg = ""
         ok = True
+        chosen_item = ""
         if action == "take":
             if item_id == "treat":
-                if not shop.consume_treat():
-                    ok, msg = False, "Sem petiscos no estoque! Compre na Loja."
-                else:
-                    inv.set_out("treat", True, auto=False)
-                    msg = "Petisco jogado na tela!"
-            elif not inv.is_owned(item_id):
-                ok, msg = False, "Desbloqueie este item primeiro na Loja de PawCoins."
+                shop.consume_treat()
+                inv.set_out("treat", True, auto=False)
+                msg = "Petisco jogado na tela!"
+                chosen_item = "treat"
+            elif item_id not in ITEM_CATALOG:
+                ok, msg = False, f"Item desconhecido: {item_id}"
             else:
                 inv.set_out(item_id, True, auto=False)
+                chosen_item = item_id
                 if live is not None and item_id == "notebook":
                     live.notebook = True
                 if live is not None and item_id == "ball":
                     live._ball_out = True
-                prog.record_event("item_managed", detail=f"Pegou {item_id}")
+                if live is not None and item_id in EXTRA_TOY_IDS:
+                    live._extra_since[item_id] = live.elapsed
+                nome_it = ITEM_CATALOG[item_id]["nome"]
+                prog.record_event("item_managed", detail=f"Pegou {nome_it}")
+                if item_id in ALL_PLAYABLE_TOY_IDS:
+                    prog.record_event("toy_play", detail=f"Brincou com {nome_it}")
                 shop.earn("item_managed")
-                msg = f"Item '{item_id}' retirado da mochila!"
+                msg = f"{nome_it} retirado da mochila!"
+        elif action == "take_random":
+            cat = str(data.get("category", "todos") or "todos")
+            cands = [
+                tid for tid in ALL_PLAYABLE_TOY_IDS
+                if not inv.is_out(tid) and (cat == "todos" or ITEM_CATALOG[tid].get("categoria") == cat)
+            ]
+            if not cands:
+                cands = [tid for tid in ALL_PLAYABLE_TOY_IDS if not inv.is_out(tid)]
+            if not cands:
+                ok, msg = False, "Todos os brinquedos já estão na tela!"
+            else:
+                pick = inv._pick_diverse_toy(cands, self_identity=(live.self_identity if live is not None else None))
+                inv.set_out(pick, True, auto=False)
+                chosen_item = pick
+                if live is not None and pick == "ball":
+                    live._ball_out = True
+                if live is not None and pick in EXTRA_TOY_IDS:
+                    live._extra_since[pick] = live.elapsed
+                nome_it = ITEM_CATALOG[pick]["nome"]
+                prog.record_event("item_managed", detail=f"Pegou {nome_it}")
+                prog.record_event("toy_play", detail=f"Brincou com {nome_it}")
+                msg = f"{nome_it} escolhido para brincar!"
+        elif action == "stow_all":
+            cnt = 0
+            for tid in ALL_PLAYABLE_TOY_IDS:
+                if inv.is_out(tid):
+                    inv.set_out(tid, False, auto=False)
+                    if live is not None and tid == "ball":
+                        live._ball_out = False
+                    if live is not None and tid in EXTRA_TOY_IDS:
+                        live._extra_since.pop(tid, None)
+                    cnt += 1
+            msg = f"Guardei {cnt} brinquedo(s) na mochila!" if cnt else "Nenhum brinquedo aberto na tela."
         elif action == "stow":
             inv.set_out(item_id, False, auto=False)
+            chosen_item = item_id
             if live is not None and item_id == "notebook":
                 live.notebook = False
             if live is not None and item_id == "ball":
                 live._ball_out = False
-            prog.record_event("item_managed", detail=f"Guardou {item_id}")
+            if live is not None and item_id in EXTRA_TOY_IDS:
+                live._extra_since.pop(item_id, None)
+            nome_it = ITEM_CATALOG.get(item_id, {}).get("nome", item_id)
+            prog.record_event("item_managed", detail=f"Guardou {nome_it}")
             shop.earn("item_managed")
-            msg = f"Item '{item_id}' guardado na mochila!"
+            msg = f"{nome_it} guardado na mochila!"
         elif action == "lock":
             locked = bool(data.get("locked", False))
             inv.set_locked(item_id, locked)
@@ -1599,6 +1670,8 @@ def inventory_api(memory_dir, action="status", payload_json="{}"):
         return json.dumps({
             "ok": ok,
             "message": msg,
+            "item": chosen_item or item_id,
+            "categories": TOY_CATEGORY_LABELS,
             "items": inv.catalog_status(),
             "coins": shop.coins,
             "treats_stock": shop.treats_stock,

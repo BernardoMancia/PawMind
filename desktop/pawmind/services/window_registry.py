@@ -28,9 +28,17 @@ class WindowRegistryService:
 
     def all_toy_widgets(self) -> list:
         out = []
+        seen: set[int] = set()
+        tw = getattr(self.app, "toy_widgets", None)
+        if isinstance(tw, dict):
+            for w in tw.values():
+                if w is not None and id(w) not in seen:
+                    seen.add(id(w))
+                    out.append(w)
         for attr in _ALL_TOY_ATTRS:
             w = getattr(self.app, attr, None)
-            if w is not None:
+            if w is not None and id(w) not in seen:
+                seen.add(id(w))
                 out.append(w)
         return out
 
@@ -73,6 +81,9 @@ class WindowRegistryService:
             *_ALL_TOY_ATTRS,
         ):
             w = getattr(app, attr, None)
+            if w is not None and w.isVisible():
+                exclude.add(int(w.winId()))
+        for w in self.all_toy_widgets():
             if w is not None and w.isVisible():
                 exclude.add(int(w.winId()))
         return exclude

@@ -18,20 +18,25 @@ final class PetWorld {
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService imgPool = Executors.newSingleThreadExecutor();
     final float density;
-    View ball, bubble, sparks, laser, musicBox, treat;
-    WindowManager.LayoutParams ballPos, bubblePos, laserPos, musicPos, treatPos;
+    View ball, bubble, sparks, laser, musicBox, treat, extraToy;
+    WindowManager.LayoutParams ballPos, bubblePos, laserPos, musicPos, treatPos, extraToyPos;
+    String extraToyId = "";
     float bx, by, bvx = 130, bvy, forceX = 0, forceY = 750;
     float lx, ly, ltx, lty, tx, ty, tvx, tvy;
+    float etx, ety, etvx, etvy, extraPhase = 0f;
     long laserRetargetAt = 0;
     long laserStartedAt = 0;
     long lastLaserCatchAt = 0;
+    long extraPlayUntil = 0;
+    long lastExtraPlayAt = 0;
     int laserCatches = 0;
-    boolean tilted = false, held = false, visible = true, closed = false;
+    boolean tilted = false, held = false, extraHeld = false, visible = true, closed = false;
     long lastNear = 0;
     int width, height;
     int lastBallX = Integer.MIN_VALUE, lastBallY = Integer.MIN_VALUE;
     int lastLaserX = Integer.MIN_VALUE, lastLaserY = Integer.MIN_VALUE;
     int lastTreatX = Integer.MIN_VALUE, lastTreatY = Integer.MIN_VALUE;
+    int lastExtraX = Integer.MIN_VALUE, lastExtraY = Integer.MIN_VALUE;
 
     PetWorld(Context c, WindowManager w, Events e) {
         context = c;
@@ -216,9 +221,162 @@ final class PetWorld {
         treat.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
     }
 
+    void setExtraToyVisible(String id, boolean show, int x, int y) {
+        if (!show) {
+            if (extraToy != null && (id == null || id.isEmpty() || id.equals(extraToyId))) {
+                remove(extraToy);
+                extraToy = null;
+                extraToyId = "";
+                extraPlayUntil = 0;
+            }
+            return;
+        }
+        if (extraToy != null) {
+            remove(extraToy);
+            extraToy = null;
+        }
+        extraToyId = id != null ? id : "yarn_ball";
+        extraToyPos = params(58, 58, true);
+        etx = Math.max(dp(16), Math.min(Math.max(dp(30), width - dp(74)), x));
+        boolean air = "disco_ball".equals(extraToyId) || "paper_plane".equals(extraToyId)
+                || "frisbee".equals(extraToyId) || "boomerang".equals(extraToyId)
+                || "mini_drone".equals(extraToyId) || "butterfly_jar".equals(extraToyId);
+        ety = air
+                ? Math.max(dp(72), Math.min(Math.max(dp(90), height / 3f), y))
+                : Math.max(dp(90), Math.min(Math.max(dp(110), height - dp(105)), y));
+        etvx = ("skateboard".equals(extraToyId) || "rc_car".equals(extraToyId) || "frisbee".equals(extraToyId)
+                || "paper_plane".equals(extraToyId) || "beach_ball".equals(extraToyId) || "yarn_ball".equals(extraToyId))
+                ? (Math.random() < 0.5 ? -dp(135) : dp(135))
+                : 0f;
+        etvy = 0f;
+        extraPhase = 0f;
+        extraPlayUntil = SystemClock.uptimeMillis() + 20000L;
+        lastExtraPlayAt = 0L;
+        extraToyPos.x = Math.round(etx);
+        extraToyPos.y = Math.round(ety);
+        lastExtraX = extraToyPos.x;
+        lastExtraY = extraToyPos.y;
+        final String toyKey = extraToyId;
+        extraToy = new View(context) {
+            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            protected void onDraw(Canvas c) {
+                float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f;
+                drawExtraToyCanvas(c, p, toyKey, w, h, cx, cy, extraPhase);
+            }
+        };
+        extraToy.setOnTouchListener(new View.OnTouchListener() {
+            float rawX, rawY, startX, startY;
+            public boolean onTouch(View v, MotionEvent e) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    extraHeld = true;
+                    rawX = e.getRawX();
+                    rawY = e.getRawY();
+                    startX = etx;
+                    startY = ety;
+                    extraPlayUntil = SystemClock.uptimeMillis() + 18000L;
+                } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    etx = Math.max(dp(8), Math.min(Math.max(dp(20), width - dp(66)), startX + e.getRawX() - rawX));
+                    ety = Math.max(dp(50), Math.min(Math.max(dp(70), height - dp(86)), startY + e.getRawY() - rawY));
+                    extraToyPos.x = Math.round(etx);
+                    extraToyPos.y = Math.round(ety);
+                    safeUpdate(extraToy, extraToyPos);
+                } else if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    extraHeld = false;
+                    if (Math.hypot(e.getRawX() - rawX, e.getRawY() - rawY) < dp(8)) {
+                        etvx = (float) ((Math.random() - 0.5) * dp(260));
+                        etvy = -dp(160);
+                        SoundEngine.play(context, "pickup");
+                        events.event("extra_toy_play:" + toyKey);
+                    }
+                }
+                return true;
+            }
+        });
+        if (!safeAdd(extraToy, extraToyPos)) {
+            extraToy = null;
+            extraToyId = "";
+            return;
+        }
+        extraToy.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    private void drawExtraToyCanvas(Canvas c, Paint p, String id, float w, float h, float cx, float cy, float phase) {
+        p.setStyle(Paint.Style.FILL);
+        if ("skateboard".equals(id) || "rc_car".equals(id)) {
+            p.setColor("rc_car".equals(id) ? Color.rgb(255, 23, 68) : Color.rgb(0, 229, 255));
+            c.drawRoundRect(dp(5), cy - dp(8), w - dp(5), cy + dp(6), dp(6), dp(6), p);
+            p.setColor(Color.rgb(255, 213, 79));
+            c.drawCircle(dp(15), cy + dp(10), dp(5.5f), p);
+            c.drawCircle(w - dp(15), cy + dp(10), dp(5.5f), p);
+        } else if ("disco_ball".equals(id) || "crystal_ball".equals(id) || "snow_globe".equals(id)) {
+            p.setColor("crystal_ball".equals(id) ? Color.rgb(124, 77, 255) : ("snow_globe".equals(id) ? Color.rgb(129, 212, 250) : Color.rgb(176, 190, 197)));
+            c.drawCircle(cx, cy - dp(3), dp(18), p);
+            p.setColor(Color.argb(140, 255, 255, 255));
+            c.drawCircle(cx + (float) Math.cos(phase) * dp(6), cy - dp(7), dp(5), p);
+            p.setColor(Color.rgb(255, 179, 0));
+            c.drawRoundRect(cx - dp(12), cy + dp(13), cx + dp(12), cy + dp(21), dp(4), dp(4), p);
+        } else if ("mini_piano".equals(id) || "drum_kit".equals(id) || "dj_turntable".equals(id) || "mini_arcade".equals(id)) {
+            p.setColor(Color.rgb(32, 42, 68));
+            c.drawRoundRect(dp(4), dp(8), w - dp(4), h - dp(8), dp(8), dp(8), p);
+            p.setColor(Color.rgb(0, 229, 255));
+            c.drawCircle(cx - dp(9), cy, dp(8), p);
+            p.setColor(Color.rgb(255, 64, 129));
+            c.drawCircle(cx + dp(10), cy, dp(6), p);
+        } else if ("pizza_box".equals(id)) {
+            p.setColor(Color.rgb(255, 213, 79));
+            c.drawCircle(cx, cy, dp(19), p);
+            p.setColor(Color.rgb(229, 57, 53));
+            c.drawCircle(cx - dp(6), cy - dp(4), dp(3.5f), p);
+            c.drawCircle(cx + dp(6), cy + dp(2), dp(3.5f), p);
+            c.drawCircle(cx - dp(1), cy + dp(7), dp(3.5f), p);
+        } else if ("plushie".equals(id) || "rubber_duck".equals(id)) {
+            p.setColor("rubber_duck".equals(id) ? Color.rgb(255, 213, 79) : Color.rgb(244, 143, 177));
+            c.drawCircle(cx, cy + dp(2), dp(17), p);
+            p.setColor(Color.rgb(38, 50, 56));
+            c.drawCircle(cx - dp(6), cy - dp(2), dp(2.5f), p);
+            c.drawCircle(cx + dp(6), cy - dp(2), dp(2.5f), p);
+        } else if ("trampoline".equals(id)) {
+            p.setColor(Color.rgb(0, 229, 255));
+            c.drawRoundRect(dp(4), cy, w - dp(4), cy + dp(10), dp(5), dp(5), p);
+            p.setColor(Color.rgb(255, 64, 129));
+            c.drawRect(dp(10), cy + dp(10), dp(15), h - dp(6), p);
+            c.drawRect(w - dp(15), cy + dp(10), w - dp(10), h - dp(6), p);
+        } else if ("fidget_spinner".equals(id) || "pinwheel".equals(id) || "boomerang".equals(id)) {
+            c.save();
+            c.rotate((float) Math.toDegrees(phase * 2.2), cx, cy);
+            int[] cols = {Color.rgb(0, 229, 255), Color.rgb(255, 64, 129), Color.rgb(105, 240, 174)};
+            for (int i = 0; i < 3; i++) {
+                p.setColor(cols[i]);
+                double a = i * Math.PI * 2.0 / 3.0;
+                c.drawCircle(cx + (float) Math.cos(a) * dp(13), cy + (float) Math.sin(a) * dp(13), dp(8), p);
+            }
+            p.setColor(Color.rgb(255, 215, 64));
+            c.drawCircle(cx, cy, dp(6), p);
+            c.restore();
+        } else {
+            p.setColor(Color.rgb(124, 77, 255));
+            c.drawCircle(cx, cy, dp(18), p);
+            p.setColor(Color.rgb(105, 240, 174));
+            c.drawCircle(cx + (float) Math.cos(phase) * dp(5), cy + (float) Math.sin(phase) * dp(5), dp(8), p);
+            p.setColor(Color.WHITE);
+            c.drawCircle(cx - dp(5), cy - dp(6), dp(3.5f), p);
+        }
+    }
+
+    void stowAllToys() {
+        if (ball != null) { remove(ball); ball = null; }
+        setLaserVisible(false, 0, 0);
+        setMusicBoxVisible(false, 0, 0);
+        if (treat != null) { remove(treat); treat = null; }
+        setExtraToyVisible("", false, 0, 0);
+    }
+
     float[] chaseTarget() {
+        long now = SystemClock.uptimeMillis();
         if (treat != null) return new float[]{tx, ty, 1f};
         if (laser != null) return new float[]{lx, ly, 0f};
+        if (extraToy != null && !extraHeld && now < extraPlayUntil) return new float[]{etx, ety, 2f};
+        if (ball != null && !held && now - lastNear > 4000L && now - lastNear < 16000L) return new float[]{bx, by, 3f};
         return null;
     }
 
@@ -277,6 +435,41 @@ final class PetWorld {
                 SoundEngine.play(context, "care");
                 events.event("treat_caught");
             }
+        }
+        if (extraToy != null && width > dp(70) && height > dp(120)) {
+            long nowE = SystemClock.uptimeMillis();
+            extraPhase += dt * 4.2f;
+            if (!extraHeld) {
+                if (Math.abs(etvx) > 2f || Math.abs(etvy) > 2f) {
+                    etx += etvx * dt;
+                    ety += etvy * dt;
+                    etvy += dp(460) * dt;
+                    if (etx < dp(12)) { etx = dp(12); etvx = Math.abs(etvx) * 0.85f; }
+                    if (etx > width - dp(70)) { etx = width - dp(70); etvx = -Math.abs(etvx) * 0.85f; }
+                    if (ety > height - dp(105)) {
+                        ety = height - dp(105);
+                        etvy = Math.abs(etvy) > dp(60) ? -Math.abs(etvy) * 0.55f : 0f;
+                        if (!"rc_car".equals(extraToyId) && !"skateboard".equals(extraToyId)) etvx *= 0.92f;
+                    }
+                    if (ety < dp(65)) { ety = dp(65); etvy = Math.abs(etvy) * 0.6f; }
+                    extraToyPos.x = Math.round(etx);
+                    extraToyPos.y = Math.round(ety);
+                    if (extraToyPos.x != lastExtraX || extraToyPos.y != lastExtraY) {
+                        lastExtraX = extraToyPos.x;
+                        lastExtraY = extraToyPos.y;
+                        safeUpdate(extraToy, extraToyPos);
+                    }
+                }
+                double dExtra = Math.hypot(etx - (petX + petW / 2f), ety - (petY + petH / 2f));
+                if (dExtra < dp(68) && nowE - lastExtraPlayAt >= 2600L) {
+                    lastExtraPlayAt = nowE;
+                    etvx = (etx >= petX ? 1f : -1f) * dp(155);
+                    etvy = -dp(170);
+                    SoundEngine.play(context, "bounce");
+                    events.event("extra_toy_play:" + extraToyId);
+                }
+            }
+            extraToy.invalidate();
         }
         if (ball == null) return;
         if (!held) {
@@ -460,7 +653,7 @@ final class PetWorld {
 
     void show(boolean show) {
         visible = show;
-        for (View v : new View[]{ball, bubble, sparks, laser, musicBox, treat}) {
+        for (View v : new View[]{ball, bubble, sparks, laser, musicBox, treat, extraToy}) {
             if (v != null) v.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
         }
     }
@@ -490,9 +683,9 @@ final class PetWorld {
         closed = true;
         ui.removeCallbacksAndMessages(null);
         imgPool.shutdownNow();
-        for (View v : new View[]{ball, bubble, sparks, laser, musicBox, treat}) {
+        for (View v : new View[]{ball, bubble, sparks, laser, musicBox, treat, extraToy}) {
             if (v != null) remove(v);
         }
-        ball = bubble = sparks = laser = musicBox = treat = null;
+        ball = bubble = sparks = laser = musicBox = treat = extraToy = null;
     }
 }

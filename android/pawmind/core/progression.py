@@ -190,7 +190,7 @@ ACHIEVEMENTS: list[dict] = [
     {"id": "dj_sinaptico", "titulo": "DJ Sináptico", "descricao": "Ouça 3 músicas compostas ou escolhidas pelo pet.", "xp": 90, "icone": "musicbox"},
     {"id": "fabrica_de_memes", "titulo": "Fábrica de Memes", "descricao": "Receba 3 memes ou imagens enviados espontaneamente pelo pet.", "xp": 95, "icone": "fun"},
     {"id": "artista_da_tela", "titulo": "Artista da Tela", "descricao": "Veja o pet criar um desenho ou pixel-art ao vivo.", "xp": 100, "icone": "studio"},
-    {"id": "explorador_14_brinquedos", "titulo": "Parque Completo", "descricao": "Interaja com os novos brinquedos interativos da mochila livre.", "xp": 110, "icone": "ball"},
+    {"id": "explorador_14_brinquedos", "titulo": "Parque Completo", "descricao": "Interaja com os 40 brinquedos e itens livres da mochila.", "xp": 110, "icone": "ball"},
     {"id": "espectro_18_emocoes", "titulo": "Alma Multifacetada", "descricao": "Presencie o pet expressando novas emoções vivas.", "xp": 110, "icone": "hearts"},
     {"id": "opiniao_propria", "titulo": "Personalidade Própria", "descricao": "Veja o pet formar e defender gostos e desgostos próprios.", "xp": 115, "icone": "brain"},
     {"id": "memoria_vetorial", "titulo": "Memória Semântica", "descricao": "Indexe e recupere lembranças no RAG vetorial do pet.", "xp": 120, "icone": "synapse"},

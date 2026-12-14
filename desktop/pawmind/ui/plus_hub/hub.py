@@ -45,7 +45,7 @@ _NAV_GROUPS = (
         (0, "Cuidados & Rotina", "care"),
         (4, "Chat IA", "chat"),
         (9, "Notícias PT-BR", "news"),
-        (10, "Mochila & 14 Brinquedos", "backpack"),
+        (10, "Mochila & 40 Brinquedos", "backpack"),
     )),
     ("ESTILO & DIVERSÃO", (
         (1, "Visual, Voz & Música", "appearance"),
@@ -229,7 +229,7 @@ class PlusHubDialog(
         self.tabs.addTab(self._build_brain_v3_tab(), "Super Cérebro v7")
         self.tabs.addTab(self._build_system_lockscreen_tab(), "Sistema & Consciência")
         self.tabs.addTab(self._build_news_tab(), "Notícias PT-BR")
-        self.tabs.addTab(self._build_backpack_shop_tab(), "Mochila & 14 Brinquedos")
+        self.tabs.addTab(self._build_backpack_shop_tab(), "Mochila & 40 Brinquedos")
         self.tabs.addTab(self._build_reminders_tab(), "Lembretes & Assistente")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         body.addWidget(self.tabs, 1)

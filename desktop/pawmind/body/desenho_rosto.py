@@ -3,7 +3,7 @@ import re
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainterPath, QPen, QPolygonF, QRadialGradient
 
 from ..ajustes import ZZZ_PERIODO as ZZZ_PERIOD, ZZZ_QUANTIDADE as ZZZ_COUNT
 
@@ -153,6 +153,9 @@ def draw_face(
     art_dir=None,
     jetpack_thrust=0.0,
     jetpack_phase=0.0,
+    jetpack_boost=0.0,
+    jetpack_fuel=1.0,
+    jetpack_flare=False,
     wink_side=0,
     blush=0.0,
     star_eyes=False,
@@ -162,6 +165,7 @@ def draw_face(
     speech_phase=0.0,
     sprites_dir=None,
     walk_vx=0.0,
+    walk_vy=0.0,
     walk_phase=0.0,
     walk_blend=None,
     grounded=True,
@@ -206,10 +210,13 @@ def draw_face(
         now=t_anim,
         emotion=emotion,
         walk_vx=float(walk_vx),
+        walk_vy=float(walk_vy),
         walk_phase=float(walk_phase),
         walk_blend=walk_blend,
         grounded=bool(grounded),
         flying=bool(flying),
+        jetpack_thrust=float(jetpack_thrust),
+        jetpack_boost=float(jetpack_boost),
         held=bool(held),
         dancing=bool(dancing),
         waiting_user=bool(waiting_user),
@@ -261,7 +268,7 @@ def draw_face(
             p.restore()
         if "jetpack" in ac_map:
             p.save()
-            p.translate(0.0, 8.0)
+            p.translate(0.0, 4.5)
             p.scale(0.84, 0.84)
             _jetpack(
                 p,
@@ -269,15 +276,28 @@ def draw_face(
                 thrust=jetpack_thrust,
                 phase=jetpack_phase,
                 vector_vx=float(walk_vx),
+                boost=float(jetpack_boost),
+                fuel=float(jetpack_fuel),
+                flare=bool(jetpack_flare),
             )
             p.restore()
 
     def _draw_collar_accessories():
-        if not any(k in ac_map and k not in baked for k in ("faixa", "gravata", "colar_runico", "colar_pizza", "coleira_goodboy")):
+        has_collar = any(k in ac_map and k not in baked for k in ("faixa", "gravata", "colar_runico", "colar_pizza", "coleira_goodboy"))
+        has_jp = "jetpack" in ac_map
+        if not has_collar and not has_jp:
             return
         p.save()
         p.translate(0.0, rig["collar_y"])
         p.scale(0.82, 0.82)
+        if has_jp:
+            _jetpack_harness(
+                p,
+                ac_map["jetpack"],
+                thrust=jetpack_thrust,
+                boost=float(jetpack_boost),
+                phase=jetpack_phase,
+            )
         if "faixa" in ac_map and "faixa" not in baked:
             _faixa(p, ac_map["faixa"])
         if "gravata" in ac_map and "gravata" not in baked:
@@ -893,136 +913,246 @@ def _pirata(p, cor):
     p.restore()
 
 
-def _jetpack(p, cor, thrust=0.0, phase=0.0, vector_vx=0.0):
+def _jetpack_harness(p, cor, thrust=0.0, boost=0.0, phase=0.0):
+    t = max(0.0, min(1.0, float(thrust)))
+    b = max(0.0, min(1.0, float(boost)))
+    p.save()
+    strap_col = QColor("#263238")
+    strap_hi = cor.lighter(135)
+    for side in (-1, 1):
+        strap = QPainterPath()
+        strap.moveTo(side * 21.0, 2.0)
+        strap.quadTo(side * 15.5, 14.0, side * 5.2, 22.0)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#11171b"), 5.6, Qt.SolidLine, Qt.RoundCap))
+        p.drawPath(strap)
+        p.setPen(QPen(strap_col, 4.0, Qt.SolidLine, Qt.RoundCap))
+        p.drawPath(strap)
+        p.setPen(QPen(strap_hi, 1.0, Qt.SolidLine, Qt.RoundCap))
+        p.drawPath(strap)
+
+    clasp = QRectF(-6.8, 17.8, 13.6, 8.6)
+    cg = QLinearGradient(-6.8, 17.8, 6.8, 26.4)
+    cg.setColorAt(0.0, cor.lighter(155))
+    cg.setColorAt(0.5, cor)
+    cg.setColorAt(1.0, cor.darker(165))
+    p.setBrush(cg)
+    p.setPen(QPen(QColor("#141b1f"), 1.3))
+    p.drawRoundedRect(clasp, 3.4, 3.4)
+
+    pulse = 0.5 + 0.5 * math.sin(phase * (14.0 if b > 0.25 else 8.0))
+    if b > 0.30:
+        led_col = QColor(180, 248, 255, int(215 + 40 * pulse))
+    elif t > 0.05:
+        led_col = QColor(0, 229, 255, int(195 + 55 * pulse))
+    else:
+        led_col = QColor(77, 208, 225, 165)
+    p.setPen(Qt.NoPen)
+    if t > 0.05:
+        p.setBrush(QColor(0, 229, 255, int(55 + 65 * max(t, b))))
+        p.drawEllipse(QPointF(0.0, 22.1), 5.8 + 2.2 * b, 4.2 + 1.4 * b)
+    p.setBrush(led_col)
+    p.drawEllipse(QPointF(0.0, 22.1), 2.6 + 0.6 * b, 2.2 + 0.5 * b)
+    p.setBrush(QColor("#ffffff"))
+    p.drawEllipse(QPointF(-0.5, 21.6), 0.95, 0.85)
+    p.restore()
+
+
+def _jetpack(p, cor, thrust=0.0, phase=0.0, vector_vx=0.0, boost=0.0, fuel=1.0, flare=False):
     p.save()
     t = max(0.0, min(1.0, float(thrust)))
-    vec_ang = max(-14.0, min(14.0, -float(vector_vx) * 0.042)) if t > 0.05 else 0.0
+    b = max(0.0, min(1.0, float(boost)))
+    f_lvl = max(0.0, min(1.0, float(fuel)))
+    vec_ang = max(-16.0, min(16.0, -float(vector_vx) * 0.044)) if t > 0.05 else 0.0
 
-    chassis_g = QLinearGradient(-28.0, -24.0, 28.0, 22.0)
-    chassis_g.setColorAt(0.0, cor.lighter(135))
-    chassis_g.setColorAt(0.5, cor.darker(115))
-    chassis_g.setColorAt(1.0, cor.darker(170))
+    chassis_g = QLinearGradient(-30.0, -24.0, 30.0, 22.0)
+    chassis_g.setColorAt(0.0, cor.lighter(150))
+    chassis_g.setColorAt(0.45, cor.darker(110))
+    chassis_g.setColorAt(1.0, cor.darker(175))
     p.setBrush(chassis_g)
-    p.setPen(QPen(cor.darker(200), 1.6))
-    p.drawRoundedRect(QRectF(-28.0, -20.0, 56.0, 38.0), 10.0, 10.0)
+    p.setPen(QPen(cor.darker(210), 1.6))
+    p.drawRoundedRect(QRectF(-29.0, -21.0, 58.0, 40.0), 11.0, 11.0)
 
-    p.setPen(QPen(QColor("#263238"), 3.4, Qt.SolidLine, Qt.RoundCap))
-    p.drawLine(QPointF(-20.0, -22.0), QPointF(-10.0, -6.0))
-    p.drawLine(QPointF(20.0, -22.0), QPointF(10.0, -6.0))
+    p.setPen(QPen(QColor("#1c262b"), 1.3))
+    p.setBrush(QColor("#263238"))
+    p.drawRoundedRect(QRectF(-22.0, -15.0, 44.0, 28.0), 7.0, 7.0)
+
+    p.setPen(QPen(QColor("#37474f"), 3.2, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(QPointF(-21.0, -22.0), QPointF(-10.0, -6.0))
+    p.drawLine(QPointF(21.0, -22.0), QPointF(10.0, -6.0))
 
     p.setPen(Qt.NoPen)
-    core_pulse = 0.5 + 0.5 * math.sin(phase * 9.0)
-    reactor_col = QColor(0, 229, 255, int(190 + 60 * core_pulse)) if t > 0.05 else QColor(77, 208, 225, 160)
+    core_pulse = 0.5 + 0.5 * math.sin(phase * (15.0 if b > 0.25 else 9.0))
+    if t > 0.05:
+        glow_r = 12.5 + 5.0 * max(t, b)
+        rg = QRadialGradient(QPointF(0.0, -1.0), glow_r)
+        rg.setColorAt(0.0, QColor(200, 252, 255, int(190 + 60 * core_pulse)))
+        rg.setColorAt(0.5, QColor(0, 229, 255, int(125 + 60 * b)))
+        rg.setColorAt(1.0, QColor(0, 176, 255, 0))
+        p.setBrush(rg)
+        p.drawEllipse(QPointF(0.0, -1.0), glow_r, glow_r)
+    reactor_col = QColor(0, 229, 255, int(195 + 55 * core_pulse)) if t > 0.05 else QColor(77, 208, 225, 165)
     p.setBrush(reactor_col)
-    p.drawEllipse(QPointF(0.0, -1.0), 7.0 + 1.5 * t, 7.0 + 1.5 * t)
-    p.setBrush(QColor("#e0f7fa"))
-    p.drawEllipse(QPointF(0.0, -1.0), 3.4, 3.4)
+    p.drawEllipse(QPointF(0.0, -1.0), 6.8 + 1.8 * t, 6.8 + 1.8 * t)
+    p.setBrush(QColor("#ffffff"))
+    p.drawEllipse(QPointF(0.0, -1.0), 3.3 + 0.7 * b, 3.3 + 0.7 * b)
 
     for side in (-1, 1):
-        cx = side * 34.0
+        cx = side * 37.0
+        splay = (side * 6.5) if flare else 0.0
         p.save()
         p.translate(cx, 0.0)
-        p.rotate(vec_ang * 0.55)
+        p.rotate(vec_ang * 0.52 + splay)
 
-        p.setPen(QPen(cor.darker(180), 1.4))
-        p.setBrush(cor.darker(135))
-        strut_x = -8.0 if side > 0 else -10.0
+        p.setPen(QPen(cor.darker(190), 1.4))
+        p.setBrush(cor.darker(140))
+        strut_x = -8.5 if side > 0 else -9.5
         p.drawRoundedRect(QRectF(strut_x, -12.0, 18.0, 18.0), 4.0, 4.0)
 
-        fin = QPolygonF([
-            QPointF(side * 8.5, -18.0),
-            QPointF(side * 20.0, 2.0),
-            QPointF(side * 18.0, 21.0),
-            QPointF(side * 8.5, 17.0),
-        ])
-        fin_g = QLinearGradient(0.0, -18.0, side * 20.0, 21.0)
-        fin_g.setColorAt(0.0, QColor("#ff8a65"))
-        fin_g.setColorAt(1.0, QColor("#d84315"))
+        wing = QPainterPath()
+        wing.moveTo(side * 8.5, -21.0)
+        wing.quadTo(side * 24.5, -8.0, side * 25.5, 10.5)
+        wing.lineTo(side * 21.0, 21.5)
+        wing.quadTo(side * 14.0, 19.0, side * 8.5, 16.5)
+        wing.closeSubpath()
+        fin_g = QLinearGradient(0.0, -21.0, side * 25.5, 21.5)
+        if b > 0.30:
+            fin_g.setColorAt(0.0, QColor("#ffab40"))
+            fin_g.setColorAt(0.55, QColor("#ff7043"))
+            fin_g.setColorAt(1.0, QColor("#00e5ff"))
+        else:
+            fin_g.setColorAt(0.0, QColor("#ff9e66"))
+            fin_g.setColorAt(0.6, QColor("#ff7043"))
+            fin_g.setColorAt(1.0, QColor("#c63c12"))
         p.setBrush(fin_g)
-        p.setPen(QPen(QColor("#8d240b"), 1.3))
-        p.drawPolygon(fin)
+        p.setPen(QPen(QColor("#78200a"), 1.35))
+        p.drawPath(wing)
 
-        grad = QLinearGradient(-11.0, -32.0, 11.0, 28.0)
-        grad.setColorAt(0.0, cor.lighter(165))
-        grad.setColorAt(0.42, cor)
-        grad.setColorAt(1.0, cor.darker(165))
-        p.setBrush(grad)
-        p.setPen(QPen(cor.darker(200), 1.7))
-        p.drawRoundedRect(QRectF(-11.0, -32.0, 22.0, 58.0), 10.0, 10.0)
+        p.setPen(QPen(QColor(255, 255, 255, 155), 1.2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(side * 10.5, -16.5), QPointF(side * 22.0, 7.0))
+
+        pod_g = QLinearGradient(-12.0, -32.0, 12.0, 28.0)
+        pod_g.setColorAt(0.0, cor.lighter(185))
+        pod_g.setColorAt(0.32, cor.lighter(120))
+        pod_g.setColorAt(0.68, cor.darker(120))
+        pod_g.setColorAt(1.0, cor.darker(180))
+        p.setBrush(pod_g)
+        p.setPen(QPen(cor.darker(215), 1.65))
+        p.drawRoundedRect(QRectF(-11.5, -32.0, 23.0, 58.0), 10.5, 10.5)
 
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 145))
-        p.drawRoundedRect(QRectF(-6.5, -26.0, 4.2, 34.0), 2.0, 2.0)
-        p.setBrush(QColor("#ff7043"))
-        p.drawRect(QRectF(-10.0, -15.0, 20.0, 5.5))
-        p.setBrush(QColor("#00e5ff" if t > 0.05 else "#4dd0e1"))
-        p.drawEllipse(QPointF(side * 1.8, 3.0), 4.0, 4.0)
-        p.setBrush(QColor("#ffffff"))
-        p.drawEllipse(QPointF(side * 1.8, 2.0), 1.6, 1.6)
+        p.setBrush(QColor("#1c262b"))
+        p.drawRoundedRect(QRectF(-7.5, -30.0, 15.0, 5.5), 2.5, 2.5)
+        p.setPen(QPen(QColor("#546e7a"), 1.0))
+        p.drawLine(QPointF(-5.5, -27.2), QPointF(5.5, -27.2))
 
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 155))
+        p.drawRoundedRect(QRectF(-7.2, -22.5, 3.8, 34.0), 1.9, 1.9)
+        p.setBrush(QColor("#ff7043"))
+        p.drawRect(QRectF(-10.5, -15.5, 21.0, 4.8))
+
+        bar_x = side * 3.0 - 2.0
+        p.setBrush(QColor(12, 18, 22, 220))
+        p.drawRoundedRect(QRectF(bar_x, -6.5, 4.0, 21.0), 1.8, 1.8)
+        fill_h = max(2.0, 18.6 * f_lvl)
+        if f_lvl > 0.50:
+            led_bar_col = QColor("#00e5ff" if t > 0.05 else "#4dd0e1")
+        elif f_lvl > 0.22:
+            led_bar_col = QColor("#ffd54f")
+        else:
+            led_bar_col = QColor("#ff5252" if (int(phase * 10.0) % 2 == 0) else "#ff8a80")
+        p.setBrush(led_bar_col)
+        p.drawRoundedRect(QRectF(bar_x + 0.6, 13.5 - fill_h, 2.8, fill_h), 1.2, 1.2)
+
+        nozzle_g = QLinearGradient(-11.0, 25.0, 11.0, 36.5)
+        nozzle_g.setColorAt(0.0, QColor("#37474f"))
+        nozzle_g.setColorAt(0.5, QColor("#263238"))
+        nozzle_g.setColorAt(1.0, QColor("#10171b"))
+        nozzle_w = 12.2 if flare else 11.2
         nozzle = QPolygonF([
             QPointF(-8.5, 25.0),
             QPointF(8.5, 25.0),
-            QPointF(11.5, 36.5),
-            QPointF(-11.5, 36.5),
+            QPointF(nozzle_w, 36.5),
+            QPointF(-nozzle_w, 36.5),
         ])
-        p.setBrush(QColor("#263238"))
-        p.setPen(QPen(QColor("#0f1518"), 1.4))
+        p.setBrush(nozzle_g)
+        p.setPen(QPen(QColor("#0c1114"), 1.4))
         p.drawPolygon(nozzle)
+        p.setPen(QPen(QColor("#546e7a"), 1.0))
+        p.drawLine(QPointF(-9.2, 30.5), QPointF(9.2, 30.5))
+
         if t > 0.05:
-            p.setPen(QPen(QColor(255, 183, 77, int(180 + 70 * t)), 1.8))
-            p.drawLine(QPointF(-9.5, 35.0), QPointF(9.5, 35.0))
+            rim_col = QColor(180, 248, 255, int(205 + 50 * b)) if b > 0.35 else QColor(255, 196, 88, int(195 + 60 * t))
+            p.setPen(QPen(rim_col, 2.2, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(-(nozzle_w - 2.0), 35.4), QPointF(nozzle_w - 2.0, 35.4))
 
             p.save()
-            p.translate(0.0, 36.5)
-            p.rotate(vec_ang * 0.55)
-            flicker = 1.0 + 0.20 * math.sin(phase * 32.0 + side * 1.5)
-            outer_len = (28.0 + 38.0 * t) * flicker
-            mid_len = outer_len * 0.72
-            inner_len = outer_len * 0.46
+            p.translate(0.0, 36.2)
+            p.rotate(vec_ang * 0.45)
+            flicker = 1.0 + 0.14 * math.sin(phase * 34.0 + side * 1.6) + 0.07 * math.cos(phase * 53.0)
+            outer_len = (24.0 + 32.0 * t + 12.0 * b) * flicker
+            mid_len = outer_len * (0.74 + 0.08 * b)
+            inner_len = outer_len * (0.48 + 0.08 * b)
+            w_scale = 1.15 if flare else (1.0 + 0.14 * b)
 
-            halo = QColor(0, 229, 255, int(48 + 56 * t))
+            halo_r_x = (14.5 + 6.5 * max(t, b)) * w_scale
+            halo_r_y = outer_len * 0.56
+            hg = QRadialGradient(QPointF(0.0, outer_len * 0.30), max(halo_r_x, halo_r_y))
+            if b > 0.30:
+                hg.setColorAt(0.0, QColor(180, 252, 255, int(95 + 75 * b)))
+                hg.setColorAt(0.55, QColor(0, 212, 255, int(58 + 42 * b)))
+                hg.setColorAt(1.0, QColor(0, 176, 255, 0))
+            else:
+                hg.setColorAt(0.0, QColor(255, 224, 130, int(85 + 55 * t)))
+                hg.setColorAt(0.55, QColor(255, 138, 61, int(48 + 38 * t)))
+                hg.setColorAt(1.0, QColor(255, 87, 34, 0))
             p.setPen(Qt.NoPen)
-            p.setBrush(halo)
-            p.drawEllipse(QPointF(0.0, outer_len * 0.36), 14.0 + 5.0 * t, outer_len * 0.52)
+            p.setBrush(hg)
+            p.drawEllipse(QPointF(0.0, outer_len * 0.32), halo_r_x, halo_r_y)
 
-            outer = QPolygonF([
-                QPointF(-9.5, 0.0),
-                QPointF(9.5, 0.0),
-                QPointF(0.0, outer_len),
-            ])
+            ow = 10.2 * w_scale
+            outer_path = QPainterPath()
+            outer_path.moveTo(-ow, 0.0)
+            outer_path.cubicTo(-ow * 1.08, outer_len * 0.34, -ow * 0.45, outer_len * 0.78, 0.0, outer_len)
+            outer_path.cubicTo(ow * 0.45, outer_len * 0.78, ow * 1.08, outer_len * 0.34, ow, 0.0)
+            outer_path.closeSubpath()
             fg = QLinearGradient(0.0, 0.0, 0.0, outer_len)
-            fg.setColorAt(0.0, QColor(255, 241, 118, 250))
-            fg.setColorAt(0.45, QColor(255, 112, 67, 235))
-            fg.setColorAt(1.0, QColor(255, 61, 0, 30))
+            fg.setColorAt(0.0, QColor(255, 245, 157, 252))
+            fg.setColorAt(0.38, QColor(255, 138, 61, 242))
+            fg.setColorAt(0.76, QColor(255, 82, 34, 185))
+            fg.setColorAt(1.0, QColor(255, 61, 0, 15))
             p.setBrush(fg)
-            p.drawPolygon(outer)
+            p.drawPath(outer_path)
 
-            mid = QPolygonF([
-                QPointF(-6.4, 0.0),
-                QPointF(6.4, 0.0),
-                QPointF(0.0, mid_len),
-            ])
+            mw = 6.8 * w_scale
+            mid_path = QPainterPath()
+            mid_path.moveTo(-mw, 0.0)
+            mid_path.cubicTo(-mw * 1.02, mid_len * 0.35, -mw * 0.38, mid_len * 0.78, 0.0, mid_len)
+            mid_path.cubicTo(mw * 0.38, mid_len * 0.78, mw * 1.02, mid_len * 0.35, mw, 0.0)
+            mid_path.closeSubpath()
             mg = QLinearGradient(0.0, 0.0, 0.0, mid_len)
-            mg.setColorAt(0.0, QColor(224, 247, 250, 245))
-            mg.setColorAt(0.6, QColor(0, 229, 255, 210))
-            mg.setColorAt(1.0, QColor(0, 176, 255, 40))
+            mg.setColorAt(0.0, QColor(235, 252, 255, 250))
+            mg.setColorAt(0.55, QColor(0, 229, 255, int(200 + 48 * b)))
+            mg.setColorAt(1.0, QColor(0, 176, 255, 25))
             p.setBrush(mg)
-            p.drawPolygon(mid)
+            p.drawPath(mid_path)
 
-            inner = QPolygonF([
-                QPointF(-3.4, 0.0),
-                QPointF(3.4, 0.0),
-                QPointF(0.0, inner_len),
-            ])
-            p.setBrush(QColor(255, 255, 255, 245))
-            p.drawPolygon(inner)
+            iw = 3.6 * w_scale
+            inner_path = QPainterPath()
+            inner_path.moveTo(-iw, 0.0)
+            inner_path.quadTo(-iw * 0.7, inner_len * 0.55, 0.0, inner_len)
+            inner_path.quadTo(iw * 0.7, inner_len * 0.55, iw, 0.0)
+            inner_path.closeSubpath()
+            p.setBrush(QColor(255, 255, 255, 250))
+            p.drawPath(inner_path)
 
-            for k in (1, 2):
-                dy = inner_len * (0.55 + 0.42 * k)
+            diamond_cnt = 3 if b > 0.30 else 2
+            for k in range(1, diamond_cnt + 1):
+                dy = inner_len * (0.48 + 0.36 * k)
                 if dy < outer_len * 0.88:
-                    dw = max(1.8, (5.2 - k * 1.4) * (0.85 + 0.25 * math.sin(phase * 40.0 + k)))
-                    p.setBrush(QColor(224, 247, 250, 210))
+                    dw = max(1.8, (5.4 - k * 1.1 + 1.2 * b) * (0.85 + 0.22 * math.sin(phase * 42.0 + k)))
+                    p.setBrush(QColor(232, 252, 255, int(195 + 50 * b)))
                     diamond = QPolygonF([
                         QPointF(0.0, dy - dw),
                         QPointF(dw * 0.85, dy),
@@ -1030,6 +1160,13 @@ def _jetpack(p, cor, thrust=0.0, phase=0.0, vector_vx=0.0):
                         QPointF(-dw * 0.85, dy),
                     ])
                     p.drawPolygon(diamond)
+
+            if b > 0.35:
+                ring_y = outer_len * (0.26 + 0.22 * ((phase * 3.5) % 1.0))
+                ring_w = 8.5 + 5.0 * b
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(180, 248, 255, int(130 * b)), 1.5))
+                p.drawEllipse(QPointF(0.0, ring_y), ring_w, 2.8)
             p.restore()
         p.restore()
     p.restore()

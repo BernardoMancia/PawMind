@@ -2,6 +2,49 @@
 
 Todas as mudanças notáveis do **PawMind** são documentadas neste arquivo.
 
+## [1.6.2] — 2026-12-13
+
+### Refinado & Adicionado (Jetpack Mk.III: Visual Aeroespacial, Arnês Frontal, 8 Manobras Aéreas, Afterburner & Áudio de Turbina)
+- **Física de Voo, Afterburner e 8 Manobras Cinematográficas (`core/jetpack.py` sincronizado PC ↔ Android):**
+  - Adicionados 3 novos modos de voo (`figure_eight` — Dança em Oito `∞`, `turbo_swoop` — Rasante Turbo com afterburner e `hover_inspect` — Pairar Curioso) somados aos modos refinados (`cruise`, `aerial_loop` 360° circular com pico de boost, `cursor_escort` acompanhando o mouse ao vivo, `window_hop` e `screen_cross`).
+  - Adicionado sistema de **Afterburner dinâmico** (`boost`, `trigger_boost()`, `flight_phase`), suavização contínua de empuxo (`thrust`), retro-queima de pouso mais suave (`dist_surface <= 130px`) e reacionamento do botão de voo durante o ar para disparar turbo instantâneo.
+- **Visual 3D Aeroespacial, Chamas Plasma Bezier sem Corte, Arnês Frontal & Pose Aérea (`desenho_rosto.py`, `furry_face.py`, `pet.py`, `PetView.java`):**
+  - Jetpack redesenhado em PC e Android com chassi metálico escovado, grades de entrada de ar, asinhas aerodinâmicas curvadas que brilham no boost, barra de LED de combustível integrada em cada cilindro, bocais com empuxo vetorial e abertura no pouso (`flare`), chamas curvas Bezier em 4 camadas com diamantes de choque Mach e halo puro (dourado-laranja em cruzeiro / ciano-neon no afterburner) sem nenhum corte na borda da janela 220×220.
+  - Novo **arnês de peito frontal** (`_jetpack_harness` / `drawJetpackHarness`) com alças ergonômicas e fivela metálica com LED posicionada abaixo das coleiras/medalhões de todos os 5 mascotes.
+  - Pose corporal aérea dinâmica (`compute_fullbody_pose` reagindo a `walk_vy`, `jetpack_thrust` e `jetpack_boost`) + sistema de partículas evoluído (`flame`, `plasma`, `smoke` expansiva e `shockring` no boost e no pouso via `emit_landing_burst()`).
+- **Áudio Realista de Turbina & Controles (`sound_engine.py`, `app.py`, `interacao.py`, `tab_visual.py`, `widgets.py`):**
+  - Síntese dedicada de efeitos aerodinâmicos (`jetpack`, `jetpack_boost`, `jetpack_land`) combinando sweep harmônico de turbina e ruído filtrado.
+  - Novo submenu **Jetpack Voador 🚀** no menu de botão direito e seletor de manobras + botão **Turbo Afterburner** na Central PawMind.
+
+## [1.6.1] — 2026-12-13
+
+### Corrigido & Melhorado (Caminhada Completa até o Notebook PawOS, Zero Teleporte & Trava de Leitura)
+- **Zero Teleporte para o Notebook (`desktop/pawmind/mind/mesa.py`, `desktop/pawmind/app.py`, `desktop/pawmind/body/behavior.py`, `desktop/pawmind/body/pet_state.py`):**
+  - Substituído o salto instantâneo em `MesaController.tick()` / `pin()` por um estado físico de caminhada (`approaching` + `step_approach()` + `check_arrival()`): de qualquer ponto da tela — inclusive entre múltiplos monitores, plataformas de janelas ou quando o notebook é arrastado para outro canto — o mascote **caminha o trajeto inteiro** a pé até alcançar o computador antes de sentar.
+  - Adicionado assentamento suave ao sentar (`_sit_settle_until`), proteção contra interferência de `Behavior.tick`, brinquedos, jetpack ou `waiting_user` durante o deslocamento (`going_to_desk`), e manutenção de 60 FPS durante toda a caminhada até o notebook.
+- **Sentar Antes de Falar & Só Sair Quando Terminar de Ler (`desktop/pawmind/services/pet_computer_service.py`, `desktop/pawmind/services/voice_engine.py`, `desktop/pawmind/mind/inventory_ctl.py`, `desktop/pawmind/controle/interacao.py`):**
+  - Todas as ações faladas/lidas do PetOS (notícias PT-BR autônomas ou manuais, clima, cotações BRL, saúde do PC, foco Pomodoro, estúdio musical e comandos `/noticias`, `/saude`, `/clima`, `/dolar`, `/foco`, `/estudio`) agora enfileiram a fala em `_run_when_seated()` e só disparam balão e voz **depois** que o pet chega e senta atrás do notebook (`on_pet_seated()`).
+  - Adicionada trava de leitura (`is_reading_locked()` + `should_leave_after_reading()` + `PetVoiceEngine.is_busy` cobrindo fila, síntese e reprodução de voz) mantendo o mascote sentado no computador enquanto houver voz ativa, balão de leitura visível, tarefa pendente ou tempo mínimo de leitura, levantando-se suavemente somente após concluir a leitura.
+  - Cancelamento limpo ao arrastar o pet, esconder/arrancar o notebook ou clicar em sair do notebook, além da nova suíte de regressão `desktop/tests/test_v161_petos_walk_sit_read.py`.
+
+## [1.6.0] — 2026-12-13
+
+### Adicionado & Corrigido (40 Brinquedos & Itens Interativos, IA de Brincadeira Ativa & Revisão Completa PC + Android)
+- **Expansão de 14 → 40 Brinquedos & Itens 100% Liberados (`core/inventory.py`, `world/toys_pack.py`, `core/self_identity.py`, `core/pet_computer.py`):**
+  - Adicionados **26 novos brinquedos físicos e animados** com gráficos vetoriais dedicados, sons sintetizados (`sound_engine.py`), drag/click e reações próprias: `Skate Turbo`, `Frisbee Luminoso`, `Bola de Praia Gigante`, `Bumerangue Curvo`, `Pula-Pula Molas`, `Cesta & Basquete` (com placar ao vivo), `Carrinho Controle Remoto`, `João-Bobo Inflável`, `Mini Teclado Sintetizador` (8 notas musicais reais), `Bateria Pocket`, `Pick-up DJ Scratch`, `Canhão de Confete`, `Microfone Karaokê Estelar`, `Varinha Mágica Estelar`, `Globo de Neve Encantado`, `Lâmpada de Lava Neon`, `Pote de Borboletas`, `Foguetinho Espacial`, `Bola de Cristal Oráculo` (12 previsões), `Fidget Spinner Neon`, `Ioiô Luminoso`, `Mini Drone Quadricóptero`, `Pelúcia Abraçável`, `Caixa de Pizza Quentinha`, `Fliperama Mini Retro` e `Cata-Vento Arco-Íris`.
+  - Instanciação sob demanda (`ensure_toy_widget`) no Desktop mantendo boot rápido e zero desperdício de janelas/GDI quando brinquedos não estão abertos.
+  - Afinidades canônicas de brinquedos atualizadas para os 5 mascotes (`Palacio`, `Lupy`, `Dokkie`, `Delphy`, `Luke`) e aliases PT-BR completos no terminal `/pegar` e `/guardar` do Notebook PawOS.
+- **Correção Real da Autonomia e Brincadeira Ativa com Brinquedos (`core/inventory.py`, `mind/inventory_ctl.py`, `body/behavior.py`, `body/brincadeira.py`, `app.py`):**
+  - Corrigido bloqueio que impedia o pet de pegar brinquedos quando estava em `observando` (estado padrão) ou `entediado` (tédio); agora ele pega, rotaciona sem repetir os últimos usados (`_recent_taken`) e respeita músicas externas em todos os brinquedos musicais (`MUSIC_CLASH_TOYS`).
+  - Criado motor de **Brincadeira Ativa (`_tick_active_play`)**: quando qualquer brinquedo está na tela (pego pelo usuário ou pelo pet), o mascote olha para o brinquedo (`behavior.look_at`), caminha/corre/pula até ele e executa interações únicas (anda de skate, dá mortal na cama elástica, desenha novas pixel-arts na Lousa, arremessa na cesta de basquete, toca solos no piano/bateria/DJ, dispara confete, lança o foguetinho, aperta o patinho/pelúcia, consulta a bola de cristal, chuta a bolinha/novelo, etc.).
+  - Coordenação `pet_state.playing_toy` com `Behavior.tick` evitando frenagem conflitante durante a brincadeira, guarda contra interferência em quedas/castigo e ajuste de FPS em `_adapt_frame_rate` mantendo animações fluidas sempre que houver brinquedo animado na tela.
+  - Corrigidos `ScreenService.rescue_entities`, `WindowRegistryService`, `SessaoMixin.update_visibility` e `quit()` para gerenciar dinamicamente todos os 37 widgets de brinquedos.
+- **Nova Interface da Mochila & Menu Rápido (`tab_backpack_shop.py`, `hub.py`, `interacao.py`):**
+  - Filtro por categoria (`Todos`, `Na Tela Agora`, `Física & Esporte`, `Ação & Velocidade`, `Música & Festa`, `Criativo & Mágica`, `Tech & Arcade`, `Fofo & Relax`, `Essenciais`), barra de busca, selos de afinidade (`❤️ Ama`), contador de usos e botões rápidos **🎲 Brinquedo Aleatório**, **▶ Mandar Pet Brincar Agora** e **🎒 Guardar Todos**.
+  - Novo submenu **Brinquedos Rápidos (40 livres)** no menu de botão direito do mascote + lançador rápido `Testar_PawMind.bat` na raiz do repositório.
+- **Paridade Completa no Android (`android_brain.py`, `PetWorld.java`, `PetService.java`, `BackpackShopActivity.java`, `MainActivity.java`):**
+  - Corrigido descarte de brinquedos extras na autonomia de `android_brain.py`, adicionado rastreio de ociosidade `_extra_since`, ações `take_random` e `stow_all`, overlay físico interativo para todos os 34 brinquedos extras em `PetWorld.java` com perseguição ativa em `chaseTarget()` e filtros de categoria em `BackpackShopActivity.java`.
+
 ## [1.5.0] — 2026-12-11
 
 ### Corrigido & Melhorado (Anatomia Completa de 30 Acessórios Furry, Auditoria Profunda PC + Android + CUDA + Voz + Empacotamento)

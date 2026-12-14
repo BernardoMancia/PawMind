@@ -7,7 +7,7 @@ import time
 from .character_play import pick_character_play
 from .emotion import ALL_EMOTIONS
 from .interactive_cards import build_freeform_card
-from .inventory import ITEM_CATALOG
+from .inventory import EXTRA_TOY_IDS, ITEM_CATALOG
 from .meme_engine import MEME_TEMPLATES, STICKER_CATALOG
 from .music_composer import MUSIC_STYLES
 
@@ -271,7 +271,7 @@ class ProceduralExpressionComposer:
             }
 
         if roll < 0.82:
-            toys = ["bubble_wand", "paper_plane", "yarn_ball", "rubber_duck", "disco_ball", "sketchpad", "trampoline", "magic_dice"]
+            toys = list(EXTRA_TOY_IDS)
             toy = self_identity.choose_preferred("toys", toys, rng=r) if self_identity is not None else r.choice(toys)
             return {
                 "action": "use_toy",

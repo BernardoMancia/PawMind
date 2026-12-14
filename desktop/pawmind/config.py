@@ -263,7 +263,7 @@ def _load_version() -> str:
                     return val
         except OSError:
             continue
-    return "1.5.0"
+    return "1.6.2"
 
 
 APP_NOME = "PawMind"

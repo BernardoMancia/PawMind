@@ -236,6 +236,13 @@ class Behavior:
             st.gaze = (0.0, 0.9)
             self.next_roam = now + 1.0
             return
+        if getattr(st, "going_to_desk", False):
+            st.sitting = False
+            self.target_x = None
+            self.travel_target_screen = None
+            self._walk_deadline = 0.0
+            self.next_roam = max(self.next_roam, now + 1.5)
+            return
         if getattr(st, "waiting_user", False):
             if self.mission is not None:
                 if self.mission[0] == "deliver" and len(self.mission) >= 4:
@@ -300,6 +307,14 @@ class Behavior:
 
         if self.state.protest_stage:
             self._protest_move(dt, now, left, right)
+            return
+
+        if getattr(st, "playing_toy", False):
+            st.sitting = False
+            self.target_x = None
+            self.travel_target_screen = None
+            self._walk_deadline = 0.0
+            self.next_roam = max(self.next_roam, now + 1.5)
             return
 
         if self.play is not None and self.ball is not None and self.emotion not in STILL and not st.at_desk:
@@ -434,7 +449,7 @@ class Behavior:
         )
         lo, hi = self._local_roam_bounds(left, right, screens, cur_idx)
 
-        if self.toy and self.emotion in ("feliz", "curioso", "contente") and random.random() < 0.28:
+        if self.toy and self.emotion not in ("assustado", "dramatico", "dormindo", "triste") and random.random() < 0.36:
             if abs(self.toy[0] - x) > 90:
                 if multi:
                     toy_idx = screen_index_for_point(self.toy[0], self.toy[1], screens)

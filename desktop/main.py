@@ -4,6 +4,7 @@ for _env_k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NU
     os.environ.setdefault(_env_k, "1")
 
 import argparse
+import signal
 import sys
 import traceback
 
@@ -23,10 +24,14 @@ from pawmind.ui.onboarding import Onboarding
 from pawmind.ui.ui import SettingsDialog, face_icon
 
 
-def _install_excepthook():
+def _install_excepthook(on_interrupt=None):
     orig_hook = sys.excepthook
 
     def _hook(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            if callable(on_interrupt):
+                on_interrupt()
+            return
         try:
             tb_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
             log(f"[erro-nao-tratado] {tb_text.strip()}")
@@ -69,10 +74,25 @@ def main():
         if not instance_guard.try_acquire():
             return 0
 
+    prev_sigint = None
     try:
         paths = Paths()
         log_module.setup(paths.log)
-        _install_excepthook()
+        quit_ref = [getattr(app, "quit", lambda: None)]
+        stopping = [False]
+
+        def _graceful_interrupt(*_args):
+            if stopping[0]:
+                return
+            stopping[0] = True
+            log("[pawmind] encerrando com segurança (Ctrl+C)...")
+            QTimer.singleShot(0, quit_ref[0])
+
+        _install_excepthook(on_interrupt=_graceful_interrupt)
+        try:
+            prev_sigint = signal.signal(signal.SIGINT, _graceful_interrupt)
+        except (ValueError, OSError):
+            prev_sigint = None
         app.setWindowIcon(_app_window_icon(paths))
 
         store = SettingsStore(paths)
@@ -102,14 +122,27 @@ def main():
                 set_autostart(True)
 
         pet_app = PawMindApp(store, paths)
-        if instance_guard is not None:
+        if pet_app is not None and hasattr(pet_app, "quit"):
+            quit_ref[0] = pet_app.quit
+        if instance_guard is not None and pet_app is not None:
             instance_guard.set_activate_callback(pet_app.bring_to_front)
-        if args.screensaver:
+        if args.screensaver and pet_app is not None:
             QTimer.singleShot(150, pet_app.open_standby)
-        if args.sair_em > 0:
+        if args.sair_em > 0 and pet_app is not None:
             QTimer.singleShot(int(args.sair_em * 1000), pet_app.quit)
-        return app.exec()
+        try:
+            return app.exec()
+        except KeyboardInterrupt:
+            if not stopping[0]:
+                stopping[0] = True
+                quit_ref[0]()
+            return 0
     finally:
+        if prev_sigint is not None:
+            try:
+                signal.signal(signal.SIGINT, prev_sigint)
+            except (ValueError, OSError):
+                pass
         if instance_guard is not None:
             instance_guard.release()
 

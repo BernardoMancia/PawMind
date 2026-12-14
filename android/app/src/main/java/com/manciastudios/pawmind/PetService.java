@@ -497,6 +497,10 @@ public class PetService extends Service {
     }
 
     private void event(String kind) {
+        if (kind != null && kind.startsWith("extra_toy_play:") && pet != null) {
+            pet.emitParticles("stars", 6);
+            pet.triggerLivingAnim("joy_bounce", 1100L);
+        }
         if (worker != null && !closed) worker.post(() -> {
             if (brain != null) {
                 try {
@@ -1050,41 +1054,32 @@ public class PetService extends Service {
             notebook = take;
             pet.notebook = take;
             pet.invalidate();
-        } else if (take && pet != null) {
-            if ("bubble_wand".equals(item)) {
-                pet.emitParticles("hearts", 8);
-                pet.triggerLivingAnim("joy_bounce", 1600L);
-                SoundEngine.play(this, "pickup");
-            } else if ("yarn_ball".equals(item)) {
-                pet.emitParticles("sparks", 7);
-                pet.triggerLivingAnim("wiggle_excite", 1600L);
-                SoundEngine.play(this, "bounce");
-            } else if ("trampoline".equals(item)) {
-                vy = -340f * getResources().getDisplayMetrics().density;
-                pet.emitParticles("stars", 8);
-                pet.triggerLivingAnim("joy_bounce", 1800L);
-                SoundEngine.play(this, "launch");
-            } else if ("paper_plane".equals(item)) {
-                pet.emitParticles("smoke", 7);
-                pet.triggerLivingAnim("wave_hello", 1500L);
-                SoundEngine.play(this, "launch");
-            } else if ("rubber_duck".equals(item)) {
-                pet.emitParticles("hearts", 6);
-                pet.triggerLivingAnim("wiggle_excite", 1500L);
-                SoundEngine.play(this, "poke");
-            } else if ("disco_ball".equals(item)) {
-                pet.startDance(4200);
-                pet.emitParticles("confetti", 14);
-                SoundEngine.play(this, "dance");
-            } else if ("magic_dice".equals(item)) {
-                int roll = 1 + (int) (Math.random() * 20);
-                pet.emitParticles("stars", roll == 20 ? 14 : 6);
-                SoundEngine.play(this, roll == 20 ? "achievement" : "roulette");
-                world.message("Rolei o d20 mágico: deu " + roll + (roll == 20 ? " — CRÍTICO!" : "!"), false, pos.x, pos.y, () -> {});
-            } else if ("sketchpad".equals(item)) {
-                pet.emitParticles("stars", 7);
-                pet.triggerLivingAnim("celebrate", 1600L);
-                SoundEngine.play(this, "care");
+        } else if (item != null && !item.isEmpty()) {
+            world.setExtraToyVisible(item, take, pos.x + Math.round(70 * getResources().getDisplayMetrics().density), pos.y - Math.round(20 * getResources().getDisplayMetrics().density));
+            if (take && pet != null) {
+                if ("disco_ball".equals(item) || "dj_turntable".equals(item) || "karaoke_mic".equals(item) || "mini_piano".equals(item) || "drum_kit".equals(item)) {
+                    pet.startDance(3800);
+                    pet.emitParticles("confetti", 12);
+                    SoundEngine.play(this, "dance");
+                } else if ("trampoline".equals(item) || "pogo_stick".equals(item) || "skateboard".equals(item)) {
+                    vy = -340f * getResources().getDisplayMetrics().density;
+                    pet.emitParticles("stars", 8);
+                    pet.triggerLivingAnim("joy_bounce", 1800L);
+                    SoundEngine.play(this, "launch");
+                } else if ("magic_dice".equals(item)) {
+                    int roll = 1 + (int) (Math.random() * 20);
+                    pet.emitParticles("stars", roll == 20 ? 14 : 6);
+                    SoundEngine.play(this, roll == 20 ? "achievement" : "roulette");
+                    world.message("Rolei o d20 mágico: deu " + roll + (roll == 20 ? " — CRÍTICO!" : "!"), false, pos.x, pos.y, () -> {});
+                } else if ("plushie".equals(item) || "pizza_box".equals(item) || "prism_lamp".equals(item)) {
+                    pet.emitParticles("hearts", 8);
+                    pet.triggerLivingAnim("purr_glow", 1600L);
+                    SoundEngine.play(this, "care");
+                } else {
+                    pet.emitParticles("stars", 8);
+                    pet.triggerLivingAnim("wiggle_excite", 1600L);
+                    SoundEngine.play(this, "pickup");
+                }
             }
         }
     }
@@ -1101,6 +1096,7 @@ public class PetService extends Service {
         if ("ball".equals(action) && world != null) { world.toggleBall(pos.x, pos.y); event("ball_state:" + (world.ball != null ? "1" : "0")); }
         else if ("backpack_take".equals(action)) { handleBackpackVisual(i.getStringExtra("item"), true); }
         else if ("backpack_stow".equals(action)) { handleBackpackVisual(i.getStringExtra("item"), false); }
+        else if ("backpack_stow_all".equals(action) && world != null) { world.stowAllToys(); }
         else if ("weather_fx".equals(action) && pet != null) {
             pet.weatherFx = i.getStringExtra("mood");
             pet.invalidate();

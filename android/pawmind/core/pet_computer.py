@@ -401,7 +401,7 @@ TERMINAL_HELP = (
     "  /tocar              — compõe e toca melodia chiptune\n"
     "  /relatorio          — gera a Cápsula / Relatório Diário\n"
     "  /mochila            — lista itens na tela e guardados\n"
-    "  /pegar <item>       — pet pega item (bolinha, notebook, laser, musica, petisco, jetpack, novelo, bolhas, aviao, pato, globo, caderno, trampolim, dado)\n"
+    "  /pegar <item>       — pet pega um dos 40 itens (bolinha, skate, frisbee, piano, bateria, drone, foguete, pizza, pelucia, fliperama, ...)\n"
     "  /guardar <item>     — pet guarda item na mochila"
 )
 
@@ -447,6 +447,82 @@ ITEM_ALIASES: dict[str, str] = {
     "dado": "magic_dice",
     "d20": "magic_dice",
     "magic_dice": "magic_dice",
+    "skate": "skateboard",
+    "skateboard": "skateboard",
+    "frisbee": "frisbee",
+    "praia": "beach_ball",
+    "bolapraia": "beach_ball",
+    "beach_ball": "beach_ball",
+    "bumerangue": "boomerang",
+    "boomerang": "boomerang",
+    "pulapula": "pogo_stick",
+    "pogo": "pogo_stick",
+    "pogo_stick": "pogo_stick",
+    "basquete": "basketball",
+    "cesta": "basketball",
+    "basketball": "basketball",
+    "carrinho": "rc_car",
+    "carro": "rc_car",
+    "rc": "rc_car",
+    "rc_car": "rc_car",
+    "joaobobo": "punching_bag",
+    "saco": "punching_bag",
+    "punching_bag": "punching_bag",
+    "piano": "mini_piano",
+    "teclado": "mini_piano",
+    "synth": "mini_piano",
+    "mini_piano": "mini_piano",
+    "bateria": "drum_kit",
+    "tambores": "drum_kit",
+    "drum_kit": "drum_kit",
+    "dj": "dj_turntable",
+    "vitrola": "dj_turntable",
+    "vinil": "dj_turntable",
+    "dj_turntable": "dj_turntable",
+    "confete": "confetti_cannon",
+    "canhao": "confetti_cannon",
+    "confetti_cannon": "confetti_cannon",
+    "karaoke": "karaoke_mic",
+    "microfone": "karaoke_mic",
+    "mic": "karaoke_mic",
+    "karaoke_mic": "karaoke_mic",
+    "magica": "magic_wand",
+    "varinhamagica": "magic_wand",
+    "magic_wand": "magic_wand",
+    "neve": "snow_globe",
+    "globoneve": "snow_globe",
+    "snow_globe": "snow_globe",
+    "lava": "prism_lamp",
+    "lampada": "prism_lamp",
+    "prism_lamp": "prism_lamp",
+    "borboletas": "butterfly_jar",
+    "borboleta": "butterfly_jar",
+    "butterfly_jar": "butterfly_jar",
+    "foguete": "mini_rocket",
+    "foguetinho": "mini_rocket",
+    "mini_rocket": "mini_rocket",
+    "cristal": "crystal_ball",
+    "oraculo": "crystal_ball",
+    "crystal_ball": "crystal_ball",
+    "spinner": "fidget_spinner",
+    "fidget": "fidget_spinner",
+    "fidget_spinner": "fidget_spinner",
+    "ioio": "yo_yo",
+    "yoyo": "yo_yo",
+    "yo_yo": "yo_yo",
+    "drone": "mini_drone",
+    "mini_drone": "mini_drone",
+    "pelucia": "plushie",
+    "ursinho": "plushie",
+    "plushie": "plushie",
+    "pizza": "pizza_box",
+    "caixapizza": "pizza_box",
+    "pizza_box": "pizza_box",
+    "fliperama": "mini_arcade",
+    "arcade": "mini_arcade",
+    "mini_arcade": "mini_arcade",
+    "catavento": "pinwheel",
+    "pinwheel": "pinwheel",
 }
 
 
@@ -502,5 +578,5 @@ def parse_and_run_command(line: str, handlers: dict) -> dict:
         fn = handlers.get("coins")
         if fn:
             return {"ok": True, "app": "studio", "output": fn(arg)}
-        return {"ok": True, "app": "studio", "output": "Todos os 14 brinquedos, 30 acessórios e 7 temas do Notebook já estão 100% liberados na Mochila!"}
+        return {"ok": True, "app": "studio", "output": "Todos os 40 brinquedos e itens, 30 acessórios e 7 temas do Notebook já estão 100% liberados na Mochila!"}
     return {"ok": False, "output": f"Comando desconhecido: {cmd}. Digite /ajuda para ver os comandos."}

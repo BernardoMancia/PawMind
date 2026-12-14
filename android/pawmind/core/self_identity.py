@@ -10,7 +10,15 @@ from ..store import read_json, write_json
 PREFERENCE_DOMAINS: dict[str, tuple[str, ...]] = {
     "music": ("lofi", "chiptune", "synthwave", "ambiente", "animado", "jazz_calmo"),
     "topics": ("tecnologia", "games", "ciencia", "musica", "arte", "filosofia", "economia", "esportes", "memes", "filmes"),
-    "toys": ("ball", "laser", "music_box", "yarn_ball", "bubble_wand", "paper_plane", "rubber_duck", "disco_ball", "sketchpad", "trampoline", "magic_dice", "jetpack"),
+    "toys": (
+        "ball", "laser", "music_box", "yarn_ball", "bubble_wand", "paper_plane",
+        "rubber_duck", "disco_ball", "sketchpad", "trampoline", "magic_dice", "jetpack",
+        "skateboard", "frisbee", "beach_ball", "boomerang", "pogo_stick", "basketball",
+        "rc_car", "punching_bag", "mini_piano", "drum_kit", "dj_turntable", "confetti_cannon",
+        "karaoke_mic", "magic_wand", "snow_globe", "prism_lamp", "butterfly_jar", "mini_rocket",
+        "crystal_ball", "fidget_spinner", "yo_yo", "mini_drone", "plushie", "pizza_box",
+        "mini_arcade", "pinwheel",
+    ),
     "humor": ("sarcasmo", "trocadilho", "filosofia", "caos", "carinho", "absurdo"),
     "vibes": ("foco_silencioso", "festa_neon", "zueira_total", "madrugada_calma", "papo_profundo", "arte_livre"),
 }
@@ -31,7 +39,7 @@ CANONICAL_IDENTITIES: dict[str, dict] = {
         "affinities": {
             "music": {"animado": 0.78, "lofi": 0.66, "synthwave": 0.52},
             "topics": {"games": 0.88, "musica": 0.84, "esportes": 0.76, "memes": 0.72},
-            "toys": {"magic_dice": 0.92, "ball": 0.74, "music_box": 0.68},
+            "toys": {"magic_dice": 0.94, "pizza_box": 0.96, "beach_ball": 0.84, "mini_arcade": 0.86, "ball": 0.74, "music_box": 0.68, "skateboard": 0.78},
             "humor": {"carinho": 0.72, "trocadilho": 0.68, "absurdo": 0.62},
             "vibes": {"zueira_total": 0.78, "madrugada_calma": 0.64, "foco_silencioso": -0.35},
             "signature": {
@@ -55,7 +63,7 @@ CANONICAL_IDENTITIES: dict[str, dict] = {
         "affinities": {
             "music": {"synthwave": 0.96, "chiptune": 0.88, "animado": 0.82},
             "topics": {"musica": 0.95, "arte": 0.84, "tecnologia": 0.72, "games": 0.68},
-            "toys": {"music_box": 0.94, "disco_ball": 0.90, "sketchpad": 0.68},
+            "toys": {"dj_turntable": 0.96, "mini_piano": 0.94, "drum_kit": 0.90, "music_box": 0.94, "disco_ball": 0.92, "karaoke_mic": 0.88, "prism_lamp": 0.80, "sketchpad": 0.68},
             "humor": {"caos": 0.68, "absurdo": 0.62, "trocadilho": 0.56},
             "vibes": {"festa_neon": 0.95, "arte_livre": 0.82, "foco_silencioso": -0.58},
             "signature": {
@@ -75,7 +83,7 @@ CANONICAL_IDENTITIES: dict[str, dict] = {
         "affinities": {
             "music": {"animado": 0.88, "chiptune": 0.72, "lofi": 0.54},
             "topics": {"games": 0.74, "memes": 0.82, "esportes": 0.76, "filmes": 0.62},
-            "toys": {"ball": 0.96, "rubber_duck": 0.88, "trampoline": 0.86, "laser": 0.82},
+            "toys": {"ball": 0.96, "frisbee": 0.94, "rubber_duck": 0.88, "trampoline": 0.88, "plushie": 0.86, "rc_car": 0.84, "pogo_stick": 0.82, "laser": 0.82},
             "humor": {"carinho": 0.92, "trocadilho": 0.72, "sarcasmo": -0.64},
             "vibes": {"zueira_total": 0.84, "festa_neon": 0.74, "foco_silencioso": -0.62},
             "signature": {
@@ -94,7 +102,7 @@ CANONICAL_IDENTITIES: dict[str, dict] = {
         "affinities": {
             "music": {"jazz_calmo": 0.84, "lofi": 0.86, "ambiente": 0.72},
             "topics": {"arte": 0.92, "tecnologia": 0.88, "ciencia": 0.76, "filosofia": 0.62},
-            "toys": {"sketchpad": 0.94, "paper_plane": 0.76, "music_box": 0.68},
+            "toys": {"sketchpad": 0.95, "mini_drone": 0.92, "fidget_spinner": 0.84, "paper_plane": 0.80, "snow_globe": 0.82, "pinwheel": 0.78, "mini_rocket": 0.80, "music_box": 0.68},
             "humor": {"trocadilho": 0.74, "filosofia": 0.66, "caos": -0.58},
             "vibes": {"arte_livre": 0.90, "foco_silencioso": 0.82, "papo_profundo": 0.74},
             "signature": {
@@ -113,7 +121,7 @@ CANONICAL_IDENTITIES: dict[str, dict] = {
         "affinities": {
             "music": {"animado": 0.82, "lofi": 0.76, "ambiente": 0.66},
             "topics": {"memes": 0.86, "filmes": 0.78, "arte": 0.76, "games": 0.74},
-            "toys": {"bubble_wand": 0.94, "paper_plane": 0.88, "ball": 0.82, "yarn_ball": 0.76},
+            "toys": {"bubble_wand": 0.95, "butterfly_jar": 0.94, "plushie": 0.92, "magic_wand": 0.90, "beach_ball": 0.86, "crystal_ball": 0.82, "paper_plane": 0.88, "ball": 0.82, "yarn_ball": 0.78},
             "humor": {"carinho": 0.94, "absurdo": 0.76, "trocadilho": 0.70, "sarcasmo": -0.66},
             "vibes": {"zueira_total": 0.78, "arte_livre": 0.76, "madrugada_calma": 0.68},
             "signature": {

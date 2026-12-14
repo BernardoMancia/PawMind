@@ -2,6 +2,7 @@ from ..log import log
 import time
 from PySide6.QtWidgets import QInputDialog, QMenu
 from ..core.autonomy import AUTONOMY_LABELS, AUTONOMY_LEVELS, normalize_autonomy_level
+from ..core.inventory import ITEM_CATALOG, TOY_CATEGORY_LABELS
 from ..body.pet import cursor_pos
 from ..ui.icons import vector_icon
 from ..ajustes import (
@@ -61,12 +62,17 @@ class InteracaoMixin:
         if hasattr(self, "jetpack") and (self.jetpack.flying or self.jetpack.landing):
             self.jetpack.stop(now, self.pet.body, cooldown=2.0)
             self.pet.jetpack_thrust = 0.0
+            self.pet.jetpack_boost = 0.0
+            self.pet.jetpack_flare = False
         if hasattr(self, "hide_ctl") and self.hide_ctl.hidden:
             self.hide_ctl.exit_hide(now, int(self.pet.winId()), self.pet.body, hop=False)
-        if self.mesa.sentado:
+        if self.mesa.sentado or self.mesa.approaching:
             self.mesa.levantar(now, cooldown_s=45.0)
             self.pet_state.at_desk = False
+            self.pet_state.going_to_desk = False
             self.pet_state.desk_top = None
+            if hasattr(self, "pet_computer_svc"):
+                self.pet_computer_svc.cancel_pending_actions()
         self.sad.grievance = max(0.0, self.sad.grievance - 0.1)
         self.conditioning.outcome(now)
         self.senses.set_dragging(True)
@@ -94,6 +100,11 @@ class InteracaoMixin:
 
     def arrancar_notebook(self, now):
         self.mesa.levantar_arrancado(now)
+        self.pet_state.at_desk = False
+        self.pet_state.going_to_desk = False
+        self.pet_state.desk_top = None
+        if hasattr(self, "pet_computer_svc"):
+            self.pet_computer_svc.cancel_pending_actions()
         self.senses.dismissed()
         alvo = self.sad_ctl if self.reacao_notebook == "triste" else self.protest_ctl
         alvo.provoke(INSATISFACAO_NOTEBOOK)
@@ -134,12 +145,41 @@ class InteracaoMixin:
         add(sub_play, f"Nova Brincadeira de {self.nome} (100+)", lambda: self.start_character_play(), True, "chat")
         add(sub_play, "Criar Enquete / Desafio na Tela!", lambda: self.show_interactive_card(), True, "chat")
         sub_play.addSeparator()
+        sub_toys = sub_play.addMenu(ic("backpack"), f"Brinquedos Rápidos ({len(ITEM_CATALOG)} livres)")
+        add(sub_toys, "🎲 Pegar Brinquedo Aleatório", lambda: self.inventory_ctl.request_take_random(auto=False, announce=True), True, "sparkles")
+        add(sub_toys, "▶ Mandar Pet Brincar Agora", lambda: self.inventory_ctl.request_play_now(announce=True), True, "fun")
+        add(sub_toys, "🎒 Guardar Todos os Brinquedos", lambda: self.inventory_ctl.request_stow_all(auto=False, announce=True), True, "backpack")
+        sub_toys.addSeparator()
+        for cat_key, cat_lbl in TOY_CATEGORY_LABELS.items():
+            if cat_key in ("todos", "essencial"):
+                continue
+            cat_items = [(iid, m) for iid, m in ITEM_CATALOG.items() if m.get("categoria") == cat_key]
+            if not cat_items:
+                continue
+            sub_cat = sub_toys.addMenu(ic("fun"), f"{cat_lbl} ({len(cat_items)})")
+            for iid, meta in cat_items:
+                is_out = self.inventory.is_out(iid)
+                mark = "✓ " if is_out else ""
+                act_fn = (
+                    (lambda _=False, k=iid: self.inventory_ctl.request_stow(k, auto=False, walk_first=True, announce=True))
+                    if is_out
+                    else (lambda _=False, k=iid: self.inventory_ctl.request_take(k, auto=False, announce=True))
+                )
+                add(sub_cat, f"{mark}{meta['nome']}", act_fn, True, meta.get("icone", "ball"))
         add(sub_play, "Jogar bolinha perto dele", self.menu_place_ball, perms["bolinha"], "ball")
         add(sub_play, "Guardar bolinha", self.menu_store_ball, perms["bolinha"] and not self.ball_stored, "ball")
         add(sub_play, "Cutucar", self.menu_poke, perms["cutucar"], "poke")
+        sub_jp = sub_play.addMenu(ic("jetpack"), "Jetpack Voador 🚀")
         jp_lbl = "✓ Tirar Jetpack Voador" if self.has_jetpack() else "Equipar Jetpack Voador"
-        add(sub_play, jp_lbl, lambda: self.toggle_jetpack(launch=True), True, "jetpack")
-        add(sub_play, "Voar com Jetpack Agora!", lambda: self.trigger_jetpack_flight(auto_equip=True), True, "jetpack")
+        add(sub_jp, jp_lbl, lambda: self.toggle_jetpack(launch=True), True, "jetpack")
+        fly_lbl = "⚡ Acionar Turbo Afterburner!" if self.jetpack.flying else "🚀 Decolar Agora (Livre)!"
+        add(sub_jp, fly_lbl, lambda: self.trigger_jetpack_flight(auto_equip=True), True, "jetpack")
+        sub_jp.addSeparator()
+        add(sub_jp, "🌀 Loop 360° Aéreo", lambda: self.trigger_jetpack_flight(auto_equip=True, preferred_mode="aerial_loop"), True, "jetpack")
+        add(sub_jp, "∞ Dança em Oito no Céu", lambda: self.trigger_jetpack_flight(auto_equip=True, preferred_mode="figure_eight"), True, "jetpack")
+        add(sub_jp, "⚡ Rasante Turbo (Afterburner)", lambda: self.trigger_jetpack_flight(auto_equip=True, preferred_mode="turbo_swoop"), True, "jetpack")
+        add(sub_jp, "🖱 Escolta Aérea (Seguir Mouse)", lambda: self.trigger_jetpack_flight(auto_equip=True, preferred_mode="cursor_escort"), True, "cursor")
+        add(sub_jp, "👀 Pairar Curioso no Ar", lambda: self.trigger_jetpack_flight(auto_equip=True, preferred_mode="hover_inspect"), True, "vision")
         sub_play.addSeparator()
         add(sub_play, "Comemorar (Backflip 360°)", lambda: self.trigger_living_anim("celebrate", 1.6), True, "fun")
         add(sub_play, "Acenar Oi", lambda: self.trigger_living_anim("wave_hello", 2.0), True, "caress")
@@ -161,7 +201,7 @@ class InteracaoMixin:
             mark = "✓ " if cur_lvl == lvl else ""
             add(sub_auto, f"{mark}{AUTONOMY_LABELS[lvl]}", lambda _=False, lv=lvl: self.set_autonomy_level(lv), True)
         sub_auto.addSeparator()
-        if self.mesa.sentado:
+        if self.mesa.sentado or self.mesa.approaching:
             add(sub_auto, "Sair do notebook (Levantar)", self.menu_levantar_notebook, True, "speed")
         else:
             add(sub_auto, "Pedir para trabalhar", self.menu_pedir_trabalho, True, "work")
@@ -291,17 +331,28 @@ class InteracaoMixin:
         if hasattr(self, "inventory"):
             self.inventory.set_out("notebook", not self.mesa.escondido, auto=False)
         self.pet_state.at_desk = self.mesa.sentado
+        self.pet_state.going_to_desk = self.mesa.approaching
         if not self.mesa.sentado:
             self.pet_state.desk_top = None
+        if self.mesa.escondido and hasattr(self, "pet_computer_svc"):
+            self.pet_computer_svc.cancel_pending_actions()
 
     def menu_pedir_trabalho(self):
-        self.mesa.pedir(time.monotonic())
+        now = time.monotonic()
+        if self.mesa.escondido:
+            self.menu_alternar_notebook()
+        self.mesa.pedir(now)
+        self.mesa.request_approach(now, body=self.pet.body, required=True)
+        self.pet_state.going_to_desk = self.mesa.approaching
 
     def menu_levantar_notebook(self, cooldown_s: float = 60.0):
         now = time.monotonic()
         estava = self.mesa.levantar(now, cooldown_s=cooldown_s)
         self.pet_state.at_desk = False
+        self.pet_state.going_to_desk = False
         self.pet_state.desk_top = None
+        if hasattr(self, "pet_computer_svc"):
+            self.pet_computer_svc.cancel_pending_actions()
         if estava:
             self.pet.body.jump(-140.0 if self.pet.body.x > self.current_screen_bounds()[0] + 200 else 140.0, -280.0)
             self.behavior.next_roam = now + 0.4

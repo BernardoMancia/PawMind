@@ -390,6 +390,9 @@ class PetVoiceEngine:
         self.last_text = ""
         self.history: deque[dict] = deque(maxlen=30)
         self._queue: queue.Queue = queue.Queue(maxsize=8)
+        self._state_lock = threading.Lock()
+        self._queued_items = 0
+        self._worker_active = False
         self._stop_ev = threading.Event()
         self._interrupt_ev = threading.Event()
         self._thread: threading.Thread | None = None
@@ -406,15 +409,28 @@ class PetVoiceEngine:
     def stop(self):
         self._stop_ev.set()
         self._interrupt_ev.set()
-        try:
-            self._queue.put_nowait(None)
-        except Exception:
-            pass
         t = self._thread
         if t is not None and t.is_alive():
+            try:
+                self._queue.put_nowait(None)
+            except Exception:
+                pass
             t.join(timeout=2.0)
         self._thread = None
+        with self._state_lock:
+            while not self._queue.empty():
+                try:
+                    self._queue.get_nowait()
+                except queue.Empty:
+                    break
+            self._worker_active = False
+            self._queued_items = 0
         self.volume_guard.emergency_restore()
+
+    @property
+    def is_busy(self) -> bool:
+        with self._state_lock:
+            return bool(self.speaking or self._worker_active or self._queued_items > 0 or not self._queue.empty())
 
     def configure(
         self,
@@ -502,13 +518,17 @@ class PetVoiceEngine:
         self.start()
         if priority:
             self._interrupt_ev.set()
-            while not self._queue.empty():
-                try:
-                    self._queue.get_nowait()
-                except queue.Empty:
-                    break
+            with self._state_lock:
+                while not self._queue.empty():
+                    try:
+                        self._queue.get_nowait()
+                    except queue.Empty:
+                        break
+                self._queued_items = 0
         try:
-            self._queue.put_nowait((clean, str(emotion or "observando"), str(delivery or "normal")))
+            with self._state_lock:
+                self._queue.put_nowait((clean, str(emotion or "observando"), str(delivery or "normal")))
+                self._queued_items += 1
             return True
         except queue.Full:
             return False
@@ -629,10 +649,16 @@ class PetVoiceEngine:
             if item is None:
                 break
             text, emotion, delivery = item
+            with self._state_lock:
+                self._worker_active = True
             try:
                 self.speak_blocking(text, emotion=emotion, delivery=delivery)
             except Exception:
                 pass
+            finally:
+                with self._state_lock:
+                    self._worker_active = False
+                    self._queued_items = max(0, self._queued_items - 1)
 
     def status(self) -> dict:
         snap = self._audio_snapshot_fn() if callable(self._audio_snapshot_fn) else None

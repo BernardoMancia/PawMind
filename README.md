@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versão-1.5.0-38bdf8?style=for-the-badge" alt="Versão 1.5.0" />
+  <img src="https://img.shields.io/badge/Versão-1.6.2-38bdf8?style=for-the-badge" alt="Versão 1.6.2" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Android-22c55e?style=for-the-badge" alt="Windows e Android" />
   <img src="https://img.shields.io/badge/Visual-Corpo%20Inteiro%20Furry%20Animado-f472b6?style=for-the-badge" alt="Corpo Inteiro Furry Animado" />
   <img src="https://img.shields.io/badge/Privacidade-Zero%20Memória%20no%20Git-a855f7?style=for-the-badge" alt="Zero Memória no Git" />
@@ -34,7 +34,7 @@
 
 ---
 
-## 📸 Screenshots Reais (PawMind v1.5.0 em Execução)
+## 📸 Screenshots Reais (PawMind v1.6.2 em Execução)
 
 ### 1. Mascote Furry de Corpo Inteiro na Área de Trabalho (Assistente + Jetpack)
 <p align="center">
@@ -91,8 +91,8 @@
 - **200+ Memes, 100 Imagens & 100+ Brincadeiras Exclusivas por Personagem + Criação Ilimitada:**
   - Cada um dos 5 mascotes (**Palacio**, **Lupy**, **Dokkie**, **Delphy** e **Luke**) já nasce com **206 memes autorais exclusivos** (`1.030` no total), **100 imagens `.webp` temáticas** (`500` no total no PC e Android) e **105 brincadeiras interativas** (`525` no total: charadas, *Você Prefere*, desafios na tela, mini-RPGs, verdade ou desafio, quizzes, debates, caça ao tesouro e **Brincadeira com Imagens**).
   - Tanto o mascote (autonomamente ou via IA local) quanto você podem **inventar e criar novos memes e novas brincadeiras ilimitadamente**, salvos apenas no seu dispositivo local!
-- **14 Brinquedos Sempre Liberados & Zero Paywall:**
-  - Bolinha, laser, caixinha de música, petisco, novelo, bolhas de sabão, aviãozinho, patinho dev, globo de festa, bloco de desenho, trampolim, dado mágico, notebook PawOS e Jetpack — todos disponíveis desde o início!
+- **40 Brinquedos & Itens Interativos 100% Liberados com IA de Brincadeira Ativa:**
+  - **26 novos brinquedos físicos e animados** somados aos 14 clássicos (`Skate Turbo`, `Frisbee Luminoso`, `Bola de Praia Gigante`, `Bumerangue Curvo`, `Pula-Pula Molas`, `Cesta & Basquete`, `Carrinho Controle Remoto`, `João-Bobo Inflável`, `Mini Teclado Sintetizador`, `Bateria Pocket`, `Pick-up DJ Scratch`, `Canhão de Confete`, `Microfone Karaokê Estelar`, `Varinha Mágica Estelar`, `Globo de Neve Encantado`, `Lâmpada de Lava Neon`, `Pote de Borboletas`, `Foguetinho Espacial`, `Bola de Cristal Oráculo`, `Fidget Spinner Neon`, `Ioiô Luminoso`, `Mini Drone Quadricóptero`, `Pelúcia Abraçável`, `Caixa de Pizza Quentinha`, `Fliperama Mini Retro` e `Cata-Vento Arco-Íris`), todos 100% gratuitos, com **rotação autônoma real** (inclusive quando `observando` ou `entediado`), **IA de brincadeira ativa** (o mascote olha, corre, pula e interage fisicamente com cada brinquedo na tela no PC e no Android), filtro por categoria, busca rápida, botão **Brinquedo Aleatório** e **Guardar Todos**!
 
 ---
 
@@ -125,7 +125,7 @@ pawmind/
 ├── tools/                       # Scripts de sincronização, auditoria, screenshots, build EXE e ZIP portátil
 ├── docs/                        # Banner, elenco e screenshots reais do app em funcionamento
 ├── shared-core.txt              # Manifesto dos 47 módulos compartilhados PC <-> Android
-├── VERSION                      # Versão oficial (1.5.0)
+├── VERSION                      # Versão oficial (1.6.2)
 ├── CHANGELOG.md                 # Histórico de versões
 ├── PRIVACIDADE.md               # Política de privacidade local
 ├── NOTICE.md                    # Créditos e histórico de licenciamento GPL-3.0
@@ -137,7 +137,7 @@ pawmind/
 ## 🚀 Como Instalar e Executar
 
 ### Opção 1 — Pacote Portátil para Windows (Recomendado / Compatível com Smart App Control)
-1. Baixe `PawMind_v1.5.0_Portatil.zip` na aba **Releases**.
+1. Baixe `PawMind_v1.6.2_Portatil.zip` na aba **Releases**.
 2. Extraia em qualquer pasta e clique em:
    - **`Iniciar_PawMind.bat`** (salva suas memórias em `%LOCALAPPDATA%\PawMind`), ou
    - **`Iniciar_PawMind_Portatil.bat`** (modo 100% portátil: salva tudo em `dados_locais/` ao lado do app), ou

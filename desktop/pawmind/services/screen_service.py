@@ -163,23 +163,38 @@ class ScreenService:
             nx, ny = clamp_point_to_screen(thing.x, thing.y, hw, hh, rect)
             if abs(nx - thing.x) > 0.5 or abs(ny - thing.y) > 0.5:
                 thing.place(nx, ny)
-        for toy_name in (
-            "laser_toy",
-            "music_box_toy",
-            "treat_toy",
-            "yarn_ball_toy",
-            "bubble_wand_toy",
-            "paper_plane_toy",
-            "rubber_duck_toy",
-            "disco_ball_toy",
-            "sketchpad_toy",
-            "trampoline_toy",
-            "magic_dice_toy",
-        ):
-            toy = getattr(self.app, toy_name, None)
+        toy_list = []
+        tw = getattr(self.app, "toy_widgets", None)
+        if isinstance(tw, dict):
+            toy_list.extend(tw.values())
+        else:
+            for toy_name in (
+                "laser_toy",
+                "music_box_toy",
+                "treat_toy",
+                "yarn_ball_toy",
+                "bubble_wand_toy",
+                "paper_plane_toy",
+                "rubber_duck_toy",
+                "disco_ball_toy",
+                "sketchpad_toy",
+                "trampoline_toy",
+                "magic_dice_toy",
+            ):
+                t_w = getattr(self.app, toy_name, None)
+                if t_w is not None:
+                    toy_list.append(t_w)
+        for toy in toy_list:
             if toy is not None and toy.isVisible():
-                tx = float(getattr(toy, "cx", toy.x() + toy.width() / 2.0))
-                ty = float(getattr(toy, "cy", toy.y() + toy.height() / 2.0))
+                if hasattr(toy, "anchor_xy"):
+                    tx, ty = toy.anchor_xy()
+                elif hasattr(toy, "body"):
+                    tx, ty = float(toy.body.x), float(toy.body.y)
+                elif hasattr(toy, "x_pos") and hasattr(toy, "y_pos"):
+                    tx, ty = float(toy.x_pos), float(toy.y_pos)
+                else:
+                    tx = float(getattr(toy, "cx", toy.x() + toy.width() / 2.0))
+                    ty = float(getattr(toy, "cy", toy.y() + toy.height() / 2.0))
                 if not any(screen_contains_point(tx, ty, r) for r in sc):
                     nx, ny = clamp_point_to_screen(tx, ty, toy.width() / 2.0 + 8.0, toy.height() / 2.0 + 8.0, primary)
                     if hasattr(toy, "move_to"):

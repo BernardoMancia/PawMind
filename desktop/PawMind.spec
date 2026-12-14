@@ -76,6 +76,7 @@ a = Analysis(
         "pawmind.world.interactive_card",
         "pawmind.world.meme_card",
         "pawmind.world.toys_extra",
+        "pawmind.world.toys_pack",
         *winrt_hidden,
     ],
     hookspath=[],

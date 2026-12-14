@@ -42,8 +42,10 @@ class PetPreviewWidget(QWidget):
             pet_id=self.pet_id,
             hd_art=self.hd_art,
             art_dir=self.art_dir,
-            jetpack_thrust=(0.35 if has_jp else 0.0),
+            jetpack_thrust=(0.45 if has_jp else 0.0),
             jetpack_phase=0.4,
+            jetpack_boost=(0.30 if has_jp else 0.0),
+            jetpack_fuel=1.0,
         )
         p.end()
 

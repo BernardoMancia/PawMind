@@ -47,7 +47,7 @@ def test_inventory_defaults_and_autonomy(tmp_path: Path):
     assert inv.is_owned("laser")
     assert inv.is_owned("music_box")
     assert inv.is_owned("treat")
-    assert len(ITEM_CATALOG) == 14
+    assert len(ITEM_CATALOG) == 40
 
     rng = random.Random(42)
     act = inv.decide_action(100.0, ball_idle_s=95.0, emotion="observando", rng=rng)

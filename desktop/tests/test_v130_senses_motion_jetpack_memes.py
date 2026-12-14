@@ -17,7 +17,7 @@ from pawmind.core.browser_curiosity import (
     is_game_running,
 )
 from pawmind.core.character_memes import BUILTIN_CHARACTER_IDS
-from pawmind.core.inventory import JETPACK_STOW_IDLE_S, PetInventory
+from pawmind.core.inventory import ALL_PLAYABLE_TOY_IDS, JETPACK_STOW_IDLE_S, MUSIC_CLASH_TOYS, PetInventory
 from pawmind.core.jetpack import JetpackFlight
 from pawmind.core.physics import Body
 
@@ -135,8 +135,9 @@ def test_inventory_blocks_and_stows_music_box_when_external_music_plays():
     assert act_stow is not None and act_stow["action"] == "stow" and act_stow["item"] == "music_box"
 
     inv.set_out("music_box", False)
-    for item_id in ("ball", "yarn_ball", "bubble_wand", "paper_plane", "rubber_duck", "disco_ball", "sketchpad", "trampoline", "magic_dice", "notebook", "laser"):
-        inv.set_out(item_id, True)
+    for item_id in ALL_PLAYABLE_TOY_IDS:
+        if item_id not in MUSIC_CLASH_TOYS:
+            inv.set_out(item_id, True)
     act_none = inv.decide_action(
         200.0,
         emotion="empolgado",
@@ -148,7 +149,7 @@ def test_inventory_blocks_and_stows_music_box_when_external_music_plays():
         autonomy_level="full",
         rng=_FixedRng(),
     )
-    assert act_none is None or act_none["item"] != "music_box"
+    assert act_none is None or act_none["item"] not in MUSIC_CLASH_TOYS
 
 
 def test_browser_curiosity_safe_urls_and_strict_game_guard():

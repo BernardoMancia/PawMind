@@ -130,30 +130,35 @@ class SessaoMixin:
             self.interactive_card.hide()
         if not visible and hasattr(self, "meme_card"):
             self.meme_card.hide()
-        toy_map = (
-            ("laser", "laser_toy"),
-            ("music_box", "music_box_toy"),
-            ("treat", "treat_toy"),
-            ("yarn_ball", "yarn_ball_toy"),
-            ("bubble_wand", "bubble_wand_toy"),
-            ("paper_plane", "paper_plane_toy"),
-            ("rubber_duck", "rubber_duck_toy"),
-            ("disco_ball", "disco_ball_toy"),
-            ("sketchpad", "sketchpad_toy"),
-            ("trampoline", "trampoline_toy"),
-            ("magic_dice", "magic_dice_toy"),
-        )
+        tw = getattr(self, "toy_widgets", None)
+        if isinstance(tw, dict):
+            toy_pairs = list(tw.items())
+        else:
+            toy_pairs = [
+                (tid, getattr(self, attr, None))
+                for tid, attr in (
+                    ("laser", "laser_toy"),
+                    ("music_box", "music_box_toy"),
+                    ("treat", "treat_toy"),
+                    ("yarn_ball", "yarn_ball_toy"),
+                    ("bubble_wand", "bubble_wand_toy"),
+                    ("paper_plane", "paper_plane_toy"),
+                    ("rubber_duck", "rubber_duck_toy"),
+                    ("disco_ball", "disco_ball_toy"),
+                    ("sketchpad", "sketchpad_toy"),
+                    ("trampoline", "trampoline_toy"),
+                    ("magic_dice", "magic_dice_toy"),
+                )
+            ]
         if not visible:
-            for _tid, attr in toy_map:
-                w = getattr(self, attr, None)
+            for _tid, w in toy_pairs:
                 if w is not None:
                     w.hide()
         else:
             if hasattr(self, "inventory"):
-                for tid, attr in toy_map:
+                for tid, w in toy_pairs:
                     if tid == "treat":
                         continue
-                    w = getattr(self, attr, None)
                     if w is not None and self.inventory.is_out(tid):
                         w.show()
         self.tray.set_state(self.paused, self.hidden, self.perms["modo_teste"])
@@ -225,6 +230,8 @@ class SessaoMixin:
         if hasattr(self, "jetpack") and (self.jetpack.flying or self.jetpack.landing):
             self.jetpack.stop(time.monotonic(), self.pet.body, cooldown=2.0)
             self.pet.jetpack_thrust = 0.0
+            self.pet.jetpack_boost = 0.0
+            self.pet.jetpack_flare = False
         if hasattr(self, "hide_ctl") and self.hide_ctl.hidden:
             self.hide_ctl.exit_hide(time.monotonic(), int(self.pet.winId()), self.pet.body, hop=False)
         self.pet.cancel_interaction()
@@ -358,6 +365,14 @@ class SessaoMixin:
                         w.close()
                     except Exception:
                         pass
+            tw_close = getattr(self, "toy_widgets", None)
+            if isinstance(tw_close, dict):
+                for w in list(tw_close.values()):
+                    if w is not None:
+                        try:
+                            w.close()
+                        except Exception:
+                            pass
             if hasattr(self, "floats") and hasattr(self.floats, "windows"):
                 for fw in list(self.floats.windows.values()):
                     try:

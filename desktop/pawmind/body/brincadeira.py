@@ -44,8 +44,8 @@ class Play:
         lo, hi = PLAY_EVERY
         self.next_at = now + random.uniform(lo * 0.5, hi * 0.5) if happy else now + random.uniform(lo, hi)
 
-        if emotion in ("feliz", "curioso", "contente") and self.weight("bola") > 0 \
-                and random.random() < 0.7 * self.weight("bola"):
+        if emotion not in ("bravo", "triste", "assustado", "dramatico", "dormindo") and self.weight("bola") > 0 \
+                and random.random() < 0.72 * self.weight("bola"):
             side = 1 if ball.body.x >= body.x else -1
             ball.kick(side * random.uniform(380.0, 620.0), -random.uniform(300.0, 520.0))
             return "kick"

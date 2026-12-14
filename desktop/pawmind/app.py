@@ -120,19 +120,7 @@ from .world.mischief import MischiefEngine
 from .world.sound_engine import SoundEngine
 from .world.speech_bubble import PetSpeechBubble
 from .world.standby_screen import StandbyScreenWindow
-from .world.toys_extra import (
-    BubbleWandWidget,
-    DiscoBallWidget,
-    LaserDotWidget,
-    MagicDiceWidget,
-    MusicBoxWidget,
-    PaperPlaneWidget,
-    RubberDuckWidget,
-    SketchpadWidget,
-    TrampolineWidget,
-    TreatWidget,
-    YarnBallWidget,
-)
+from .world.toys_pack import create_single_toy_widget
 
 MAX_DT = 2.0
 
@@ -544,23 +532,23 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self.mesa = MesaController(self.debugging, self)
         self.mesa.caderno.set_theme(self.shop.notebook_theme)
         self.mesa.caderno.clicked.connect(lambda: self.open_pet_os(self.pet_computer_svc.active_app or "news"))
-        self.laser_toy = LaserDotWidget(left + 200, self.bounds()[3] - 90)
-        self.laser_toy.toggled_off.connect(lambda: self.inventory.set_out("laser", False, auto=False))
-        self.music_box_toy = MusicBoxWidget(left + 280, self.bounds()[3] - 42)
-        self.music_box_toy.clicked.connect(lambda: self.inventory_ctl.play_music_box())
-        self.treat_toy = TreatWidget(left + 220, self.bounds()[3] - 60)
-        self.yarn_ball_toy = YarnBallWidget(left + 250, self.bounds()[3] - 70)
-        self.bubble_wand_toy = BubbleWandWidget(left + 320, self.bounds()[3] - 150)
-        self.bubble_wand_toy.bubble_popped.connect(lambda n: (self.sound.play("pickup"), self.drives.stimulate("play", 0.2 * n), self.record_plus_event("toy_play", detail="Estourou bolhas")))
-        self.paper_plane_toy = PaperPlaneWidget(left + 300, top + 160)
-        self.rubber_duck_toy = RubberDuckWidget(left + 260, self.bounds()[3] - 58)
-        self.rubber_duck_toy.quacked.connect(lambda: (self.sound.play("quack"), self.say("Quack! Eu e o Patinho Dev estamos de olho nesse código!", icon="🦆", duration=3.8, speak_voice=False)))
-        self.disco_ball_toy = DiscoBallWidget(left + 360, top + 95)
-        self.disco_ball_toy.clicked.connect(lambda: (self.pet.start_dance(3.8), self.music_player.play_composed(style="animado", mood="empolgado")))
-        self.sketchpad_toy = SketchpadWidget(left + 340, self.bounds()[3] - 130)
-        self.trampoline_toy = TrampolineWidget(left + 310, self.bounds()[3] - 24)
-        self.magic_dice_toy = MagicDiceWidget(left + 290, self.bounds()[3] - 70)
-        self.magic_dice_toy.rolled.connect(lambda face, txt: self.say(f"Dado Mágico: {txt}", icon="🎲", duration=4.8))
+        self.toy_widgets = {}
+        for legacy_tid in (
+            "laser", "music_box", "treat", "yarn_ball", "bubble_wand",
+            "paper_plane", "rubber_duck", "disco_ball", "sketchpad", "trampoline", "magic_dice",
+        ):
+            self.ensure_toy_widget(legacy_tid)
+        self.laser_toy = self.toy_widgets["laser"]
+        self.music_box_toy = self.toy_widgets["music_box"]
+        self.treat_toy = self.toy_widgets["treat"]
+        self.yarn_ball_toy = self.toy_widgets["yarn_ball"]
+        self.bubble_wand_toy = self.toy_widgets["bubble_wand"]
+        self.paper_plane_toy = self.toy_widgets["paper_plane"]
+        self.rubber_duck_toy = self.toy_widgets["rubber_duck"]
+        self.disco_ball_toy = self.toy_widgets["disco_ball"]
+        self.sketchpad_toy = self.toy_widgets["sketchpad"]
+        self.trampoline_toy = self.toy_widgets["trampoline"]
+        self.magic_dice_toy = self.toy_widgets["magic_dice"]
         self.inventory_ctl = InventoryController(self)
         self.pet_computer_svc = PetComputerService(self)
         self.speech_bubble.action_clicked.connect(self.pet_computer_svc.on_headline_clicked)
@@ -655,6 +643,47 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
     def asleep(self):
         return self.sleep.asleep
 
+
+    def ensure_toy_widget(self, item_id: str):
+        w = self.toy_widgets.get(item_id)
+        if w is not None:
+            return w
+        l, t, _r, b = self.bounds()
+        w = create_single_toy_widget(item_id, l, t, b)
+        if w is None:
+            return None
+        self.toy_widgets[item_id] = w
+        if item_id == "laser":
+            w.toggled_off.connect(lambda: self.inventory.set_out("laser", False, auto=False))
+        elif item_id == "music_box":
+            w.clicked.connect(lambda: self.inventory_ctl.play_music_box())
+        elif item_id == "bubble_wand":
+            w.bubble_popped.connect(lambda n: (self.sound.play("pickup"), self.drives.stimulate("play", 0.2 * n), self.record_plus_event("toy_play", detail="Estourou bolhas")))
+        elif item_id == "rubber_duck":
+            w.quacked.connect(lambda: (self.sound.play("quack"), self.say("Quack! Eu e o Patinho Dev estamos de olho nesse código!", icon="🦆", duration=3.8, speak_voice=False)))
+        elif item_id == "disco_ball":
+            w.clicked.connect(lambda: (self.pet.start_dance(3.8), self.music_player.play_composed(style="animado", mood="empolgado")))
+        elif item_id == "magic_dice":
+            w.rolled.connect(lambda face, txt: self.say(f"Dado Mágico: {txt}", icon="🎲", duration=4.8))
+        elif item_id == "mini_piano":
+            w.note_triggered.connect(lambda notes: (not self.is_external_audio_playing()) and self.sound.play_notes(notes))
+        elif item_id == "drum_kit":
+            w.beat_hit.connect(lambda: ((not self.is_external_audio_playing()) and self.sound.play("drum"), self.pet.emit_particles("notes", 5)))
+        elif item_id == "dj_turntable":
+            w.scratched.connect(lambda: ((not self.is_external_audio_playing()) and self.sound.play("scratch"), self.pet.start_dance(3.2)))
+        elif item_id == "confetti_cannon":
+            w.fired.connect(lambda: (self.sound.play("confetti"), self.pet.emit_particles("confetti", 14)))
+        elif item_id == "crystal_ball":
+            w.prophesied.connect(lambda txt: self.say(f"Oráculo: {txt}", icon="🔮", duration=5.0, speak_voice=False, ambient=True))
+        elif item_id == "basketball":
+            w.scored.connect(lambda pts: (self.sound.play("win"), self.pet.emit_particles("stars", 8), self.record_plus_event("toy_play", detail=f"Cesta {pts} pts")))
+        elif item_id == "plushie":
+            w.hugged.connect(lambda: (self.sound.play("squeak"), self.pet.emit_particles("hearts", 8), self.sad.relieve(0.15)))
+        elif item_id == "pizza_box":
+            w.slice_eaten.connect(lambda: (self.sound.play("care"), self.pet.emit_particles("hearts", 8), self.care.act("snack")))
+        if hasattr(w, "interacted"):
+            w.interacted.connect(lambda tid_arg: (self.inventory_ctl.focus_toy(tid_arg), self.record_plus_event("toy_play", detail=f"Clicou em {tid_arg}")))
+        return w
 
     def _on_async_bubble(self, text: str, icon: str, duration: float, ambient: bool = False):
         self.say(text, icon=icon, duration=duration, ambient=bool(ambient))
@@ -1059,6 +1088,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         if self.asleep:
             return
 
+        desk_busy = bool(self.mesa.approaching or self.pet_computer_svc.is_reading_active(now))
         sp = self.autonomy.decide_spontaneous_action(
             now,
             level=lvl,
@@ -1068,7 +1098,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             treats_stock=self.shop.treats_stock,
             treat_locked=self.inventory.is_locked("treat"),
             asleep=self.asleep,
-            blocked=(self.castigo.dentro or self.fullscreen or self.hide_ctl.hidden),
+            blocked=(self.castigo.dentro or self.fullscreen or self.hide_ctl.hidden or desk_busy),
             at_desk=self.mesa.sentado,
             coins=self.shop.coins,
             receptivity=self.cognitive.attention_receptivity(),
@@ -1096,7 +1126,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 level=lvl,
                 initiative_mode=init_mode,
                 asleep=self.asleep,
-                blocked=(self.castigo.dentro or self.fullscreen or self.hide_ctl.hidden or self.protest.stage >= 2),
+                blocked=(self.castigo.dentro or self.fullscreen or self.hide_ctl.hidden or self.protest.stage >= 2 or desk_busy),
                 focus_active=bool(self.focus_timer.running or getattr(self, "_focus_mode", False)),
                 waiting_user=awaiting,
                 user_busy=bool(self.keyboard_active or self.focus_timer.running),
@@ -1158,10 +1188,10 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         elif sp["kind"] == "browser_curiosity":
             self.trigger_browser_curiosity(force=False)
         elif sp["kind"] == "petos_check":
-            self.pet_computer_svc.run_app_on_notebook(sp["app"])
+            self.pet_computer_svc.run_app_on_notebook(sp["app"], auto=True)
         elif sp["kind"] == "shop_suggestion":
             nt = f", {self.owner_name()}" if self.owner_name() else ""
-            self.say(f"Ei{nt}, temos 14 brinquedos livres na mochila! Bora testar as bolhas ou o globo de festa?", icon="🎒", duration=5.5, ambient=True)
+            self.say(f"Ei{nt}, temos 40 brinquedos e itens livres na mochila! Bora testar o skate, o drone ou o globo de festa?", icon="🎒", duration=5.5, ambient=True)
 
     def _on_tts_speaking_changed(self, active: bool):
         self._tts_speaking = bool(active)
@@ -1690,6 +1720,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             accs.pop("jetpack", None)
             self.jetpack.stop(time.monotonic(), self.pet.body, cooldown=2.0)
             self.pet.jetpack_thrust = 0.0
+            self.pet.jetpack_boost = 0.0
+            self.pet.jetpack_flare = False
         ap["acessorios"] = accs
         self.apply_custom_appearance(ap)
         if hasattr(self, "inventory"):
@@ -1704,7 +1736,11 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             self.say("Guardei o Jetpack por enquanto.", icon="🎒", duration=3.2)
         return want
 
-    def trigger_jetpack_flight(self, auto_equip: bool = True) -> dict | None:
+    def trigger_jetpack_flight(
+        self,
+        auto_equip: bool = True,
+        preferred_mode: str | None = None,
+    ) -> dict | None:
         if self.castigo.dentro:
             return None
         if not self.has_jetpack():
@@ -1712,14 +1748,23 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 return None
             self.toggle_jetpack(True, launch=False, announce=False)
         now = time.monotonic()
+        if self.jetpack.flying and preferred_mode is None:
+            if self.jetpack.trigger_boost(now, duration=1.45):
+                self.pet.jetpack_boost = self.jetpack.boost
+                self.pet.emit_jetpack_exhaust(self.jetpack.thrust, boost=1.0, flare=False)
+                self.sound.play("jetpack_boost")
+                self.say("Afterburner turbo acionado! Segura essa velocidade!", icon="⚡", duration=3.5)
+                return {"action": "boost", "mode": self.jetpack.mode, "fuel": self.jetpack.fuel}
         if self.asleep:
             self.sleep.wake(startled=False)
         if self.hide_ctl.hidden:
             self.hide_ctl.exit_hide(now, int(self.pet.winId()), self.pet.body, hop=False)
-        if self.mesa.sentado:
+        if self.mesa.sentado or self.mesa.approaching:
             self.mesa.levantar_arrancado(now)
             self.pet_state.at_desk = False
+            self.pet_state.going_to_desk = False
             self.pet_state.desk_top = None
+            self.pet_computer_svc.cancel_pending_actions()
         self.pet.clear_drama()
         ev = self.jetpack.trigger_flight(
             now,
@@ -1730,10 +1775,14 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             cursor=cursor_pos(),
             mobility_mode=self.behavior.mobility_mode,
             manual=True,
+            preferred_mode=preferred_mode,
         )
         self.hide_ctl.ensure_front(now, int(self.pet.winId()), force=True)
         self.pet.jetpack_thrust = self.jetpack.thrust
-        self.pet.emit_jetpack_exhaust(self.jetpack.thrust)
+        self.pet.jetpack_boost = self.jetpack.boost
+        self.pet.jetpack_fuel = self.jetpack.fuel
+        self.pet.jetpack_flare = False
+        self.pet.emit_jetpack_exhaust(self.jetpack.thrust, boost=self.jetpack.boost, flare=False)
         self.sound.play("jetpack")
         self.emotion.force("feliz", 3.5, now, PRIORITY["carinho"], reason="Voando animado com o Jetpack")
         self.record_plus_event("jetpack_flight", detail=f"Voo de Jetpack ({ev['mode']})")
@@ -2256,7 +2305,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         awaiting_user = self.is_awaiting_user_response(now)
         self.pet_state.waiting_user = awaiting_user
         self.pet_state.user_busy = bool(self.keyboard_active or self.focus_timer.running)
-        if awaiting_user and (self.jetpack.flying or self.jetpack.landing):
+        self.pet_state.going_to_desk = bool(self.mesa.approaching)
+        if (awaiting_user or self.mesa.approaching) and (self.jetpack.flying or self.jetpack.landing):
             self.jetpack.stop(now, body, cooldown=3.0)
         motores = self._last_motor_activity or self.brain.motor_activity()
         jp_ev = self.jetpack.tick(
@@ -2274,19 +2324,34 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             wander_hz=motores.get("WANDER", 0.0),
             cheer_hz=motores.get("CHEER", 0.0),
             asleep=self.asleep,
-            blocked=(self.castigo.dentro or self.mesa.sentado or self.hide_ctl.hidden or self.fullscreen or awaiting_user),
+            blocked=(self.castigo.dentro or self.mesa.sentado or self.mesa.approaching or self.hide_ctl.hidden or self.fullscreen or awaiting_user),
         )
         self.pet.jetpack_thrust = self.jetpack.thrust
-        if self.jetpack.thrust > 0.12:
-            self.pet.emit_jetpack_exhaust(self.jetpack.thrust)
+        self.pet.jetpack_boost = self.jetpack.boost
+        self.pet.jetpack_fuel = self.jetpack.fuel
+        self.pet.jetpack_flare = bool(self.jetpack._flare_active and self.jetpack.landing)
+        if self.jetpack.thrust > 0.10:
+            self.pet.emit_jetpack_exhaust(
+                self.jetpack.thrust,
+                boost=self.jetpack.boost,
+                flare=self.pet.jetpack_flare,
+            )
         if jp_ev and jp_ev["action"] == "takeoff":
             self.sound.play("jetpack")
             self.record_plus_event("jetpack_flight", detail=f"Voo autônomo ({jp_ev['mode']})")
             self.cognitive.observe_interaction("jetpack_flight", reward=0.5)
             self.say(jp_ev["comment"], icon="🚀", duration=4.2, ambient=True)
+        elif jp_ev and jp_ev["action"] == "flying" and jp_ev.get("boost_triggered"):
+            self.sound.play("jetpack_boost")
         elif jp_ev and jp_ev["action"] == "landed":
-            self.pet.emit_particles("smoke", 5)
-            self.pet.emit_particles("sparks", 4)
+            self.pet.jetpack_flare = False
+            self.pet.jetpack_boost = 0.0
+            self.sound.play("jetpack_land")
+            if hasattr(self.pet, "emit_landing_burst"):
+                self.pet.emit_landing_burst()
+            else:
+                self.pet.emit_particles("smoke", 5)
+                self.pet.emit_particles("sparks", 4)
         if (
             self.has_jetpack()
             and not self.jetpack.flying
@@ -2300,10 +2365,27 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             )
         ):
             self.inventory_ctl.request_stow("jetpack", auto=True, walk_first=False, announce=False)
+        if self.mesa.approaching and not self.hide_ctl.hidden and not body.held and not self.asleep and not self.castigo.dentro:
+            desk_tx, desk_ty = self.mesa.desk_target_xy(body)
+            self.behavior.look_at(desk_tx, desk_ty, now)
+            ap_state = self.mesa.step_approach(dt, now, body, bounds, screens=screens)
+            if ap_state == "arrived":
+                self.pet_state.going_to_desk = False
+                self.pet_state.at_desk = True
+                self.pet_state.sitting = True
+                self.pet_state.desk_top = self.mesa.caderno.y()
+                self.mesa.pin(body, now, dt=dt)
+                self.pet.animate(now)
+                self.pet_computer_svc.on_pet_seated(now)
+            elif ap_state == "cancelled":
+                self.pet_state.going_to_desk = False
+                self.pet_computer_svc.cancel_pending_actions()
         cur_sidx = screen_index_for_point(body.x, body.y, screens)
         want_step_jump = False
         if len(screens) > 1:
-            if self.behavior.travel_target_screen is not None and self.behavior.travel_target_screen != cur_sidx:
+            if self.mesa.approaching:
+                want_step_jump = True
+            elif self.behavior.travel_target_screen is not None and self.behavior.travel_target_screen != cur_sidx:
                 want_step_jump = True
             elif self.behavior.mission is not None:
                 want_step_jump = True
@@ -2311,7 +2393,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 want_step_jump = True
             elif self.pet.is_cursor_chasing(now) and screen_index_for_point(cursor[0], cursor[1], screens) != cur_sidx:
                 want_step_jump = True
-        if not self.hide_ctl.hidden:
+        if not self.hide_ctl.hidden and not self.mesa.sentado:
             body.step(dt, bounds, self.platforms, screens=screens, allow_step_jump=want_step_jump)
         new_sidx = screen_index_for_point(body.x, body.y, screens)
         if new_sidx != self._last_screen_idx:
@@ -2321,7 +2403,16 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             if self.debugging():
                 log(f"[telas] {self.nome} foi para a tela {new_sidx + 1}")
         bounds = screens[new_sidx]
-        if self.pet.is_cursor_chasing(now) and not body.held and not self.asleep and not awaiting_user:
+        if self.mesa.approaching and not body.held and not self.asleep and not self.castigo.dentro:
+            if self.mesa.check_arrival(now, body):
+                self.pet_state.going_to_desk = False
+                self.pet_state.at_desk = True
+                self.pet_state.sitting = True
+                self.pet_state.desk_top = self.mesa.caderno.y()
+                self.mesa.pin(body, now, dt=dt)
+                self.pet.animate(now)
+                self.pet_computer_svc.on_pet_seated(now)
+        if self.pet.is_cursor_chasing(now) and not body.held and not self.asleep and not awaiting_user and not self.mesa.approaching and not self.mesa.sentado:
             if body.grounded and not body.upright():
                 body.jump(0.0, -480.0, -wrap_angle(body.angle) * 2.0)
             else:
@@ -2333,8 +2424,11 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                     body.vx = max(-420.0, min(420.0, body.vx))
                     if dy < -45.0 and body.grounded:
                         body.jump(0.0, -340.0)
-        if not body.held and self.mesa.pin(body, now) == "arrancado":
+        if not body.held and self.mesa.pin(body, now, dt=dt) == "arrancado":
             self.arrancar_notebook(now)
+        if self.mesa.sentado:
+            self.pet_computer_svc.tick_seated(now)
+        self.pet_state.going_to_desk = bool(self.mesa.approaching)
         speed = max(body.pop_impacts(), default=0.0)
         if speed >= HARD_IMPACT and now - self.last_impact >= IMPACT_COOLDOWN:
             self.last_impact = now
@@ -2344,6 +2438,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             if speed >= DIZZY_IMPACT:
                 self.pet_state.dizzy_until = now + DIZZY_SECONDS
         self.behavior.canto = motores["CANTO"] >= LIMIAR_CANTO_HZ
+        self.pet_state.playing_toy = self.inventory_ctl.is_actively_playing(now)
         if not self.hide_ctl.hidden:
             self.behavior.tick(dt, now, cursor, bounds, self.prof, self.platforms, screens=screens)
         if self.behavior.pending_portal_target is not None:
@@ -2364,7 +2459,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             hide_motor_hz=motores.get("HIDE_BEHIND", 0.0),
             allow_hide=bool(self.perms.get("esconder_janelas", False)),
             asleep=self.asleep,
-            blocked=(self.castigo.dentro or self.mesa.sentado or self.fullscreen),
+            blocked=(self.castigo.dentro or self.mesa.sentado or self.mesa.approaching or self.fullscreen),
             flying=(self.jetpack.flying or self.jetpack.landing),
             idle_seconds=self.idle_seconds,
             dt=dt,
@@ -2391,7 +2486,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 fullscreen=self.fullscreen,
                 gaming=(self.activity == "GAMING"),
                 asleep=self.asleep,
-                blocked=(self.castigo.dentro or self.mesa.sentado or awaiting_user),
+                blocked=(self.castigo.dentro or self.mesa.sentado or self.mesa.approaching or awaiting_user),
             )
             if cp_ev:
                 self._sensory_pulses["CURSOR_PLAY"] = max(self._sensory_pulses["CURSOR_PLAY"], cp_ev["sensory"])
@@ -2491,12 +2586,15 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             or self.laser_toy.isVisible()
             or self.treat_toy.isVisible()
             or self.inventory_ctl.mission is not None
+            or self.inventory_ctl.is_actively_playing(now)
+            or self.mesa.approaching
         )
         mid_motion = (
             bool(getattr(self.pet, "speaking", False))
             or float(self._audio_state.get("groove", 0.0)) >= 0.12
             or now < getattr(self.pet, "_anim_until", 0.0)
             or bool(getattr(self.pet, "_particles", None))
+            or self.inventory_ctl.has_visible_animated_toy()
         )
         if not self.pet.isVisible() or self.paused or self.fullscreen:
             want_ms = 220
@@ -2514,9 +2612,17 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
     def _atualizar_mesa(self, now):
         rates = self.brain.pool_rates()
         motores = self.brain.motor_activity()
-        pode_sentar = (not self.asleep and self.pet.body.grounded and not self.pet.body.held
-                       and not self.behavior.mission and not self.in_flight
-                       and not self.castigo.dentro and self.castigo.fuga is None)
+        pode_sentar = (
+            not self.asleep
+            and self.pet.body.grounded
+            and not self.pet.body.held
+            and not self.behavior.mission
+            and not self.in_flight
+            and not self.castigo.dentro
+            and self.castigo.fuga is None
+        )
+        reading_active = self.pet_computer_svc.is_reading_active(now)
+        near_desk = self.mesa.is_near_desk(self.pet.body)
         mudanca = self.mesa.tick(
             now,
             rates,
@@ -2524,10 +2630,18 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             pode_sentar,
             self.behavior.play,
             focus_active=bool(self.focus_timer.running),
+            near_desk=near_desk,
+            body=self.pet.body,
+            reading_active=reading_active,
         )
+        self.pet_state.going_to_desk = bool(self.mesa.approaching)
         self.pet_state.at_desk = self.mesa.sentado
         self.pet_state.desk_top = self.mesa.caderno.y() if self.mesa.sentado else None
-        if mudanca == (True, False):
+        if mudanca == (False, True):
+            self.pet_state.sitting = True
+            self.mesa.pin(self.pet.body, now, dt=0.016)
+            self.pet_computer_svc.on_pet_seated(now)
+        elif mudanca == (True, False):
             self.pet.body.jump(-120.0 if self.pet.body.x > self.current_screen_bounds()[0] + 220 else 120.0, -240.0)
             self.behavior.next_roam = min(self.behavior.next_roam, now + 0.4)
         self.behavior.play_pull = pull(rates)
@@ -2659,6 +2773,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
     def bring_desktop_meme(self, force: bool = True) -> bool:
         if self.castigo.dentro or self.asleep or (self.fullscreen and not self.perms.get("tela_cheia")):
             return False
+        if not force and (self.mesa.approaching or self.pet_computer_svc.is_reading_active(time.monotonic())):
+            return False
         if not force and (not self.perms.get("memes", True) or len(self.mischief.things) >= self.prof["max_objects"]):
             return False
         if self.behavior.mission is not None and not force:
@@ -2677,6 +2793,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
 
     def paste_desktop_postit(self, force: bool = True) -> bool:
         if self.castigo.dentro or self.asleep or (self.fullscreen and not self.perms.get("tela_cheia")):
+            return False
+        if not force and (self.mesa.approaching or self.pet_computer_svc.is_reading_active(time.monotonic())):
             return False
         if not force and (not self.perms.get("bilhetes", True) or len(self.mischief.things) >= self.prof["max_objects"]):
             return False

@@ -107,6 +107,10 @@ class PetWindow(QWidget):
         self._audio_beat = 0.0
         self._audio_groove = 0.0
         self.jetpack_thrust = 0.0
+        self.jetpack_boost = 0.0
+        self.jetpack_fuel = 1.0
+        self.jetpack_flare = False
+        self._last_shockring_t = 0.0
         self.weather_fx = ""
         self.weather_fx_enabled = True
         self.has_umbrella = False
@@ -200,38 +204,103 @@ class PetWindow(QWidget):
         if len(self._particles) > 48:
             self._particles = self._particles[-48:]
 
-    def emit_jetpack_exhaust(self, thrust: float):
+    def emit_jetpack_exhaust(self, thrust: float, boost: float = 0.0, flare: bool = False):
         t = max(0.0, min(1.0, float(thrust)))
+        b = max(0.0, min(1.0, float(boost)))
         if t <= 0.08:
             return
-        ang = math.radians(self.body.angle)
+        torso_tilt = max(-18.0, min(18.0, self.body.vx * (0.044 + 0.012 * b)))
+        ang = math.radians(self.body.angle + torso_tilt)
         cos_a, sin_a = math.cos(ang), math.sin(ang)
+        vec_rad = math.radians(max(-16.0, min(16.0, -self.body.vx * 0.044)))
+        splay = 0.14 if flare else 0.0
         for side in (-1, 1):
-            lx, ly = side * 29.0, 44.0
+            lx = side * (31.0 + (2.5 if flare else 0.0))
+            ly = 37.5
             rx = CX + lx * cos_a - ly * sin_a
             ry = CY + lx * sin_a + ly * cos_a
+            jet_ang = ang + vec_rad + side * splay
+            out_vx = -math.sin(jet_ang) * (72.0 + 75.0 * t + 55.0 * b) - self.body.vx * 0.12
+            out_vy = math.cos(jet_ang) * (72.0 + 75.0 * t + 55.0 * b)
             roll = random.random()
-            if roll < 0.48:
+            if roll < (0.36 if b > 0.35 else 0.44):
                 kind = "flame"
-                col = QColor("#ffab40")
-            elif roll < 0.78:
-                kind = "sparks"
-                col = QColor("#00e5ff")
+                col = QColor("#ffd54f") if random.random() < 0.45 else QColor("#ff7043")
+                life = random.uniform(0.16, 0.30)
+            elif roll < (0.78 if b > 0.35 else 0.72):
+                kind = "plasma"
+                col = QColor("#e0f7fa") if b > 0.35 else QColor("#00e5ff")
+                life = random.uniform(0.18, 0.34)
             else:
                 kind = "smoke"
                 col = QColor("#cfd8dc")
+                life = random.uniform(0.26, 0.48)
             self._particles.append([
-                rx + random.uniform(-3.5, 3.5),
-                ry + random.uniform(-2.0, 3.0),
-                random.uniform(-20.0, 20.0) - self.body.vx * 0.10,
-                random.uniform(62.0, 138.0) * (0.62 + 0.52 * t),
+                rx + random.uniform(-3.0, 3.0),
+                ry + random.uniform(-2.0, 2.5),
+                out_vx + random.uniform(-16.0, 16.0),
+                out_vy + random.uniform(-12.0, 18.0),
                 0.0,
-                random.uniform(0.20, 0.45),
+                life,
                 kind,
                 col,
             ])
-        if len(self._particles) > 48:
-            self._particles = self._particles[-48:]
+        now = time.monotonic()
+        if b > 0.45 and (now - self._last_shockring_t) >= 0.16:
+            self._last_shockring_t = now
+            rx = CX - 42.0 * sin_a
+            ry = CY + 42.0 * cos_a
+            self._particles.append([
+                rx,
+                ry,
+                -self.body.vx * 0.14,
+                54.0 + 36.0 * b,
+                0.0,
+                0.28,
+                "shockring",
+                QColor("#80f8ff"),
+            ])
+        if len(self._particles) > 72:
+            self._particles = self._particles[-72:]
+
+    def emit_landing_burst(self):
+        self._squash_x = 1.18
+        self._squash_y = 0.82
+        self._particles.append([
+            CX,
+            CY + 62.0,
+            0.0,
+            0.0,
+            0.0,
+            0.36,
+            "shockring",
+            QColor("#80deea"),
+        ])
+        for side in (-1, 1):
+            for _ in range(4):
+                self._particles.append([
+                    CX + side * random.uniform(6.0, 20.0),
+                    CY + 60.0 + random.uniform(-4.0, 4.0),
+                    side * random.uniform(55.0, 135.0),
+                    random.uniform(-32.0, -6.0),
+                    0.0,
+                    random.uniform(0.32, 0.56),
+                    "smoke",
+                    QColor("#eceff1"),
+                ])
+            for _ in range(3):
+                self._particles.append([
+                    CX + side * random.uniform(4.0, 16.0),
+                    CY + 58.0,
+                    side * random.uniform(70.0, 165.0),
+                    random.uniform(-85.0, -25.0),
+                    0.0,
+                    random.uniform(0.22, 0.40),
+                    "plasma",
+                    QColor("#ffab40"),
+                ])
+        if len(self._particles) > 72:
+            self._particles = self._particles[-72:]
 
     def start_portal(self, mode="out", duration=1.2):
         self._portal_mode = mode
@@ -505,6 +574,9 @@ class PetWindow(QWidget):
             art_dir=self.art_dir,
             jetpack_thrust=self.jetpack_thrust,
             jetpack_phase=now_t,
+            jetpack_boost=self.jetpack_boost,
+            jetpack_fuel=self.jetpack_fuel,
+            jetpack_flare=self.jetpack_flare,
             wink_side=wink_side,
             blush=blush,
             star_eyes=star_eyes,
@@ -514,6 +586,7 @@ class PetWindow(QWidget):
             speech_phase=now_t,
             sprites_dir=self.sprites_dir,
             walk_vx=self.body.vx,
+            walk_vy=self.body.vy,
             walk_phase=self._walk_phase,
             walk_blend=self._walk_blend,
             grounded=bool(self.body.grounded),
@@ -556,8 +629,9 @@ class PetWindow(QWidget):
             p.restore()
 
         if self._particles:
-            for x, y, _vx, _vy, age, life, kind, col in self._particles:
-                alpha = int(255 * max(0.0, 1.0 - age / life))
+            for x, y, vx, vy, age, life, kind, col in self._particles:
+                prog = max(0.0, min(1.0, age / max(0.01, life)))
+                alpha = int(255 * (1.0 - prog))
                 c = QColor(col)
                 c.setAlpha(alpha)
                 p.setPen(c)
@@ -574,9 +648,29 @@ class PetWindow(QWidget):
                 elif kind == "confetti":
                     p.drawRect(QRectF(x - 3.5, y - 2.2, 7.0, 4.4))
                 elif kind == "smoke":
-                    p.drawEllipse(QPointF(x, y), 6.5, 6.5)
+                    sr = 4.0 + 7.2 * prog
+                    c.setAlpha(int(175 * (1.0 - prog)))
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(c)
+                    p.drawEllipse(QPointF(x, y), sr, sr * 0.85)
                 elif kind == "flame":
-                    p.drawEllipse(QPointF(x, y), 4.6, 4.6)
+                    fr = max(1.6, 5.2 * (1.0 - 0.65 * prog))
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(c)
+                    p.drawEllipse(QPointF(x, y), fr, fr * 1.25)
+                elif kind == "plasma":
+                    spd = math.hypot(vx, vy) or 1.0
+                    tail_l = min(11.0, 4.0 + spd * 0.04) * (1.0 - 0.5 * prog)
+                    nx_p, ny_p = vx / spd, vy / spd
+                    p.setPen(QPen(c, max(1.4, 2.4 * (1.0 - 0.5 * prog)), Qt.SolidLine, Qt.RoundCap))
+                    p.drawLine(QPointF(x, y), QPointF(x - nx_p * tail_l, y - ny_p * tail_l))
+                elif kind == "shockring":
+                    rw = 14.0 + 28.0 * prog
+                    rh = 4.2 + 5.8 * prog
+                    c.setAlpha(int(185 * (1.0 - prog)))
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(c, max(1.0, 2.4 * (1.0 - prog))))
+                    p.drawEllipse(QPointF(x, y), rw, rh)
                 else:
                     p.drawEllipse(QPointF(x, y), 3.2, 3.2)
 

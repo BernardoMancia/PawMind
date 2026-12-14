@@ -27,6 +27,8 @@ cuda_runtime/
 **/cuda_runtime/
 voices/
 **/voices/
+Treinamento de Voz/
+**/Treinamento de Voz/
 custom_pets/
 **/custom_pets/
 self_modules/

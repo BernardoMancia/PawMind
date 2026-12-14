@@ -44,6 +44,9 @@ class PetComputerService(QObject):
         self._busy_weather = False
         self._busy_quotes = False
         self._busy_health = False
+        self._pending_seated_actions: list[dict] = []
+        self._pending_fetch_announce: set[str] = set()
+        self._pending_fetch_deadline = 0.0
         boot_t = time.monotonic()
         self._last_health_t = boot_t - 75.0
         self._last_weather_t = 0.0
@@ -60,6 +63,172 @@ class PetComputerService(QObject):
     def _is_offscreen(self) -> bool:
         return os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen"
 
+    def _estimate_read_duration(self, text: str, base_duration: float = 5.5) -> float:
+        clean = str(text or "").strip()
+        words = max(1, len(clean.split())) if clean else 1
+        by_words = 2.2 + words * 0.42
+        by_chars = 2.2 + len(clean) / 15.0
+        return max(float(base_duration), min(24.0, max(by_words, by_chars)))
+
+    def has_pending_work(self, now: float | None = None) -> bool:
+        t = time.monotonic() if now is None else float(now)
+        if self._pending_fetch_announce and self._pending_fetch_deadline > 0.0 and t >= self._pending_fetch_deadline:
+            self._pending_fetch_announce.clear()
+            self.pending_notebook_task = False
+        return bool(self.pending_notebook_task or self._pending_seated_actions or self._pending_fetch_announce)
+
+    def _is_voice_busy(self) -> bool:
+        app = self.app
+        ve = getattr(app, "voice_engine", None)
+        return bool(
+            getattr(app, "_tts_speaking", False)
+            or (ve is not None and (getattr(ve, "is_busy", False) or getattr(ve, "speaking", False)))
+        )
+
+    def is_reading_active(self, now: float | None = None) -> bool:
+        t = time.monotonic() if now is None else float(now)
+        app = self.app
+        speaking = self._is_voice_busy()
+        bubble = getattr(app, "speech_bubble", None)
+        bubble_vis = bool(bubble is not None and bubble.isVisible())
+        pending = self.has_pending_work(t)
+        return app.mesa.is_reading_locked(
+            t,
+            speaking=speaking,
+            bubble_visible=bubble_vis,
+            pending_work=pending,
+        )
+
+    def cancel_pending_actions(self):
+        self._pending_seated_actions.clear()
+        self._pending_fetch_announce.clear()
+        self.pending_notebook_task = False
+        self._pending_fetch_deadline = 0.0
+
+    def _prepare_petos_walk(self, app_id: str, *, auto: bool = False) -> tuple[bool, bool]:
+        app = self.app
+        if self._closed or app.castigo.dentro:
+            return False, False
+        if auto and app.mesa.escondido and app.inventory.is_locked("notebook"):
+            return False, False
+        now = time.monotonic()
+        was_same = (self.active_app == app_id) and (app.mesa.approaching or app.mesa.sentado)
+        self.active_app = app_id
+        app.mesa.caderno.set_active_app(app_id)
+        if app.mesa.escondido:
+            app.mesa.alternar_notebook()
+        if not app.inventory.is_out("notebook"):
+            app.inventory.set_out("notebook", True, auto=auto)
+            app.update_visibility()
+        if app.asleep:
+            app.sleep.wake(startled=False)
+        if hasattr(app, "hide_ctl") and app.hide_ctl.hidden:
+            app.hide_ctl.exit_hide(now, int(app.pet.winId()), app.pet.body, hop=False)
+        if hasattr(app, "jetpack") and (app.jetpack.flying or app.jetpack.landing):
+            app.jetpack.stop(now, app.pet.body, cooldown=4.0)
+            app.pet.jetpack_thrust = 0.0
+        if hasattr(app, "inventory_ctl"):
+            app.inventory_ctl.play_focus = None
+            app.inventory_ctl.note_notebook_activity(now)
+        if hasattr(app, "behavior"):
+            app.behavior.target_x = None
+            app.behavior.travel_target_screen = None
+            app.behavior._walk_deadline = 0.0
+        app._bubble_expects_reply = False
+        already_seated = app.mesa.request_approach(
+            now,
+            body=app.pet.body,
+            required=True,
+            max_sit_s=24.0,
+        )
+        app.pet_state.going_to_desk = app.mesa.approaching
+        if not was_same:
+            app.record_plus_event("petos_app", detail=f"PawOS: {PETOS_APPS.get(app_id, {}).get('nome', app_id)}")
+        return True, already_seated
+
+    def _run_when_seated(
+        self,
+        app_id: str,
+        action_fn,
+        *,
+        read_text: str = "",
+        min_duration: float = 5.0,
+        leave_after: bool = True,
+        auto: bool = False,
+        dedupe_key: str = "",
+    ) -> bool:
+        ok, already_seated = self._prepare_petos_walk(app_id, auto=auto)
+        if not ok:
+            return False
+        now = time.monotonic()
+        read_s = self._estimate_read_duration(read_text, base_duration=min_duration)
+        if already_seated and self.app.mesa.sentado:
+            self.app.mesa.begin_reading(now, min_duration=read_s, leave_after=leave_after)
+            action_fn()
+            return True
+        if dedupe_key:
+            self._pending_seated_actions = [
+                it for it in self._pending_seated_actions if it.get("dedupe_key") != dedupe_key
+            ]
+        self._pending_seated_actions.append(
+            {
+                "app_id": app_id,
+                "fn": action_fn,
+                "read_s": read_s,
+                "leave_after": bool(leave_after),
+                "dedupe_key": dedupe_key,
+                "created_at": now,
+            }
+        )
+        if len(self._pending_seated_actions) > 6:
+            self._pending_seated_actions = self._pending_seated_actions[-6:]
+        return False
+
+    def on_pet_seated(self, now: float | None = None):
+        if self._closed or not self.app.mesa.sentado:
+            return
+        t = time.monotonic() if now is None else float(now)
+        if self._pending_seated_actions:
+            act = self._pending_seated_actions.pop(0)
+            self.active_app = act["app_id"]
+            self.app.mesa.caderno.set_active_app(act["app_id"])
+            self.app.mesa.begin_reading(t, min_duration=act["read_s"], leave_after=act["leave_after"])
+            if hasattr(self.app, "inventory_ctl"):
+                self.app.inventory_ctl.note_notebook_activity(t)
+            act["fn"]()
+        elif self._pending_fetch_announce or self.pending_notebook_task:
+            self.app.mesa.begin_reading(t, min_duration=2.5, leave_after=True)
+
+    def tick_seated(self, now: float):
+        app = self.app
+        if self._closed or not app.mesa.sentado:
+            return
+        speaking = self._is_voice_busy()
+        bubble = getattr(app, "speech_bubble", None)
+        if app.mesa._reading_session and speaking and bubble is not None and bubble.isVisible():
+            bubble._until = max(float(bubble._until), now + 0.65)
+        bubble_vis = bool(bubble is not None and bubble.isVisible())
+        if self._pending_seated_actions and not speaking and not bubble_vis and now >= app.mesa._reading_until:
+            self.on_pet_seated(now)
+            return
+        pending = self.has_pending_work(now)
+        focus_on = bool(getattr(app, "focus_timer", None) and app.focus_timer.running)
+        if app.mesa.should_leave_after_reading(
+            now,
+            speaking=speaking,
+            bubble_visible=bubble_vis,
+            pending_work=pending,
+            focus_active=focus_on,
+        ):
+            app.mesa.levantar(now, cooldown_s=28.0)
+            app.pet_state.at_desk = False
+            app.pet_state.going_to_desk = False
+            app.pet_state.desk_top = None
+            app.pet_state.sitting = False
+            left_x = app.current_screen_bounds()[0] + 220.0
+            app.pet.body.jump(-120.0 if app.pet.body.x > left_x else 120.0, -240.0)
+            app.behavior.next_roam = min(app.behavior.next_roam, now + 0.5)
+
     def save(self):
         if self.news_radar.dirty:
             self.news_radar.save()
@@ -71,6 +240,7 @@ class PetComputerService(QObject):
 
     def shutdown(self, save_state: bool = True, wait: bool = False):
         self._closed = True
+        self.cancel_pending_actions()
         if save_state and not getattr(self.app, "wiping", False):
             try:
                 self.save()
@@ -81,21 +251,19 @@ class PetComputerService(QObject):
         except Exception:
             pass
 
-    def _activate_notebook(self, app_id: str):
-        app = self.app
-        self.active_app = app_id
-        app.mesa.caderno.set_active_app(app_id)
-        if not app.inventory.is_out("notebook") and not app.inventory.is_locked("notebook"):
-            app.inventory_ctl.request_take("notebook", auto=True, announce=False)
-        elif app.mesa.escondido:
-            app.mesa.alternar_notebook()
-        app.mesa.pedir(time.monotonic(), duracao=18.0, max_sit_s=16.0)
-        app.inventory_ctl.note_notebook_activity()
-        app.record_plus_event("petos_app", detail=f"PawOS: {PETOS_APPS.get(app_id, {}).get('nome', app_id)}")
+    def _activate_notebook(self, app_id: str, *, auto: bool = False):
+        self._prepare_petos_walk(app_id, auto=auto)
 
     def refresh_news_async(self, announce: bool = False):
         if self._closed or self._busy_news or not self.app.perms.get("noticias_ptbr", True):
             return
+        if announce:
+            ok, _seated = self._prepare_petos_walk("news", auto=False)
+            if not ok:
+                return
+            self._pending_fetch_announce.add("news")
+            self._pending_fetch_deadline = time.monotonic() + 25.0
+            self.pending_notebook_task = True
         self._busy_news = True
 
         def _work():
@@ -117,24 +285,24 @@ class PetComputerService(QObject):
             self.executor.submit(_work)
         except RuntimeError:
             self._busy_news = False
+            self._pending_fetch_announce.discard("news")
+            self.pending_notebook_task = False
 
     def _on_news_ready(self, res: dict):
+        self._pending_fetch_announce.discard("news")
         self.pending_notebook_task = False
         if res.get("ok") and res.get("announce"):
             self.announce_next_headline(force=True)
         if self.app.plus_hub is not None and self.app.plus_hub.isVisible():
             self.app.plus_hub._refresh_news_tab()
 
-    def announce_next_headline(self, force: bool = False, reason: str = "") -> dict | None:
+    def announce_next_headline(self, force: bool = False, reason: str = "", *, auto: bool = False) -> dict | None:
         if not self.app.perms.get("noticias_ptbr", True):
             return None
         cog = getattr(self.app, "cognitive", None)
         art = self.news_radar.next_unread(force=force, cognitive=cog)
         if art is None:
             return None
-        self.news_radar.mark_shown(art)
-        self.app.save_plus_state()
-        self.last_announced_article = dict(art)
         owner = cog.get_owner_name() if cog is not None and hasattr(cog, "get_owner_name") else ""
         msg = comment_headline(
             art,
@@ -143,18 +311,33 @@ class PetComputerService(QObject):
             owner_name=owner,
             autonomous_reason=reason,
         )
-        self.app.sound.play("news")
-        self.app.mesa.caderno.set_active_app("news")
-        if hasattr(self.app.pet, "trigger_anim"):
-            self.app.pet.trigger_anim("curious_tilt", 2.0)
-        self.app.record_plus_event("news_read", detail=art.get("title", "")[:60])
-        self.app.say(
-            msg,
-            icon="📰",
-            duration=9.0,
-            action_url=art.get("link", ""),
-            action_label="Clique para abrir matéria PT-BR ↗",
-            ambient=(not force),
+
+        def _deliver():
+            self.news_radar.mark_shown(art)
+            self.app.save_plus_state()
+            self.last_announced_article = dict(art)
+            self.app.sound.play("news")
+            self.app.mesa.caderno.set_active_app("news")
+            if hasattr(self.app.pet, "trigger_anim"):
+                self.app.pet.trigger_anim("curious_tilt", 2.0)
+            self.app.record_plus_event("news_read", detail=art.get("title", "")[:60])
+            self.app.say(
+                msg,
+                icon="📰",
+                duration=9.0,
+                action_url=art.get("link", ""),
+                action_label="Clique para abrir matéria PT-BR ↗",
+                ambient=False,
+            )
+
+        self._run_when_seated(
+            "news",
+            _deliver,
+            read_text=msg,
+            min_duration=9.0,
+            leave_after=True,
+            auto=auto,
+            dedupe_key="news_headline",
         )
         return art
 
@@ -176,6 +359,12 @@ class PetComputerService(QObject):
     def refresh_weather_async(self, city_query: str = "", announce: bool = False):
         if self._closed or self._busy_weather or not self.app.perms.get("clima_tempo_real", True):
             return
+        if announce:
+            ok, _seated = self._prepare_petos_walk("weather", auto=False)
+            if not ok:
+                return
+            self._pending_fetch_announce.add("weather")
+            self._pending_fetch_deadline = time.monotonic() + 25.0
         self._busy_weather = True
         prefs = self.app.plus_prefs
         city = str(city_query or prefs.get("weather_city") or "São Paulo").strip()
@@ -211,11 +400,21 @@ class PetComputerService(QObject):
             self.executor.submit(_work)
         except RuntimeError:
             self._busy_weather = False
+            self._pending_fetch_announce.discard("weather")
 
     def _on_weather_ready(self, data: dict):
+        self._pending_fetch_announce.discard("weather")
         if not data.get("ok"):
             if data.get("announce"):
-                self.app.say(data.get("error", "Não consegui ver o clima agora."), icon="⛅", duration=4.5)
+                err_txt = data.get("error", "Não consegui ver o clima agora.")
+                self._run_when_seated(
+                    "weather",
+                    lambda: self.app.say(err_txt, icon="⛅", duration=4.5),
+                    read_text=err_txt,
+                    min_duration=4.5,
+                    leave_after=True,
+                    dedupe_key="weather",
+                )
             return
         self.weather = dict(data)
         self.app.plus_prefs["weather_city"] = data["city"]
@@ -227,14 +426,31 @@ class PetComputerService(QObject):
         self.app.pet.has_scarf = self.app.shop.has_item("cachecol")
         self.app.pet.update()
         self.app.save_plus_state()
-        self.petos_output.emit("weather", data.get("summary", ""))
+        summary = data.get("summary", "")
+        self.petos_output.emit("weather", summary)
         if data.get("announce"):
-            self.app.sound.play("weather")
-            self.app.say(data.get("summary", ""), icon="⛅", duration=6.5)
+            def _deliver():
+                self.app.sound.play("weather")
+                self.app.say(summary, icon="⛅", duration=6.5)
+
+            self._run_when_seated(
+                "weather",
+                _deliver,
+                read_text=summary,
+                min_duration=6.5,
+                leave_after=True,
+                dedupe_key="weather",
+            )
 
     def refresh_quotes_async(self, announce: bool = False):
         if self._closed or self._busy_quotes or not self.app.perms.get("cotacoes_mercado", True):
             return
+        if announce:
+            ok, _seated = self._prepare_petos_walk("markets", auto=False)
+            if not ok:
+                return
+            self._pending_fetch_announce.add("markets")
+            self._pending_fetch_deadline = time.monotonic() + 25.0
         self._busy_quotes = True
 
         def _work():
@@ -255,17 +471,38 @@ class PetComputerService(QObject):
             self.executor.submit(_work)
         except RuntimeError:
             self._busy_quotes = False
+            self._pending_fetch_announce.discard("markets")
 
     def _on_quotes_ready(self, data: dict):
+        self._pending_fetch_announce.discard("markets")
         if not data.get("ok"):
             if data.get("announce"):
-                self.app.say(data.get("error", "Cotações indisponíveis agora."), icon="💱", duration=4.5)
+                err_txt = data.get("error", "Cotações indisponíveis agora.")
+                self._run_when_seated(
+                    "markets",
+                    lambda: self.app.say(err_txt, icon="💱", duration=4.5),
+                    read_text=err_txt,
+                    min_duration=4.5,
+                    leave_after=True,
+                    dedupe_key="markets",
+                )
             return
         self.quotes = dict(data)
-        self.petos_output.emit("markets", data.get("summary", ""))
+        summary = data.get("summary", "")
+        self.petos_output.emit("markets", summary)
         if data.get("announce"):
-            self.app.sound.play("coin")
-            self.app.say(data.get("summary", ""), icon="💱", duration=6.5)
+            def _deliver():
+                self.app.sound.play("coin")
+                self.app.say(summary, icon="💱", duration=6.5)
+
+            self._run_when_seated(
+                "markets",
+                _deliver,
+                read_text=summary,
+                min_duration=6.5,
+                leave_after=True,
+                dedupe_key="markets",
+            )
 
     def _collect_health_sample(self) -> dict:
         cpu_pct = ram_pct = disk_pct = battery_pct = None
@@ -317,8 +554,21 @@ class PetComputerService(QObject):
         now = time.monotonic()
         if announce_alerts and data["alerts"] and (now - self._last_health_alert_t >= 300.0):
             self._last_health_alert_t = now
-            self.app.sound.play("alert")
-            self.app.say(data["alerts"][0], icon="💻", duration=6.0)
+            alert_txt = data["alerts"][0]
+
+            def _deliver():
+                self.app.sound.play("alert")
+                self.app.say(alert_txt, icon="💻", duration=6.0)
+
+            self._run_when_seated(
+                "health",
+                _deliver,
+                read_text=alert_txt,
+                min_duration=6.0,
+                leave_after=True,
+                auto=True,
+                dedupe_key="health_alert",
+            )
         return data
 
     def _on_health_ready(self, data: dict):
@@ -329,17 +579,44 @@ class PetComputerService(QObject):
             now = time.monotonic()
             if announce and data.get("alerts") and (now - self._last_health_alert_t >= 300.0):
                 self._last_health_alert_t = now
-                self.app.sound.play("alert")
-                self.app.say(data["alerts"][0], icon="💻", duration=6.0)
+                alert_txt = data["alerts"][0]
 
-    def compose_and_play(self) -> dict:
+                def _deliver():
+                    self.app.sound.play("alert")
+                    self.app.say(alert_txt, icon="💻", duration=6.0)
+
+                self._run_when_seated(
+                    "health",
+                    _deliver,
+                    read_text=alert_txt,
+                    min_duration=6.0,
+                    leave_after=True,
+                    auto=True,
+                    dedupe_key="health_alert",
+                )
+
+    def compose_and_play(self, *, announce_text: str = "", auto: bool = False) -> dict:
         mel = compose_melody(mood=self.app.pet_state.emotion)
         self.last_melody = mel
-        self.app.sound.play_notes(mel["notes"])
-        self.app.pet.emit_particles("notes", 8)
-        self.app.pet.start_dance(3.0)
-        if self.app.music_box_toy.isVisible():
-            self.app.music_box_toy.mark_playing(3.0)
+
+        def _deliver():
+            self.app.sound.play_notes(mel["notes"])
+            self.app.pet.emit_particles("notes", 8)
+            self.app.pet.start_dance(3.0)
+            if self.app.music_box_toy.isVisible():
+                self.app.music_box_toy.mark_playing(3.0)
+            if announce_text:
+                self.app.say(announce_text, icon="🎵", duration=4.8)
+
+        self._run_when_seated(
+            "studio",
+            _deliver,
+            read_text=announce_text or mel["title"],
+            min_duration=4.8 if announce_text else 3.5,
+            leave_after=True,
+            auto=auto,
+            dedupe_key="studio",
+        )
         return mel
 
     def generate_daily_report(self) -> dict:
@@ -370,33 +647,65 @@ class PetComputerService(QObject):
         app.record_plus_event("daily_report", detail="Gerou Cápsula Diária")
         return report
 
-    def run_app_on_notebook(self, app_id: str, arg: str = "") -> str:
-        self._activate_notebook(app_id)
+    def run_app_on_notebook(self, app_id: str, arg: str = "", *, auto: bool = False) -> str:
+        ok, _already_seated = self._prepare_petos_walk(app_id, auto=auto)
+        if not ok:
+            return "Não foi possível usar o notebook PawOS agora."
         if app_id == "news":
             if self.news_radar.articles:
-                art = self.announce_next_headline(force=True)
+                art = self.announce_next_headline(force=True, auto=auto)
                 if art:
                     return f"{art['publisher']}: {art['title']}\n{art['link']}"
             if not self._is_offscreen():
-                self.pending_notebook_task = True
                 self.refresh_news_async(announce=True)
-            return "Buscando notícias atualizadas em português no notebook..."
+            return "Indo até o notebook buscar notícias atualizadas em português..."
         if app_id == "health":
             h = self.check_health_now(announce_alerts=False)
-            self.app.say(f"Saúde do PC: {h['summary']}", icon="💻", duration=5.5)
+            say_txt = f"Saúde do PC: {h['summary']}"
+            self._run_when_seated(
+                "health",
+                lambda: self.app.say(say_txt, icon="💻", duration=5.5),
+                read_text=say_txt,
+                min_duration=5.5,
+                leave_after=True,
+                auto=auto,
+                dedupe_key="health",
+            )
             extra = ("\nAlertas:\n• " + "\n• ".join(h["alerts"])) if h["alerts"] else "\nTudo estável!"
             return f"{h['summary']}{extra}"
         if app_id == "weather":
             if not self._is_offscreen():
                 self.refresh_weather_async(city_query=arg, announce=True)
             if self.weather and not arg:
-                return self.weather.get("summary", "")
+                summary = self.weather.get("summary", "")
+                if self._is_offscreen() and summary:
+                    self._run_when_seated(
+                        "weather",
+                        lambda: (self.app.sound.play("weather"), self.app.say(summary, icon="⛅", duration=6.5)),
+                        read_text=summary,
+                        min_duration=6.5,
+                        leave_after=True,
+                        auto=auto,
+                        dedupe_key="weather",
+                    )
+                return summary
             return f"Consultando clima em tempo real para '{arg or self.app.plus_prefs.get('weather_city', 'São Paulo')}'..."
         if app_id == "markets":
             if not self._is_offscreen():
                 self.refresh_quotes_async(announce=True)
             if self.quotes:
-                return self.quotes.get("summary", "")
+                summary = self.quotes.get("summary", "")
+                if self._is_offscreen() and summary:
+                    self._run_when_seated(
+                        "markets",
+                        lambda: (self.app.sound.play("coin"), self.app.say(summary, icon="💱", duration=6.5)),
+                        read_text=summary,
+                        min_duration=6.5,
+                        leave_after=True,
+                        auto=auto,
+                        dedupe_key="markets",
+                    )
+                return summary
             return "Consultando cotações Dólar, Euro e Bitcoin em BRL..."
         if app_id == "focus":
             mins = 25
@@ -405,14 +714,51 @@ class PetComputerService(QObject):
             ft = self.app.focus_timer
             if ft.running:
                 ft.stop()
-                self.app.say("Sessão de foco pausada no notebook!", icon="⏱", duration=4.0)
+                txt = "Sessão de foco pausada no notebook!"
+                self._run_when_seated(
+                    "focus",
+                    lambda: self.app.say(txt, icon="⏱", duration=4.0),
+                    read_text=txt,
+                    min_duration=4.0,
+                    leave_after=True,
+                    auto=auto,
+                    dedupe_key="focus",
+                )
                 return "Sessão de foco pausada."
             ft.start(mins)
-            self.app.say(f"Foco Pomodoro de {mins} min iniciado no notebook!", icon="⏱", duration=4.5)
+            txt = f"Foco Pomodoro de {mins} min iniciado no notebook!"
+            self._run_when_seated(
+                "focus",
+                lambda: self.app.say(txt, icon="⏱", duration=4.5),
+                read_text=txt,
+                min_duration=4.5,
+                leave_after=False,
+                auto=auto,
+                dedupe_key="focus",
+            )
             return f"Foco Pomodoro iniciado ({mins} min)."
         if app_id == "studio":
-            mel = self.compose_and_play()
-            self.app.say(f"Compus '{mel['title']}' no Estúdio PawOS!", icon="🎵", duration=4.8)
+            mel = compose_melody(mood=self.app.pet_state.emotion)
+            self.last_melody = mel
+            say_txt = f"Compus '{mel['title']}' no Estúdio PawOS!"
+
+            def _deliver_studio():
+                self.app.sound.play_notes(mel["notes"])
+                self.app.pet.emit_particles("notes", 8)
+                self.app.pet.start_dance(3.0)
+                if self.app.music_box_toy.isVisible():
+                    self.app.music_box_toy.mark_playing(3.0)
+                self.app.say(say_txt, icon="🎵", duration=4.8)
+
+            self._run_when_seated(
+                "studio",
+                _deliver_studio,
+                read_text=say_txt,
+                min_duration=4.8,
+                leave_after=True,
+                auto=auto,
+                dedupe_key="studio",
+            )
             return f"Tocando composição original: {mel['title']} ({len(mel['notes'])} notas)."
         return "App PawOS desconhecido."
 
@@ -498,10 +844,11 @@ class PetComputerService(QObject):
                             or app.fullscreen
                             or app.asleep
                             or focus_on
+                            or app.mesa.approaching
+                            or self.is_reading_active(now)
                             or bool(getattr(app, "keyboard_active", False))
                             or (hasattr(app, "is_awaiting_user_response") and app.is_awaiting_user_response())
                         ),
                     )
                     if decision["should_read"]:
-                        self._activate_notebook("news")
-                        self.announce_next_headline(force=True, reason=decision["reason"])
+                        self.announce_next_headline(force=True, reason=decision["reason"], auto=True)

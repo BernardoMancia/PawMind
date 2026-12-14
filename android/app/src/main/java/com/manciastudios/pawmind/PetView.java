@@ -1258,115 +1258,171 @@ public class PetView extends View {
         p.setStyle(Paint.Style.FILL);
     }
 
+    private void drawJetpackHarness(Canvas c, long now) {
+        float t = Math.max(0f, Math.min(1f, jetpackThrust));
+        c.save();
+        for (int side : exhaustSides) {
+            tmpPath.reset();
+            tmpPath.moveTo(side * 21.0f, 2.0f);
+            tmpPath.quadTo(side * 15.5f, 14.0f, side * 5.2f, 22.0f);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(Color.rgb(17, 23, 27));
+            p.setStrokeWidth(5.6f);
+            c.drawPath(tmpPath, p);
+            p.setColor(Color.rgb(38, 50, 56));
+            p.setStrokeWidth(4.0f);
+            c.drawPath(tmpPath, p);
+            p.setColor(mix(jetpack, Color.WHITE, .28f));
+            p.setStrokeWidth(1.0f);
+            c.drawPath(tmpPath, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(-6.8f, 17.8f, 6.8f, 26.4f, mix(jetpack, Color.WHITE, .36f), shade(jetpack, .52f), Shader.TileMode.CLAMP));
+        c.drawRoundRect(-6.8f, 17.8f, 6.8f, 26.4f, 3.4f, 3.4f, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setColor(Color.rgb(20, 27, 31));
+        p.setStrokeWidth(1.3f);
+        c.drawRoundRect(-6.8f, 17.8f, 6.8f, 26.4f, 3.4f, 3.4f, p);
+
+        p.setStyle(Paint.Style.FILL);
+        float pulse = 0.5f + 0.5f * (float) Math.sin(now / 110.0);
+        if (t > 0.05f) {
+            p.setColor(Color.argb((int) (60 + 60 * t), 0, 229, 255));
+            c.drawOval(-5.8f, 17.9f, 5.8f, 26.3f, p);
+        }
+        p.setColor(t > 0.05f ? Color.argb((int) (195 + 55 * pulse), 0, 229, 255) : Color.argb(165, 77, 208, 225));
+        c.drawOval(-2.6f, 19.9f, 2.6f, 24.3f, p);
+        p.setColor(Color.WHITE);
+        c.drawCircle(-0.5f, 21.6f, 0.95f, p);
+        c.restore();
+    }
+
     private void drawJetpack(Canvas c, long now) {
         float t = Math.max(0f, Math.min(1f, jetpackThrust));
-        float vecAng = t > 0.05f ? Math.max(-14f, Math.min(14f, -walkSpeed * 0.042f)) : 0f;
+        float b = Math.max(0f, Math.min(1f, (t - 0.65f) / 0.35f));
+        float vecAng = t > 0.05f ? Math.max(-16f, Math.min(16f, -walkSpeed * 0.044f)) : 0f;
         c.save();
         c.scale(0.84f, 0.84f);
 
         p.setStyle(Paint.Style.FILL);
-        p.setShader(new LinearGradient(-28f, -24f, 28f, 22f, mix(jetpack, Color.WHITE, .28f), shade(jetpack, .52f), Shader.TileMode.CLAMP));
-        c.drawRoundRect(-28f, -20f, 28f, 18f, 10f, 10f, p);
+        p.setShader(new LinearGradient(-30f, -24f, 30f, 22f, mix(jetpack, Color.WHITE, .36f), shade(jetpack, .48f), Shader.TileMode.CLAMP));
+        c.drawRoundRect(-29f, -21f, 29f, 19f, 11f, 11f, p);
         p.setShader(null);
         p.setStyle(Paint.Style.STROKE);
-        p.setColor(shade(jetpack, .36f));
+        p.setColor(shade(jetpack, .34f));
         p.setStrokeWidth(1.6f);
-        c.drawRoundRect(-28f, -20f, 28f, 18f, 10f, 10f, p);
-
-        p.setColor(Color.rgb(38, 50, 56));
-        p.setStrokeWidth(3.4f);
-        c.drawLine(-20f, -22f, -10f, -6f, p);
-        c.drawLine(20f, -22f, 10f, -6f, p);
+        c.drawRoundRect(-29f, -21f, 29f, 19f, 11f, 11f, p);
 
         p.setStyle(Paint.Style.FILL);
-        float corePulse = 0.5f + 0.5f * (float) Math.sin(now / 110.0);
-        p.setColor(t > 0.05f ? Color.argb((int) (190 + 60 * corePulse), 0, 229, 255) : Color.argb(160, 77, 208, 225));
-        c.drawCircle(0f, -1f, 7f + 1.5f * t, p);
-        p.setColor(Color.rgb(224, 247, 250));
-        c.drawCircle(0f, -1f, 3.4f, p);
+        p.setColor(Color.rgb(38, 50, 56));
+        c.drawRoundRect(-22f, -15f, 22f, 13f, 7f, 7f, p);
+
+        p.setStyle(Paint.Style.STROKE);
+        p.setColor(Color.rgb(55, 71, 79));
+        p.setStrokeWidth(3.2f);
+        c.drawLine(-21f, -22f, -10f, -6f, p);
+        c.drawLine(21f, -22f, 10f, -6f, p);
+
+        p.setStyle(Paint.Style.FILL);
+        float corePulse = 0.5f + 0.5f * (float) Math.sin(now / 95.0);
+        if (t > 0.05f) {
+            p.setColor(Color.argb((int) (75 + 65 * t), 0, 229, 255));
+            c.drawCircle(0f, -1f, 12.5f + 4.5f * t, p);
+        }
+        p.setColor(t > 0.05f ? Color.argb((int) (195 + 55 * corePulse), 0, 229, 255) : Color.argb(165, 77, 208, 225));
+        c.drawCircle(0f, -1f, 6.8f + 1.8f * t, p);
+        p.setColor(Color.WHITE);
+        c.drawCircle(0f, -1f, 3.3f + 0.6f * b, p);
 
         for (int side : exhaustSides) {
-            float cx = side * 34f;
+            float cx = side * 37.0f;
             c.save();
             c.translate(cx, 0f);
-            c.rotate(vecAng * 0.55f);
+            c.rotate(vecAng * 0.52f);
 
             p.setStyle(Paint.Style.FILL);
-            p.setColor(shade(jetpack, .72f));
-            float sx = side > 0 ? -8f : -10f;
+            p.setColor(shade(jetpack, .70f));
+            float sx = side > 0 ? -8.5f : -9.5f;
             c.drawRoundRect(sx, -12f, sx + 18f, 6f, 4f, 4f, p);
 
             tmpPath.reset();
-            tmpPath.moveTo(side * 8.5f, -18f);
-            tmpPath.lineTo(side * 20f, 2f);
-            tmpPath.lineTo(side * 18f, 21f);
-            tmpPath.lineTo(side * 8.5f, 17f);
+            tmpPath.moveTo(side * 8.5f, -21f);
+            tmpPath.quadTo(side * 24.5f, -8f, side * 25.5f, 10.5f);
+            tmpPath.lineTo(side * 21f, 21.5f);
+            tmpPath.quadTo(side * 14f, 19f, side * 8.5f, 16.5f);
             tmpPath.close();
-            p.setColor(Color.rgb(255, 112, 67));
+            p.setShader(new LinearGradient(0f, -21f, side * 25.5f, 21.5f, Color.rgb(255, 158, 102), b > 0.3f ? Color.rgb(0, 229, 255) : Color.rgb(198, 60, 18), Shader.TileMode.CLAMP));
             c.drawPath(tmpPath, p);
+            p.setShader(null);
 
-            p.setShader(new LinearGradient(-11f, -32f, 11f, 28f, mix(jetpack, Color.WHITE, .42f), shade(jetpack, .52f), Shader.TileMode.CLAMP));
-            c.drawRoundRect(-11f, -32f, 11f, 26f, 10f, 10f, p);
+            p.setShader(new LinearGradient(-12f, -32f, 12f, 28f, mix(jetpack, Color.WHITE, .48f), shade(jetpack, .48f), Shader.TileMode.CLAMP));
+            c.drawRoundRect(-11.5f, -32f, 11.5f, 26f, 10.5f, 10.5f, p);
             p.setShader(null);
             p.setStyle(Paint.Style.STROKE);
-            p.setColor(shade(jetpack, .38f));
-            p.setStrokeWidth(1.7f);
-            c.drawRoundRect(-11f, -32f, 11f, 26f, 10f, 10f, p);
+            p.setColor(shade(jetpack, .35f));
+            p.setStrokeWidth(1.65f);
+            c.drawRoundRect(-11.5f, -32f, 11.5f, 26f, 10.5f, 10.5f, p);
 
             p.setStyle(Paint.Style.FILL);
-            p.setColor(Color.argb(145, 255, 255, 255));
-            c.drawRoundRect(-6.5f, -26f, -2.3f, 8f, 2f, 2f, p);
+            p.setColor(Color.rgb(28, 38, 43));
+            c.drawRoundRect(-7.5f, -30f, 7.5f, -24.5f, 2.5f, 2.5f, p);
+            p.setColor(Color.argb(155, 255, 255, 255));
+            c.drawRoundRect(-7.2f, -22.5f, -3.4f, 11.5f, 1.9f, 1.9f, p);
             p.setColor(Color.rgb(255, 112, 67));
-            c.drawRect(-10f, -15f, 10f, -9.5f, p);
+            c.drawRect(-10.5f, -15.5f, 10.5f, -10.7f, p);
+
+            float barX = side * 3.0f - 2.0f;
+            p.setColor(Color.argb(220, 12, 18, 22));
+            c.drawRoundRect(barX, -6.5f, barX + 4.0f, 14.5f, 1.8f, 1.8f, p);
             p.setColor(t > 0.05f ? Color.rgb(0, 229, 255) : Color.rgb(77, 208, 225));
-            c.drawCircle(side * 1.8f, 3f, 4.0f, p);
-            p.setColor(Color.WHITE);
-            c.drawCircle(side * 1.8f, 2f, 1.6f, p);
+            c.drawRoundRect(barX + 0.6f, -4.5f, barX + 3.4f, 13.5f, 1.2f, 1.2f, p);
 
             tmpPath.reset();
             tmpPath.moveTo(-8.5f, 25f);
             tmpPath.lineTo(8.5f, 25f);
-            tmpPath.lineTo(11.5f, 36.5f);
-            tmpPath.lineTo(-11.5f, 36.5f);
+            tmpPath.lineTo(11.2f, 36.5f);
+            tmpPath.lineTo(-11.2f, 36.5f);
             tmpPath.close();
             p.setColor(Color.rgb(38, 50, 56));
             c.drawPath(tmpPath, p);
 
             if (t > 0.05f) {
                 c.save();
-                c.translate(0f, 36.5f);
-                c.rotate(vecAng * 0.55f);
-                float flick = 1f + 0.20f * (float) Math.sin(now / 32.0 + side * 1.5);
-                float outerLen = (28f + 38f * t) * flick;
-                float midLen = outerLen * 0.72f;
-                float innerLen = outerLen * 0.46f;
+                c.translate(0f, 36.2f);
+                c.rotate(vecAng * 0.45f);
+                float flick = 1f + 0.14f * (float) Math.sin(now / 30.0 + side * 1.6);
+                float outerLen = (24f + 32f * t + 12f * b) * flick;
+                float midLen = outerLen * (0.74f + 0.08f * b);
+                float innerLen = outerLen * (0.48f + 0.08f * b);
 
-                p.setColor(Color.argb((int) (48 + 56 * t), 0, 229, 255));
-                c.drawOval(-(14f + 5f * t), outerLen * 0.36f - outerLen * 0.52f, 14f + 5f * t, outerLen * 0.36f + outerLen * 0.52f, p);
+                p.setColor(b > 0.30f ? Color.argb((int) (72 + 58 * b), 0, 229, 255) : Color.argb((int) (58 + 50 * t), 255, 196, 88));
+                c.drawOval(-(14.5f + 5.5f * t), outerLen * 0.32f - outerLen * 0.54f, 14.5f + 5.5f * t, outerLen * 0.32f + outerLen * 0.54f, p);
 
                 tmpPath.reset();
-                tmpPath.moveTo(-9.5f, 0f);
-                tmpPath.lineTo(9.5f, 0f);
-                tmpPath.lineTo(0f, outerLen);
+                tmpPath.moveTo(-10.2f, 0f);
+                tmpPath.cubicTo(-11f, outerLen * 0.34f, -4.6f, outerLen * 0.78f, 0f, outerLen);
+                tmpPath.cubicTo(4.6f, outerLen * 0.78f, 11f, outerLen * 0.34f, 10.2f, 0f);
                 tmpPath.close();
-                p.setShader(new LinearGradient(0f, 0f, 0f, outerLen, Color.argb(250, 255, 241, 118), Color.argb(35, 255, 61, 0), Shader.TileMode.CLAMP));
+                p.setShader(new LinearGradient(0f, 0f, 0f, outerLen, Color.argb(252, 255, 245, 157), Color.argb(20, 255, 61, 0), Shader.TileMode.CLAMP));
                 c.drawPath(tmpPath, p);
 
                 tmpPath.reset();
-                tmpPath.moveTo(-6.4f, 0f);
-                tmpPath.lineTo(6.4f, 0f);
-                tmpPath.lineTo(0f, midLen);
+                tmpPath.moveTo(-6.8f, 0f);
+                tmpPath.cubicTo(-7.0f, midLen * 0.35f, -2.6f, midLen * 0.78f, 0f, midLen);
+                tmpPath.cubicTo(2.6f, midLen * 0.78f, 7.0f, midLen * 0.35f, 6.8f, 0f);
                 tmpPath.close();
-                p.setShader(new LinearGradient(0f, 0f, 0f, midLen, Color.argb(245, 224, 247, 250), Color.argb(40, 0, 176, 255), Shader.TileMode.CLAMP));
+                p.setShader(new LinearGradient(0f, 0f, 0f, midLen, Color.argb(250, 235, 252, 255), Color.argb(30, 0, 176, 255), Shader.TileMode.CLAMP));
                 c.drawPath(tmpPath, p);
                 p.setShader(null);
 
                 tmpPath.reset();
-                tmpPath.moveTo(-3.4f, 0f);
-                tmpPath.lineTo(3.4f, 0f);
-                tmpPath.lineTo(0f, innerLen);
+                tmpPath.moveTo(-3.6f, 0f);
+                tmpPath.quadTo(-2.5f, innerLen * 0.55f, 0f, innerLen);
+                tmpPath.quadTo(2.5f, innerLen * 0.55f, 3.6f, 0f);
                 tmpPath.close();
-                p.setColor(Color.argb(245, 255, 255, 255));
+                p.setColor(Color.argb(250, 255, 255, 255));
                 c.drawPath(tmpPath, p);
                 c.restore();
             }
@@ -2081,7 +2137,7 @@ public class PetView extends View {
         }
         if (jetpack != 0) {
             c.save();
-            c.translate(0f, 8f);
+            c.translate(0f, 4.5f);
             drawJetpack(c, now);
             c.restore();
         }
@@ -2090,6 +2146,7 @@ public class PetView extends View {
     private void drawCollarAccessories(Canvas c, String id, boolean hasDetailed) {
         boolean showScarf = weatherFxEnabled && "cold".equals(weatherFx) && hasScarf;
         boolean hasAny = showScarf
+                || jetpack != 0
                 || (sash != 0 && !(hasDetailed && skipSash))
                 || (tie != 0 && !(hasDetailed && skipTie))
                 || (pizzaNecklace != 0 && !(hasDetailed && skipPizzaNecklace))
@@ -2100,6 +2157,7 @@ public class PetView extends View {
         c.save();
         c.translate(0f, anchors[2]);
         c.scale(0.82f, 0.82f);
+        if (jetpack != 0) drawJetpackHarness(c, SystemClock.uptimeMillis());
         if (sash != 0 && !(hasDetailed && skipSash)) drawSash(c);
         if (tie != 0 && !(hasDetailed && skipTie)) drawTie(c);
         if (runicNecklace != 0) drawRunicNecklace(c);

@@ -161,3 +161,27 @@ def test_android_v5_8gb_ram_cap_free_expr_identity_and_forge(tmp_path):
     assert rem["ok"] is True and rem["active_count"] == 1
     asst = json.loads(android_brain.assistant_mode_api(str(mem), "set", json.dumps({"enabled": True, "hydrate_interval_min": 60})))
     assert asst["ok"] is True and asst["state"]["enabled"] is True and asst["state"]["hydrate_interval_min"] == 60
+
+
+def test_android_v160_40_toys_random_stow_all_and_active_play_event(tmp_path):
+    mem = tmp_path / "bryan_v160"
+    mem.mkdir(parents=True, exist_ok=True)
+    brain = android_brain.AndroidBrain(str(mem), json.dumps({"id": "palacio", "nome": "Palacio", "seed": 17}))
+    try:
+        st = json.loads(android_brain.inventory_api(str(mem), "status", "{}"))
+        assert len(st["items"]) == 40
+        assert "esporte" in st["categories"]
+
+        rnd = json.loads(android_brain.inventory_api(str(mem), "take_random", json.dumps({"category": "musica"})))
+        assert rnd["ok"] is True
+        picked = rnd["item"]
+        assert picked and picked in {r["id"] for r in rnd["items"] if r["out"]}
+
+        brain.event(f"extra_toy_play:{picked}")
+        assert brain.progression.stats.get("toy_play", 0) >= 1
+
+        stowed = json.loads(android_brain.inventory_api(str(mem), "stow_all", "{}"))
+        assert stowed["ok"] is True
+        assert not any(r["out"] for r in stowed["items"] if r["id"] not in ("notebook", "jetpack", "treat"))
+    finally:
+        brain.close()

@@ -109,14 +109,30 @@ class VisualAudioTabMixin:
         self.bar_jetpack_fuel.setFormat("Combustível Jetpack: %p%")
         mbl.addWidget(self.bar_jetpack_fuel)
 
+        jp_mode_row = QHBoxLayout()
+        jp_mode_row.addWidget(QLabel("Manobra:"))
+        self.cmb_jetpack_mode = QComboBox()
+        for mk, ml in (
+            ("", "Automática (Variada)"),
+            ("aerial_loop", "🌀 Loop 360° Aéreo"),
+            ("figure_eight", "∞ Dança em Oito no Céu"),
+            ("turbo_swoop", "⚡ Rasante Turbo"),
+            ("cursor_escort", "🖱 Escolta do Mouse"),
+            ("hover_inspect", "👀 Pairar Curioso"),
+            ("cruise", "🚀 Voo Livre"),
+        ):
+            self.cmb_jetpack_mode.addItem(ml, mk)
+        jp_mode_row.addWidget(self.cmb_jetpack_mode, 1)
+        mbl.addLayout(jp_mode_row)
+
         jp_row = QHBoxLayout()
         self.btn_jetpack_toggle = QPushButton("Equipar Jetpack")
         self.btn_jetpack_toggle.clicked.connect(self._on_jetpack_toggle)
-        btn_jetpack_fly = QPushButton("Decolar Agora! 🚀")
-        btn_jetpack_fly.setProperty("primary", True)
-        btn_jetpack_fly.clicked.connect(self._on_jetpack_fly)
+        self.btn_jetpack_fly = QPushButton("Decolar Agora! 🚀")
+        self.btn_jetpack_fly.setProperty("primary", True)
+        self.btn_jetpack_fly.clicked.connect(self._on_jetpack_fly)
         jp_row.addWidget(self.btn_jetpack_toggle)
-        jp_row.addWidget(btn_jetpack_fly)
+        jp_row.addWidget(self.btn_jetpack_fly)
         mbl.addLayout(jp_row)
         left.addWidget(g_mob)
         lay.addLayout(left)
@@ -351,6 +367,8 @@ class VisualAudioTabMixin:
         if hasattr(self, "bar_jetpack_fuel"):
             self.bar_jetpack_fuel.setValue(int(round(self.app.jetpack.fuel * 100)))
             self.btn_jetpack_toggle.setText("Tirar Jetpack" if self.app.has_jetpack() else "Equipar Jetpack")
+            if hasattr(self, "btn_jetpack_fly"):
+                self.btn_jetpack_fly.setText("Turbo Afterburner! ⚡" if self.app.jetpack.flying else "Decolar Agora! 🚀")
         self._refresh_audio_panel()
 
     def _pick_color(self, key: str):
@@ -458,7 +476,8 @@ class VisualAudioTabMixin:
         self._refresh_visual_tab()
 
     def _on_jetpack_fly(self):
-        self.app.trigger_jetpack_flight(auto_equip=True)
+        pref = str(self.cmb_jetpack_mode.currentData() or "") if hasattr(self, "cmb_jetpack_mode") else ""
+        self.app.trigger_jetpack_flight(auto_equip=True, preferred_mode=(pref or None))
         self.refresh_header()
         self._refresh_visual_tab()
 
@@ -583,6 +602,8 @@ class VisualAudioTabMixin:
         if hasattr(self, "bar_jetpack_fuel"):
             self.bar_jetpack_fuel.setValue(int(round(self.app.jetpack.fuel * 100)))
             self.btn_jetpack_toggle.setText("Tirar Jetpack" if self.app.has_jetpack() else "Equipar Jetpack")
+            if hasattr(self, "btn_jetpack_fly"):
+                self.btn_jetpack_fly.setText("Turbo Afterburner! ⚡" if self.app.jetpack.flying else "Decolar Agora! 🚀")
         if hasattr(self, "lbl_voice_output") and hasattr(self.app, "voice_engine"):
             vst = self.app.voice_engine.status()
             piper_tag = "Piper PT-BR pronto" if vst.get("piper_voice_ready") else "SAPI5/Sintetizador nativo"

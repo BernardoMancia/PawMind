@@ -22,11 +22,13 @@ class PetState:
         self.dizzy_until = 0.0
         self.pressing = False
         self.at_desk = False
+        self.going_to_desk = False
         self.desk_top = None
         self.castigo = False
         self.waiting_user = False
         self.sitting = False
         self.user_busy = False
+        self.playing_toy = False
 
     def mark_caress(self, now=None):
         now = time.monotonic() if now is None else now

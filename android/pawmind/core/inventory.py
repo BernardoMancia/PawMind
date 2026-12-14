@@ -1,23 +1,35 @@
 from __future__ import annotations
 
+from collections import deque
 import random
 import time
 from pathlib import Path
 
 from ..store import read_json, write_json
 
+TOY_CATEGORY_LABELS: dict[str, str] = {
+    "todos": "Todos",
+    "esporte": "Física & Esporte",
+    "acao": "Ação & Velocidade",
+    "musica": "Música & Festa",
+    "magia": "Criativo & Mágica",
+    "tech": "Tech & Arcade",
+    "fofo": "Fofo & Relax",
+    "essencial": "Essenciais & Cuidado",
+}
+
 ITEM_CATALOG: dict[str, dict] = {
     "ball": {
         "nome": "Bolinha de Tênis",
-        "categoria": "brinquedo",
+        "categoria": "esporte",
         "starter": True,
         "default_out": True,
         "icone": "ball",
-        "descricao": "Bolinha física para chutar, arremessar e guardar na mochila.",
+        "descricao": "Bolinha física para chutar, arremessar e brincar de embaixadinha pela tela.",
     },
     "notebook": {
         "nome": "Notebook PawOS",
-        "categoria": "computador",
+        "categoria": "essencial",
         "starter": True,
         "default_out": True,
         "icone": "work",
@@ -25,7 +37,7 @@ ITEM_CATALOG: dict[str, dict] = {
     },
     "jetpack": {
         "nome": "Jetpack Voador",
-        "categoria": "equipamento",
+        "categoria": "essencial",
         "starter": True,
         "default_out": False,
         "icone": "jetpack",
@@ -33,7 +45,7 @@ ITEM_CATALOG: dict[str, dict] = {
     },
     "laser": {
         "nome": "Ponteiro Laser",
-        "categoria": "brinquedo",
+        "categoria": "acao",
         "starter": True,
         "default_out": False,
         "icone": "laser",
@@ -41,7 +53,7 @@ ITEM_CATALOG: dict[str, dict] = {
     },
     "music_box": {
         "nome": "Caixa de Música",
-        "categoria": "brinquedo",
+        "categoria": "musica",
         "starter": True,
         "default_out": False,
         "icone": "musicbox",
@@ -49,7 +61,7 @@ ITEM_CATALOG: dict[str, dict] = {
     },
     "treat": {
         "nome": "Petisco Arremessável",
-        "categoria": "brinquedo",
+        "categoria": "essencial",
         "starter": True,
         "default_out": False,
         "icone": "treat",
@@ -57,88 +69,328 @@ ITEM_CATALOG: dict[str, dict] = {
     },
     "yarn_ball": {
         "nome": "Novelo de Lã Mágico",
-        "categoria": "brinquedo",
+        "categoria": "esporte",
         "starter": True,
         "default_out": False,
         "icone": "ball",
-        "descricao": "Novelo colorido que desenrola um fio elástico pela tela enquanto o pet empurra e puxa.",
+        "descricao": "Novelo colorido que desenrola fio elástico enquanto o pet persegue e chuta.",
     },
     "bubble_wand": {
         "nome": "Varinha de Bolhas",
-        "categoria": "brinquedo",
+        "categoria": "magia",
         "starter": True,
         "default_out": False,
         "icone": "sparkles",
-        "descricao": "Sopra bolhas de sabão iridescentes que você e o pet podem estourar na tela.",
+        "descricao": "Sopra bolhas de sabão iridescentes que você e o pet pulam para estourar.",
     },
     "paper_plane": {
         "nome": "Aviãozinho de Papel",
-        "categoria": "brinquedo",
+        "categoria": "acao",
         "starter": True,
         "default_out": False,
         "icone": "jetpack",
-        "descricao": "Aviãozinho aerodinâmico que plana fazendo loopings entre monitores.",
+        "descricao": "Aviãozinho aerodinâmico que plana fazendo loopings para o pet rebater no ar.",
     },
     "rubber_duck": {
         "nome": "Patinho de Borracha Dev",
-        "categoria": "brinquedo",
+        "categoria": "fofo",
         "starter": True,
         "default_out": False,
         "icone": "fun",
-        "descricao": "Faz quack sonoro ao apertar e ajuda o pet no modo rubber-duck debugging!",
+        "descricao": "Faz quack sonoro ao apertar e ajuda o pet no rubber-duck debugging!",
     },
     "disco_ball": {
         "nome": "Globo de Festa Neon",
-        "categoria": "brinquedo",
+        "categoria": "musica",
         "starter": True,
         "default_out": False,
         "icone": "musicbox",
-        "descricao": "Desce do topo da tela projetando feixes neon giratórios para festas e danças.",
+        "descricao": "Desce do topo projetando feixes neon giratórios para o pet dançar embaixo.",
     },
     "sketchpad": {
         "nome": "Lousa de Desenho",
-        "categoria": "criativo",
+        "categoria": "magia",
         "starter": True,
         "default_out": False,
         "icone": "studio",
-        "descricao": "Mini lousa onde o pet desenha pixel-art, rabiscos e recados ao vivo com você.",
+        "descricao": "Mini lousa onde o pet caminha até perto e desenha pixel-arts e rabiscos ao vivo.",
     },
     "trampoline": {
         "nome": "Cama Elástica",
-        "categoria": "brinquedo",
+        "categoria": "esporte",
         "starter": True,
         "default_out": False,
         "icone": "fun",
-        "descricao": "Trampolim elástico no chão da tela para o pet e os brinquedos darem mortais no ar.",
+        "descricao": "Trampolim elástico no chão para o pet correr, pular e dar mortais 360° no ar.",
     },
     "magic_dice": {
         "nome": "Dado Mágico do Destino",
-        "categoria": "brinquedo",
+        "categoria": "magia",
         "starter": True,
         "default_out": False,
-        "icone": "magic",
-        "descricao": "Dado físico arremessável que sorteia desafios, previsões e ideias malucas.",
+        "icone": "sparkles",
+        "descricao": "Dado físico que o pet rola para disparar desafios, fogos, giros e surpresas.",
+    },
+    "skateboard": {
+        "nome": "Skate Turbo",
+        "categoria": "esporte",
+        "starter": True,
+        "default_out": False,
+        "icone": "speed",
+        "descricao": "Skate estiloso com rodinhas giratórias para o pet subir, deslizar e mandar ollies.",
+    },
+    "frisbee": {
+        "nome": "Frisbee Luminoso",
+        "categoria": "esporte",
+        "starter": True,
+        "default_out": False,
+        "icone": "ball",
+        "descricao": "Disco neon flutuante que o pet corre para agarrar no ar e lançar de volta.",
+    },
+    "beach_ball": {
+        "nome": "Bola de Praia Gigante",
+        "categoria": "esporte",
+        "starter": True,
+        "default_out": False,
+        "icone": "ball",
+        "descricao": "Bola leve e colorida de baixa gravidade para embaixadinhas sem deixar cair.",
+    },
+    "boomerang": {
+        "nome": "Bumerangue Curvo",
+        "categoria": "acao",
+        "starter": True,
+        "default_out": False,
+        "icone": "sparkles",
+        "descricao": "Voa girando em curva elíptica e retorna direto para a patinha do pet.",
+    },
+    "pogo_stick": {
+        "nome": "Pula-Pula Molas",
+        "categoria": "esporte",
+        "starter": True,
+        "default_out": False,
+        "icone": "speed",
+        "descricao": "Pula-pula elástico com mola real que faz o pet quicar alegremente pela tela.",
+    },
+    "basketball": {
+        "nome": "Cesta & Basquete",
+        "categoria": "esporte",
+        "starter": True,
+        "default_out": False,
+        "icone": "trophy",
+        "descricao": "Mini tabela com aro e placar ao vivo: o pet faz arremessos comemorando cada cesta.",
+    },
+    "rc_car": {
+        "nome": "Carrinho Controle Remoto",
+        "categoria": "acao",
+        "starter": True,
+        "default_out": False,
+        "icone": "speed",
+        "descricao": "Mini carro turbo com faróis neon e faíscas para o pet apostar corrida no chão.",
+    },
+    "punching_bag": {
+        "nome": "João-Bobo Inflável",
+        "categoria": "esporte",
+        "starter": True,
+        "default_out": False,
+        "icone": "poke",
+        "descricao": "João-bobo com mola pêndulo que balança para frente e trás a cada patadinha.",
+    },
+    "mini_piano": {
+        "nome": "Mini Teclado Sintetizador",
+        "categoria": "musica",
+        "starter": True,
+        "default_out": False,
+        "icone": "music",
+        "descricao": "Teclado colorido de 8 notas clicáveis onde o pet pula improvisando solos.",
+    },
+    "drum_kit": {
+        "nome": "Bateria Pocket",
+        "categoria": "musica",
+        "starter": True,
+        "default_out": False,
+        "icone": "musicbox",
+        "descricao": "Mini bateria com bumbo, caixa e prato que vibram e tocam batidas ao vivo.",
+    },
+    "dj_turntable": {
+        "nome": "Pick-up DJ Scratch",
+        "categoria": "musica",
+        "starter": True,
+        "default_out": False,
+        "icone": "dance",
+        "descricao": "Vitrola neon com disco de vinil giratório para o pet mandar scratch e dançar.",
+    },
+    "confetti_cannon": {
+        "nome": "Canhão de Confete",
+        "categoria": "musica",
+        "starter": True,
+        "default_out": False,
+        "icone": "fireworks",
+        "descricao": "Canhão festivo que o pet aciona disparando explosões de confete colorido.",
+    },
+    "karaoke_mic": {
+        "nome": "Microfone Karaokê Estelar",
+        "categoria": "musica",
+        "starter": True,
+        "default_out": False,
+        "icone": "music",
+        "descricao": "Pedestal luminoso com ondas sonoras onde o pet faz shows de karaokê.",
+    },
+    "magic_wand": {
+        "nome": "Varinha Mágica Estelar",
+        "categoria": "magia",
+        "starter": True,
+        "default_out": False,
+        "icone": "sparkles",
+        "descricao": "Conjura trilhas de poeira estelar, brilhos arco-íris e mini levitação mágica.",
+    },
+    "snow_globe": {
+        "nome": "Globo de Neve Encantado",
+        "categoria": "magia",
+        "starter": True,
+        "default_out": False,
+        "icone": "weather",
+        "descricao": "Globo de cristal com nevasca interna que rodopia quando o pet chacoalha.",
+    },
+    "prism_lamp": {
+        "nome": "Lâmpada de Lava Neon",
+        "categoria": "fofo",
+        "starter": True,
+        "default_out": False,
+        "icone": "sparkles",
+        "descricao": "Lâmpada relaxante com bolhas de lava coloridas que mudam de paleta ao toque.",
+    },
+    "butterfly_jar": {
+        "nome": "Pote de Borboletas",
+        "categoria": "magia",
+        "starter": True,
+        "default_out": False,
+        "icone": "sparkles",
+        "descricao": "Solta borboletas cintilantes voando em voltas para o pet saltar atrás delas.",
+    },
+    "mini_rocket": {
+        "nome": "Foguetinho Espacial",
+        "categoria": "acao",
+        "starter": True,
+        "default_out": False,
+        "icone": "jetpack",
+        "descricao": "Mini foguete em base de lançamento que decola com chama, fumaça e paraquedas.",
+    },
+    "crystal_ball": {
+        "nome": "Bola de Cristal Oráculo",
+        "categoria": "magia",
+        "starter": True,
+        "default_out": False,
+        "icone": "portal",
+        "descricao": "Esfera mística brilhante onde o pet consulta previsões cômicas do futuro.",
+    },
+    "fidget_spinner": {
+        "nome": "Fidget Spinner Neon",
+        "categoria": "tech",
+        "starter": True,
+        "default_out": False,
+        "icone": "roulette",
+        "descricao": "Spinner de 3 pontas com física de rotação e rastro luminoso de alta velocidade.",
+    },
+    "yo_yo": {
+        "nome": "Ioiô Luminoso",
+        "categoria": "acao",
+        "starter": True,
+        "default_out": False,
+        "icone": "ball",
+        "descricao": "Ioiô elástico que faz manobras dorminhoco e volta ao mundo ao comando do pet.",
+    },
+    "mini_drone": {
+        "nome": "Mini Drone Quadricóptero",
+        "categoria": "tech",
+        "starter": True,
+        "default_out": False,
+        "icone": "jetpack",
+        "descricao": "Drone com hélices girando que sobrevoa a tela, tira fotos com flash e brinca de pega-pega.",
+    },
+    "plushie": {
+        "nome": "Pelúcia Abraçável",
+        "categoria": "fofo",
+        "starter": True,
+        "default_out": False,
+        "icone": "caress",
+        "descricao": "Pelúcia fofinha que faz squeak carinhoso, solta corações e acalma tristeza.",
+    },
+    "pizza_box": {
+        "nome": "Caixa de Pizza Quentinha",
+        "categoria": "fofo",
+        "starter": True,
+        "default_out": False,
+        "icone": "treat",
+        "descricao": "Caixa aromática que abre revelando fatias deliciosas e recarrega o bom humor.",
+    },
+    "mini_arcade": {
+        "nome": "Fliperama Mini Retro",
+        "categoria": "tech",
+        "starter": True,
+        "default_out": False,
+        "icone": "arcade",
+        "descricao": "Cabine arcade retrô iluminada onde o pet joga partidas e bate recordes.",
+    },
+    "pinwheel": {
+        "nome": "Cata-Vento Arco-Íris",
+        "categoria": "fofo",
+        "starter": True,
+        "default_out": False,
+        "icone": "sparkles",
+        "descricao": "Cata-vento colorido com física de brisa que gira turbo quando o pet passa correndo.",
     },
 }
 
-EXTRA_TOY_IDS: tuple[str, ...] = (
-    "yarn_ball",
-    "bubble_wand",
-    "paper_plane",
-    "rubber_duck",
-    "disco_ball",
-    "sketchpad",
-    "trampoline",
-    "magic_dice",
+EXTRA_TOY_IDS: tuple[str, ...] = tuple(
+    k for k in ITEM_CATALOG if k not in ("ball", "notebook", "jetpack", "laser", "music_box", "treat")
 )
 
-AUTONOMY_MIN_GAP_S = 28.0
+ALL_PLAYABLE_TOY_IDS: tuple[str, ...] = tuple(
+    k for k in ITEM_CATALOG if k not in ("notebook", "jetpack", "treat")
+)
+
+MUSIC_CLASH_TOYS: frozenset[str] = frozenset({
+    "music_box",
+    "mini_piano",
+    "drum_kit",
+    "dj_turntable",
+    "karaoke_mic",
+})
+
+AUTONOMY_MIN_GAP_S = 20.0
 BALL_STOW_IDLE_S = 75.0
 NOTEBOOK_STOW_IDLE_S = 90.0
 TOY_STOW_IDLE_S = 55.0
 JETPACK_STOW_IDLE_S = 22.0
 LASER_MAX_SESSION_S = 26.0
 LASER_COOLDOWN_S = 240.0
+
+_PLAY_ELIGIBLE_MOODS = frozenset({
+    "feliz",
+    "curioso",
+    "contente",
+    "empolgado",
+    "inspirado",
+    "travesso",
+    "orgulhoso",
+    "apaixonado",
+    "observando",
+    "entediado",
+    "confuso",
+    "sarcastico",
+    "envergonhado",
+})
+
+_JETPACK_MOODS = frozenset({
+    "feliz",
+    "curioso",
+    "contente",
+    "empolgado",
+    "inspirado",
+    "travesso",
+    "orgulhoso",
+    "apaixonado",
+})
 
 
 class PetInventory:
@@ -147,6 +399,7 @@ class PetInventory:
         self.items: dict[str, dict] = {}
         self.last_autonomous_at: float = 0.0
         self._laser_cooldown_until: float = 0.0
+        self._recent_taken: deque[str] = deque(maxlen=14)
         self.total_auto_actions: int = 0
         self.dirty: bool = False
         self._init_defaults()
@@ -215,7 +468,7 @@ class PetInventory:
 
     def to_dict(self) -> dict:
         return {
-            "version": 2,
+            "version": 3,
             "all_unlocked": True,
             "total_auto_actions": self.total_auto_actions,
             "items": {k: dict(v) for k, v in self.items.items()},
@@ -231,6 +484,9 @@ class PetInventory:
     def is_locked(self, item_id: str) -> bool:
         rec = self.items.get(item_id)
         return bool(rec and rec["locked"])
+
+    def active_toy_ids(self) -> list[str]:
+        return [k for k in ALL_PLAYABLE_TOY_IDS if self.is_out(k)]
 
     def grant(self, item_id: str) -> bool:
         if item_id not in self.items:
@@ -263,6 +519,7 @@ class PetInventory:
             rec["last_changed"] = ts
             if flag:
                 rec["uses"] = int(rec.get("uses", 0)) + 1
+                self._recent_taken.append(item_id)
             elif item_id == "laser":
                 mono_ref = time.monotonic() if now_mono is None else float(now_mono)
                 self._laser_cooldown_until = mono_ref + LASER_COOLDOWN_S
@@ -290,6 +547,36 @@ class PetInventory:
             })
         return rows
 
+    def _pick_diverse_toy(
+        self,
+        candidates: list[str],
+        *,
+        cognitive=None,
+        self_identity=None,
+        rng=None,
+    ) -> str:
+        r = rng or random
+        recent_set = set(self._recent_taken)
+        fresh = [c for c in candidates if c not in recent_set]
+        pool = fresh if fresh else list(candidates)
+        if self_identity is not None and hasattr(self_identity, "get_affinity"):
+            weights = []
+            for c in pool:
+                aff = float(self_identity.get_affinity("toys", c))
+                uses = int(self.items.get(c, {}).get("uses", 0))
+                novelty_bonus = 1.35 if uses == 0 else (1.0 / (1.0 + min(uses, 10) * 0.08))
+                w = max(0.12, (1.0 + aff * 0.75) * novelty_bonus)
+                if cognitive is not None and hasattr(cognitive, "contextual_score"):
+                    cs = float(cognitive.contextual_score("backpack_item", c))
+                    w = max(0.06, w * (1.0 + max(-0.5, min(0.5, cs * 0.4))))
+                weights.append(w)
+            if hasattr(r, "choices"):
+                return r.choices(pool, weights=weights, k=1)[0]
+            return r.choice(pool)
+        if cognitive is not None and hasattr(cognitive, "choose_contextual") and r.random() < 0.35:
+            return cognitive.choose_contextual("backpack_item", pool)
+        return r.choice(pool)
+
     def decide_action(
         self,
         now_mono: float,
@@ -315,6 +602,7 @@ class PetInventory:
         jetpack_equipped: bool = False,
         autonomy_level: str = "full",
         cognitive=None,
+        self_identity=None,
         allow_autonomy: bool = True,
         min_gap_s: float = AUTONOMY_MIN_GAP_S,
         rng=None,
@@ -352,8 +640,7 @@ class PetInventory:
             return None
 
         if asleep or energy < 0.22:
-            stow_order = ("laser", "disco_ball", "bubble_wand", "paper_plane", "yarn_ball",
-                          "trampoline", "magic_dice", "rubber_duck", "sketchpad", "music_box", "ball", "notebook")
+            stow_order = ("laser",) + EXTRA_TOY_IDS + ("music_box", "ball", "notebook")
             for item_id in stow_order:
                 if self.is_out(item_id) and not self.is_locked(item_id):
                     if item_id == "notebook" and at_desk:
@@ -394,11 +681,10 @@ class PetInventory:
                 self.last_autonomous_at = now_mono
                 return {"action": "take", "item": "disco_ball", "reason": "party_groove"}
 
-        active_toys_count = sum(1 for k in ITEM_CATALOG if k not in ("notebook", "jetpack") and self.is_out(k))
-        playful_moods = ("feliz", "curioso", "contente", "empolgado", "inspirado", "travesso", "orgulhoso", "apaixonado")
+        active_toys_count = sum(1 for k in ALL_PLAYABLE_TOY_IDS if self.is_out(k))
         if (
             autonomy_level == "full"
-            and emotion in playful_moods
+            and emotion in _JETPACK_MOODS
             and energy >= 0.50
             and not jetpack_equipped
             and not self.is_locked("jetpack")
@@ -406,31 +692,37 @@ class PetInventory:
         ):
             self.last_autonomous_at = now_mono
             return {"action": "take", "item": "jetpack", "reason": "jetpack_adventure"}
-        if emotion in playful_moods and energy >= 0.40 and active_toys_count < 3:
+
+        if emotion in _PLAY_ELIGIBLE_MOODS and energy >= 0.34 and active_toys_count < 3 and not at_desk:
             candidates: list[str] = []
-            for tid in ("ball", "music_box", "yarn_ball", "bubble_wand", "paper_plane",
-                        "rubber_duck", "disco_ball", "sketchpad", "trampoline", "magic_dice", "notebook"):
-                if tid == "music_box" and music_active:
+            for tid in ALL_PLAYABLE_TOY_IDS:
+                if tid == "laser":
+                    continue
+                if music_active and tid in MUSIC_CLASH_TOYS:
                     continue
                 if not self.is_out(tid) and not self.is_locked(tid):
                     candidates.append(tid)
             if not self.is_out("laser") and not self.is_locked("laser") and now_mono >= self._laser_cooldown_until:
                 candidates.append("laser")
-            if autonomy_level == "full" and not jetpack_equipped and not self.is_locked("jetpack") and energy >= 0.50:
-                candidates.append("jetpack")
             if candidates:
                 if cognitive is not None and hasattr(cognitive, "contextual_score"):
                     filtered = [c for c in candidates if cognitive.contextual_score("backpack_item", c) > -0.45]
                     if filtered:
                         candidates = filtered
-                chance = 0.56 if autonomy_level == "full" else 0.36
+                if active_toys_count == 0 or emotion == "entediado":
+                    chance = 0.78 if autonomy_level == "full" else 0.52
+                else:
+                    chance = 0.58 if autonomy_level == "full" else 0.36
                 if r.random() < chance:
-                    if cognitive is not None and hasattr(cognitive, "choose_contextual"):
-                        chosen = cognitive.choose_contextual("backpack_item", candidates)
-                    else:
-                        chosen = r.choice(candidates)
+                    chosen = self._pick_diverse_toy(
+                        candidates,
+                        cognitive=cognitive,
+                        self_identity=self_identity,
+                        rng=r,
+                    )
                     self.last_autonomous_at = now_mono
-                    return {"action": "take", "item": chosen, "reason": "playful_mood"}
+                    reason = "bored_play" if emotion == "entediado" else "playful_mood"
+                    return {"action": "take", "item": chosen, "reason": reason}
         return None
 
 

@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.CheckBox;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -19,7 +20,9 @@ public class BackpackShopActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView lblStatus;
-    private LinearLayout backpackBox, themesBox;
+    private LinearLayout filterRow, backpackBox, themesBox;
+    private String selectedCategory = "todos";
+    private JSONObject lastInv, lastShop;
 
     private String memDir() { return MemoryActivity.directory(this).getAbsolutePath(); }
 
@@ -32,7 +35,7 @@ public class BackpackShopActivity extends Activity {
         scroll.addView(layout);
 
         Design.label(layout, "MOCHILA & BRINQUEDOS LIVRES");
-        TextView title = Design.text(this, "14 Brinquedos 100% Liberados", 26, Design.TEXT);
+        TextView title = Design.text(this, "40 Brinquedos 100% Liberados", 26, Design.TEXT);
         layout.addView(title);
         lblStatus = Design.text(this, "Carregando mochila...", 15, Design.ACCENT);
         lblStatus.setPadding(0, Design.dp(this, 4), 0, Design.dp(this, 10));
@@ -40,7 +43,7 @@ public class BackpackShopActivity extends Activity {
 
         LinearLayout prefsCard = Design.card(this, layout);
         CheckBox autoBp = new CheckBox(this);
-        autoBp.setText("Mochila Autônoma (pet pega e guarda brinquedos sozinho)");
+        autoBp.setText("Mochila Autônoma (pet pega, brinca e guarda sozinho)");
         autoBp.setChecked(getSharedPreferences("pet", 0).getBoolean("auto_backpack", true));
         autoBp.setOnCheckedChangeListener((b, on) -> {
             getSharedPreferences("pet", 0).edit().putBoolean("auto_backpack", on).apply();
@@ -49,8 +52,17 @@ public class BackpackShopActivity extends Activity {
             }
         });
         prefsCard.addView(autoBp);
+        Design.iconButton(prefsCard, "sparkles", "Pegar Brinquedo Aleatório Agora", "primary", this::takeRandomToy);
+        Design.iconButton(prefsCard, "backpack", "Guardar Todos os Brinquedos", "secondary", this::stowAllToys);
 
-        Design.label(layout, "TODOS OS 14 BRINQUEDOS (SEM LOJA)");
+        Design.label(layout, "FILTRAR POR CATEGORIA");
+        HorizontalScrollView hScroll = new HorizontalScrollView(this);
+        filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        hScroll.addView(filterRow);
+        layout.addView(hScroll);
+
+        Design.label(layout, "TODOS OS 40 BRINQUEDOS & ITENS (SEM LOJA)");
         backpackBox = Design.column(this);
         layout.addView(backpackBox);
 
@@ -70,17 +82,51 @@ public class BackpackShopActivity extends Activity {
                 String shopRaw = PythonBridge.module(this).callAttr("shop_api", memDir(), "status", "{}").toString();
                 JSONObject inv = new JSONObject(invRaw);
                 JSONObject shop = new JSONObject(shopRaw);
-                ui.post(() -> { if (!isDestroyed()) render(inv, shop); });
+                ui.post(() -> { if (!isDestroyed()) { lastInv = inv; lastShop = shop; render(inv, shop); } });
             } catch (Exception err) {
                 ui.post(() -> { if (!isDestroyed()) lblStatus.setText("Erro ao carregar: " + err.getMessage()); });
             }
         });
     }
 
+    private void renderFilters() {
+        filterRow.removeAllViews();
+        String[][] cats = {
+                {"todos", "Todos"},
+                {"na_tela", "Na Tela"},
+                {"esporte", "Esporte"},
+                {"acao", "Ação"},
+                {"musica", "Música"},
+                {"magia", "Mágica"},
+                {"tech", "Tech"},
+                {"fofo", "Fofo"},
+                {"essencial", "Essencial"}
+        };
+        for (String[] c : cats) {
+            boolean active = c[0].equals(selectedCategory);
+            android.widget.Button btn = Design.button(filterRow, c[1], active ? "primary" : "secondary", () -> {
+                selectedCategory = c[0];
+                if (lastInv != null && lastShop != null) render(lastInv, lastShop);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = Design.dp(this, 6);
+            btn.setLayoutParams(lp);
+        }
+        Design.styleTree(filterRow);
+    }
+
     private void render(JSONObject inv, JSONObject shop) {
+        renderFilters();
         JSONArray items = inv.optJSONArray("items");
-        int totalToys = items != null ? items.length() : 14;
-        lblStatus.setText(totalToys + " brinquedos livres · Petiscos ilimitados · Tema: " + shop.optString("notebook_theme", "classic"));
+        int totalToys = items != null ? items.length() : 40;
+        int outCount = 0;
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject row = items.optJSONObject(i);
+                if (row != null && row.optBoolean("out")) outCount++;
+            }
+        }
+        lblStatus.setText(totalToys + " brinquedos livres · " + outCount + " na tela · Tema: " + shop.optString("notebook_theme", "classic"));
         backpackBox.removeAllViews();
         if (items != null) {
             for (int i = 0; i < items.length(); i++) {
@@ -88,10 +134,14 @@ public class BackpackShopActivity extends Activity {
                 if (row == null) continue;
                 String id = row.optString("id");
                 String nome = row.optString("nome");
+                String cat = row.optString("categoria", "esporte");
                 boolean out = row.optBoolean("out");
                 boolean locked = row.optBoolean("locked");
+                if ("na_tela".equals(selectedCategory) && !out) continue;
+                if (!"todos".equals(selectedCategory) && !"na_tela".equals(selectedCategory) && !selectedCategory.equals(cat)) continue;
                 LinearLayout card = Design.card(this, backpackBox);
-                card.addView(Design.text(this, nome + (locked ? " [Travado]" : ""), 17, Design.TEXT));
+                int uses = row.optInt("uses", 0);
+                card.addView(Design.text(this, nome + (locked ? " [Travado]" : "") + (uses > 0 ? " · Usos: " + uses : ""), 17, Design.TEXT));
                 card.addView(Design.text(this, (out ? "Na tela agora" : "Na mochila") + " — " + row.optString("descricao", ""), 12, Design.MUTED));
                 String btnTxt = "treat".equals(id) ? "Jogar Petisco na Tela" : (out ? "Guardar na Mochila" : "Usar Brinquedo");
                 Design.iconButton(card, row.optString("icone", "backpack"), btnTxt, out ? "secondary" : "primary", () -> toggleItem(id, out));
@@ -129,6 +179,51 @@ public class BackpackShopActivity extends Activity {
         }
         Design.styleTree(backpackBox);
         Design.styleTree(themesBox);
+    }
+
+    private void takeRandomToy() {
+        String cat = "na_tela".equals(selectedCategory) ? "todos" : selectedCategory;
+        worker.execute(() -> {
+            try {
+                String raw = PythonBridge.module(this)
+                        .callAttr("inventory_api", memDir(), "take_random", new JSONObject().put("category", cat).toString()).toString();
+                JSONObject res = new JSONObject(raw);
+                ui.post(() -> {
+                    if (isDestroyed()) return;
+                    Toast.makeText(this, res.optString("message", ""), Toast.LENGTH_SHORT).show();
+                    String picked = res.optString("item", "");
+                    if (res.optBoolean("ok") && !picked.isEmpty()) {
+                        SoundEngine.play(this, "pickup");
+                        if (PetService.running) {
+                            startService(new Intent(this, PetService.class).setAction("backpack_take").putExtra("item", picked));
+                        }
+                    }
+                    reload();
+                });
+            } catch (Exception err) {
+                ui.post(() -> { if (!isDestroyed()) Toast.makeText(this, err.getMessage(), Toast.LENGTH_SHORT).show(); });
+            }
+        });
+    }
+
+    private void stowAllToys() {
+        worker.execute(() -> {
+            try {
+                String raw = PythonBridge.module(this).callAttr("inventory_api", memDir(), "stow_all", "{}").toString();
+                JSONObject res = new JSONObject(raw);
+                ui.post(() -> {
+                    if (isDestroyed()) return;
+                    Toast.makeText(this, res.optString("message", ""), Toast.LENGTH_SHORT).show();
+                    SoundEngine.play(this, "stow");
+                    if (PetService.running) {
+                        startService(new Intent(this, PetService.class).setAction("backpack_stow_all"));
+                    }
+                    reload();
+                });
+            } catch (Exception err) {
+                ui.post(() -> { if (!isDestroyed()) Toast.makeText(this, err.getMessage(), Toast.LENGTH_SHORT).show(); });
+            }
+        });
     }
 
     private void toggleItem(String id, boolean currentlyOut) {

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -12,6 +14,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...core.inventory import ITEM_CATALOG, TOY_CATEGORY_LABELS
+from ...core.self_identity import affinity_label
 from ...core.shop import NOTEBOOK_THEMES
 
 
@@ -21,20 +25,51 @@ class BackpackShopTabMixin:
         lay = QVBoxLayout(w)
 
         top = QHBoxLayout()
-        self.chk_auto_backpack = QCheckBox("Mochila Autônoma (pet pega e guarda brinquedos sozinho)")
+        self.chk_auto_backpack = QCheckBox("Mochila Autônoma (pet pega, brinca e guarda sozinho)")
         self.chk_auto_backpack.toggled.connect(self._on_toggle_auto_backpack)
         top.addWidget(self.chk_auto_backpack, 1)
         self.chk_lock_wardrobe = QCheckBox("Travar visual atual (não trocar acessórios sozinho)")
         self.chk_lock_wardrobe.toggled.connect(self._on_toggle_lock_wardrobe)
         top.addWidget(self.chk_lock_wardrobe)
-        b_tidy = QPushButton("Recolher bilhetes soltos")
-        b_tidy.clicked.connect(self._on_tidy_notes)
-        top.addWidget(b_tidy)
-        self.lbl_coins = QLabel("Todos os 14 brinquedos & temas 100% liberados")
+        self.lbl_coins = QLabel(f"Todos os {len(ITEM_CATALOG)} brinquedos & itens 100% liberados")
         top.addWidget(self.lbl_coins)
         lay.addLayout(top)
 
-        bp_box = QGroupBox("Mochila & Brinquedos (14 Itens Físicos 100% Liberados)")
+        actions_row = QHBoxLayout()
+        b_rand = QPushButton("🎲 Brinquedo Aleatório")
+        b_rand.setProperty("primary", True)
+        b_rand.clicked.connect(self._on_take_random_toy)
+        actions_row.addWidget(b_rand)
+        b_play = QPushButton("▶ Mandar Pet Brincar Agora")
+        b_play.clicked.connect(self._on_play_now_toy)
+        actions_row.addWidget(b_play)
+        b_stow_all = QPushButton("🎒 Guardar Todos")
+        b_stow_all.clicked.connect(self._on_stow_all_toys)
+        actions_row.addWidget(b_stow_all)
+        b_tidy = QPushButton("🧹 Recolher Bilhetes")
+        b_tidy.clicked.connect(self._on_tidy_notes)
+        actions_row.addWidget(b_tidy)
+        lay.addLayout(actions_row)
+
+        filter_row = QHBoxLayout()
+        self.cb_toy_category = QComboBox()
+        self.cb_toy_category.addItem(f"Todos ({len(ITEM_CATALOG)})", "todos")
+        self.cb_toy_category.addItem("Na Tela Agora", "na_tela")
+        for cat_key, cat_lbl in TOY_CATEGORY_LABELS.items():
+            if cat_key == "todos":
+                continue
+            cnt = sum(1 for m in ITEM_CATALOG.values() if m.get("categoria") == cat_key)
+            if cnt > 0:
+                self.cb_toy_category.addItem(f"{cat_lbl} ({cnt})", cat_key)
+        self.cb_toy_category.currentIndexChanged.connect(self._refresh_backpack_shop_tab)
+        filter_row.addWidget(self.cb_toy_category)
+        self.ed_toy_search = QLineEdit()
+        self.ed_toy_search.setPlaceholderText("Buscar brinquedo (skate, drone, piano, pizza, bolhas, fliperama...)")
+        self.ed_toy_search.textChanged.connect(self._refresh_backpack_shop_tab)
+        filter_row.addWidget(self.ed_toy_search, 1)
+        lay.addLayout(filter_row)
+
+        bp_box = QGroupBox(f"Mochila & Brinquedos ({len(ITEM_CATALOG)} Itens Físicos 100% Liberados)")
         bp_outer = QVBoxLayout(bp_box)
         bp_scroll = QScrollArea()
         bp_scroll.setWidgetResizable(True)
@@ -42,7 +77,7 @@ class BackpackShopTabMixin:
         self._bp_rows_layout = QVBoxLayout(self._bp_container)
         bp_scroll.setWidget(self._bp_container)
         bp_outer.addWidget(bp_scroll)
-        lay.addWidget(bp_box, 2)
+        lay.addWidget(bp_box, 3)
 
         extras_box = QGroupBox("Temas do Notebook PawOS & Extras Climáticos (Todos Livres)")
         s_outer = QVBoxLayout(extras_box)
@@ -68,6 +103,34 @@ class BackpackShopTabMixin:
 
     def _on_tidy_notes(self):
         self.app.inventory_ctl.request_stow("notes", auto=False, walk_first=True, announce=True)
+
+    def _on_take_random_toy(self):
+        cat = str(self.cb_toy_category.currentData() or "todos") if hasattr(self, "cb_toy_category") else "todos"
+        if cat == "na_tela":
+            cat = "todos"
+        ok, msg = self.app.inventory_ctl.request_take_random(auto=False, category=cat, announce=True)
+        if not ok:
+            QMessageBox.information(self, "Mochila & Brinquedos", msg)
+        self._refresh_backpack_shop_tab()
+        self.refresh_header()
+
+    def _on_play_now_toy(self):
+        ok, msg = self.app.inventory_ctl.request_play_now(announce=True)
+        if not ok:
+            QMessageBox.information(self, "Mochila & Brinquedos", msg)
+        self._refresh_backpack_shop_tab()
+        self.refresh_header()
+
+    def _on_stow_all_toys(self):
+        ok, msg = self.app.inventory_ctl.request_stow_all(auto=False, announce=True)
+        if not ok:
+            QMessageBox.information(self, "Mochila & Brinquedos", msg)
+        self._refresh_backpack_shop_tab()
+        self.refresh_header()
+
+    def _on_focus_toy(self, item_id: str):
+        self.app.inventory_ctl.focus_toy(item_id, duration=20.0)
+        self._refresh_backpack_shop_tab()
 
     def _clear_layout(self, layout):
         while layout.count():
@@ -126,16 +189,46 @@ class BackpackShopTabMixin:
         out_count = sum(1 for row in catalog if row["out"])
         self.lbl_coins.setText(f"{len(catalog)} Brinquedos Livres  |  {out_count} na tela  |  Petiscos: Ilimitados")
 
+        sel_cat = str(self.cb_toy_category.currentData() or "todos") if hasattr(self, "cb_toy_category") else "todos"
+        q = self.ed_toy_search.text().strip().lower() if hasattr(self, "ed_toy_search") else ""
+        ident = getattr(self.app, "self_identity", None)
+
         self._clear_layout(self._bp_rows_layout)
+        shown = 0
         for row_data in catalog:
-            r = QHBoxLayout()
             iid = row_data["id"]
             out = row_data["out"]
             locked = row_data["locked"]
+            cat = row_data.get("categoria", "esporte")
+            if sel_cat == "na_tela" and not out:
+                continue
+            if sel_cat not in ("todos", "na_tela") and cat != sel_cat:
+                continue
+            if q and q not in row_data["nome"].lower() and q not in row_data["descricao"].lower() and q not in iid.lower():
+                continue
+            shown += 1
+            r = QHBoxLayout()
             status_txt = "Na tela" if out else "Na mochila"
-            lbl = QLabel(f"{row_data['nome']}  —  {status_txt}" + (" [Travado]" if locked else "") + f"\n{row_data['descricao']}")
+            cat_txt = TOY_CATEGORY_LABELS.get(cat, cat)
+            aff_txt = ""
+            if ident is not None and iid not in ("notebook", "treat"):
+                sc = ident.get_affinity("toys", iid)
+                if sc >= 0.28:
+                    aff_txt = f" · ❤️ {affinity_label(sc)}"
+            uses_txt = f" · Usos: {row_data.get('uses', 0)}" if row_data.get("uses", 0) > 0 else ""
+            lbl = QLabel(
+                f"{row_data['nome']}  [{cat_txt}]  —  {status_txt}"
+                + (" [Travado]" if locked else "")
+                + aff_txt
+                + uses_txt
+                + f"\n{row_data['descricao']}"
+            )
             lbl.setWordWrap(True)
             r.addWidget(lbl, 1)
+            if out and iid not in ("notebook", "jetpack", "treat"):
+                btn_go = QPushButton("Brincar")
+                btn_go.clicked.connect(lambda _=False, k=iid: self._on_focus_toy(k))
+                r.addWidget(btn_go)
             btn_act = QPushButton("Guardar" if out else ("Jogar Petisco" if iid == "treat" else "Pegar"))
             btn_act.clicked.connect(lambda _=False, k=iid, o=out: self._on_backpack_toggle(k, o))
             r.addWidget(btn_act)
@@ -143,6 +236,8 @@ class BackpackShopTabMixin:
             btn_lk.clicked.connect(lambda _=False, k=iid, lk=locked: self._on_backpack_lock(k, lk))
             r.addWidget(btn_lk)
             self._bp_rows_layout.addLayout(r)
+        if shown == 0:
+            self._bp_rows_layout.addWidget(QLabel("Nenhum brinquedo encontrado com esse filtro."))
         self._bp_rows_layout.addStretch(1)
 
         self._clear_layout(self._shop_rows_layout)
