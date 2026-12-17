@@ -18,6 +18,7 @@ from ..plataforma.audio_router import VolumeGuard, play_pcm_winmm, resolve_activ
 from ..plataforma.cuda_loader import attach_runtime_paths
 from .voice_neural_client import (
     has_trained_voice,
+    neural_voice_runtime_state,
     stop_neural_voice_worker,
     synthesize_neural_character_pcm,
     trained_voice_info,
@@ -55,8 +56,11 @@ CHARACTER_VOICE_SIGNATURES: dict[str, tuple[float, float]] = {
 
 
 def default_voices_dir() -> Path:
-    local = os.environ.get("LOCALAPPDATA") or str(Path.home())
-    return Path(local) / "PawMind" / "voices"
+    override = os.environ.get("PAWMIND_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser() / "voices"
+    local = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME")
+    return (Path(local) / "PawMind" / "voices") if local else (Path.home() / ".pawmind" / "voices")
 
 
 def apply_emotion_dsp(
@@ -308,6 +312,8 @@ def _has_piper_onnx_cached(ttl_s: float = 15.0) -> bool:
 
 
 def synthesize_piper_pcm(text: str, voice_model: Path | None = None) -> tuple[np.ndarray, int] | None:
+    if voice_model is None and not _has_piper_onnx_cached():
+        return None
     attach_runtime_paths()
     try:
         from piper_tts.voice import PiperVoice
@@ -422,6 +428,7 @@ class PetVoiceEngine:
         self._queue: queue.Queue = queue.Queue(maxsize=8)
         self._state_lock = threading.Lock()
         self._queued_items = 0
+        self._priority_gen = 0
         self._worker_active = False
         self._stop_ev = threading.Event()
         self._interrupt_ev = threading.Event()
@@ -429,12 +436,13 @@ class PetVoiceEngine:
         self._offscreen = os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen"
 
     def start(self):
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._stop_ev.clear()
-        self._interrupt_ev.clear()
-        self._thread = threading.Thread(target=self._worker, name="PawMindVoiceEngine", daemon=True)
-        self._thread.start()
+        with self._state_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop_ev.clear()
+            self._interrupt_ev.clear()
+            self._thread = threading.Thread(target=self._worker, name="PawMindVoiceEngine", daemon=True)
+            self._thread.start()
 
     def warmup_async(self):
         if not self.enabled or self._offscreen:
@@ -478,16 +486,32 @@ class PetVoiceEngine:
         max_shout_cap: float | None = None,
         preferred_output: str | None = None,
     ):
-        if enabled is not None:
-            self.enabled = bool(enabled)
-        if engine_preference is not None:
-            self.engine_preference = str(engine_preference).strip().lower()
-        if allow_dynamic_volume is not None:
-            self.allow_dynamic_volume = bool(allow_dynamic_volume)
-        if max_shout_cap is not None:
-            self.volume_guard.set_max_shout_cap(max_shout_cap)
-        if preferred_output is not None:
-            self.preferred_output = str(preferred_output)
+        turned_off = False
+        should_warm = False
+        with self._state_lock:
+            if enabled is not None:
+                turned_off = self.enabled and not bool(enabled)
+                self.enabled = bool(enabled)
+            if engine_preference is not None:
+                self.engine_preference = str(engine_preference).strip().lower()
+            if allow_dynamic_volume is not None:
+                self.allow_dynamic_volume = bool(allow_dynamic_volume)
+            if max_shout_cap is not None:
+                self.volume_guard.set_max_shout_cap(max_shout_cap)
+            if preferred_output is not None:
+                self.preferred_output = str(preferred_output)
+            if turned_off:
+                self._priority_gen += 1
+                self._interrupt_ev.set()
+                while not self._queue.empty():
+                    try:
+                        self._queue.get_nowait()
+                    except queue.Empty:
+                        break
+                self._queued_items = 0
+            should_warm = bool(self.enabled and self.engine_preference in ("auto", "neural"))
+        if should_warm:
+            self.warmup_async()
 
     def synthesize(self, text: str, *, emotion: str = "observando", delivery: str = "normal") -> tuple[np.ndarray, int, str]:
         clean = str(text or "").strip()[:360]
@@ -503,6 +527,7 @@ class PetVoiceEngine:
                     pet_id=self.pet_id,
                     emotion=emotion,
                     delivery=delivery,
+                    wait_if_warming=True,
                 )
                 if res is not None:
                     used = "neural"
@@ -565,25 +590,51 @@ class PetVoiceEngine:
             return pcm.size > 0
         self.start()
         if priority:
-            self._interrupt_ev.set()
             with self._state_lock:
+                self._priority_gen += 1
+                gen = self._priority_gen
+                self._interrupt_ev.set()
                 while not self._queue.empty():
                     try:
                         self._queue.get_nowait()
                     except queue.Empty:
                         break
                 self._queued_items = 0
+                try:
+                    self._queue.put_nowait((clean, str(emotion or "observando"), str(delivery or "normal"), gen))
+                    self._queued_items += 1
+                    return True
+                except queue.Full:
+                    return False
+        if (
+            self.engine_preference in ("auto", "neural")
+            and has_trained_voice(self.pet_id)
+            and not neural_voice_runtime_state(self.pet_id).get("warm")
+        ):
+            with self._state_lock:
+                if self._queued_items >= 1 or self._worker_active:
+                    return False
         try:
             with self._state_lock:
-                self._queue.put_nowait((clean, str(emotion or "observando"), str(delivery or "normal")))
+                gen = self._priority_gen
+                self._queue.put_nowait((clean, str(emotion or "observando"), str(delivery or "normal"), gen))
                 self._queued_items += 1
             return True
         except queue.Full:
             return False
 
-    def speak_blocking(self, text: str, *, emotion: str = "observando", delivery: str = "normal") -> dict:
+    def speak_blocking(
+        self,
+        text: str,
+        *,
+        emotion: str = "observando",
+        delivery: str = "normal",
+        item_gen: int | None = None,
+    ) -> dict:
         clean = str(text or "").strip()[:360]
-        self._interrupt_ev.clear()
+        with self._state_lock:
+            if item_gen is None or item_gen == self._priority_gen:
+                self._interrupt_ev.clear()
         snap = self._audio_snapshot_fn() if callable(self._audio_snapshot_fn) else None
         route = resolve_active_audio_output(
             snap,
@@ -598,13 +649,16 @@ class PetVoiceEngine:
         self.last_text = clean
         played = False
         vol_rec = {}
-        if pcm.size > 0 and not self._offscreen and not self._stop_ev.is_set() and not self._interrupt_ev.is_set():
+        with self._state_lock:
+            stale = item_gen is not None and item_gen != self._priority_gen
+        if pcm.size > 0 and not self._offscreen and not self._stop_ev.is_set() and not stale and not self._interrupt_ev.is_set():
             self._set_speaking(True)
             try:
                 with self.volume_guard.guarded(
                     delivery,
                     wasapi_device_id=route.get("wasapi_id", ""),
                     allow_volume_shift=self.allow_dynamic_volume,
+                    is_default_output=bool(route.get("is_default", True)),
                 ) as rec:
                     vol_rec = rec
                     played = self._play_pcm_on_device(pcm, sr, route)
@@ -696,17 +750,19 @@ class PetVoiceEngine:
                 continue
             if item is None:
                 break
-            text, emotion, delivery = item
+            text, emotion, delivery, gen = item
             with self._state_lock:
+                self._queued_items = max(0, self._queued_items - 1)
+                if gen != self._priority_gen or not self.enabled:
+                    continue
                 self._worker_active = True
             try:
-                self.speak_blocking(text, emotion=emotion, delivery=delivery)
+                self.speak_blocking(text, emotion=emotion, delivery=delivery, item_gen=gen)
             except Exception:
                 pass
             finally:
                 with self._state_lock:
                     self._worker_active = False
-                    self._queued_items = max(0, self._queued_items - 1)
 
     def status(self) -> dict:
         snap = self._audio_snapshot_fn() if callable(self._audio_snapshot_fn) else None
@@ -717,6 +773,7 @@ class PetVoiceEngine:
         )
         piper_avail = _has_piper_onnx_cached()
         neural_info = trained_voice_info(self.pet_id)
+        neural_rt = neural_voice_runtime_state(self.pet_id) if neural_info is not None else {"warm": False, "warming": False, "last_error": ""}
         return {
             "enabled": self.enabled,
             "speaking": self.speaking,
@@ -724,6 +781,8 @@ class PetVoiceEngine:
             "last_engine_used": self.last_engine_used,
             "piper_voice_ready": piper_avail,
             "neural_voice_ready": neural_info is not None,
+            "neural_voice_warm": bool(neural_rt.get("warm")),
+            "neural_voice_warming": bool(neural_rt.get("warming")),
             "neural_voice_info": neural_info,
             "active_output": route["name"],
             "available_outputs": route["available_outputs"],

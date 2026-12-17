@@ -155,9 +155,11 @@ final class PetArt {
         });
     }
 
-    static synchronized RigParts loadRig(Context context, String id) {
+    static RigParts loadRig(Context context, String id) {
         if (standaloneAssetFor(id) == null) return null;
-        if (rigCache.containsKey(id)) return rigCache.get(id);
+        synchronized (PetArt.class) {
+            if (rigCache.containsKey(id)) return rigCache.get(id);
+        }
         try {
             String base = "art/rig/" + id + "/";
             Bitmap head = decodeRigPart(context, base + "head.png", 256);
@@ -172,9 +174,13 @@ final class PetArt {
             Bitmap lwing = "luke".equals(id) ? decodeRigPart(context, base + "lwing.png", 192) : null;
             Bitmap rwing = "luke".equals(id) ? decodeRigPart(context, base + "rwing.png", 192) : null;
             RigParts rig = new RigParts(head, torso, larm, rarm, lleg, rleg, lwing, rwing);
-            rigCache.put(id, rig);
-            while (rigCache.size() > MAX_RIG_CACHE_ENTRIES) {
-                rigCache.remove(rigCache.keySet().iterator().next());
+            synchronized (PetArt.class) {
+                RigParts existing = rigCache.get(id);
+                if (existing != null) return existing;
+                rigCache.put(id, rig);
+                while (rigCache.size() > MAX_RIG_CACHE_ENTRIES) {
+                    rigCache.remove(rigCache.keySet().iterator().next());
+                }
             }
             return rig;
         } catch (OutOfMemoryError | RuntimeException e) {
@@ -213,16 +219,18 @@ final class PetArt {
         });
     }
 
-    static synchronized Bitmap load(Context context, String id, int frame) {
+    static Bitmap load(Context context, String id, int frame) {
         return load(context, id, frame, DEFAULT_TARGET_SIZE);
     }
 
-    static synchronized Bitmap load(Context context, String id, int frame, int targetSize) {
+    static Bitmap load(Context context, String id, int frame, int targetSize) {
         int size = Math.max(96, Math.min(384, targetSize));
         String asset = standaloneAssetFor(id);
         if (asset == null) return null;
         String key = id + ":" + frame + ":" + size;
-        if (cache.containsKey(key)) return cache.get(key);
+        synchronized (PetArt.class) {
+            if (cache.containsKey(key)) return cache.get(key);
+        }
         try {
             Bitmap raw = decodeSampled(context, asset, size, size);
             if (raw == null) return null;
@@ -239,19 +247,31 @@ final class PetArt {
             int[] pixels = new int[w * h];
             image.getPixels(pixels, 0, w, 0, 0, w, h);
             String maskKey = id + ":" + w + "x" + h;
-            boolean[] keep = maskCache.get(maskKey);
+            boolean[] keep;
+            synchronized (PetArt.class) {
+                keep = maskCache.get(maskKey);
+            }
             if (keep == null || keep.length != pixels.length) {
                 keep = computeKeepMask(pixels, w, h);
-                if (maskCache.size() > 16) maskCache.clear();
-                maskCache.put(maskKey, keep);
+                synchronized (PetArt.class) {
+                    if (maskCache.size() > 16) maskCache.clear();
+                    maskCache.put(maskKey, keep);
+                }
             }
             for (int i = 0; i < pixels.length; i++) {
                 if (!keep[i]) pixels[i] = 0;
             }
             image.setPixels(pixels, 0, w, 0, 0, w, h);
-            cache.put(key, image);
-            while (cache.size() > MAX_CACHE_ENTRIES) {
-                cache.remove(cache.keySet().iterator().next());
+            synchronized (PetArt.class) {
+                Bitmap existing = cache.get(key);
+                if (existing != null) {
+                    image.recycle();
+                    return existing;
+                }
+                cache.put(key, image);
+                while (cache.size() > MAX_CACHE_ENTRIES) {
+                    cache.remove(cache.keySet().iterator().next());
+                }
             }
             return image;
         } catch (IOException | IllegalArgumentException | OutOfMemoryError e) {

@@ -62,7 +62,7 @@ def weather_mood(weather_code: int, temp_c: float, is_day: bool = True) -> tuple
 def _http_get_json(url: str, timeout: float = 7.0) -> dict:
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "PawMind/1.4"},
+        headers={"User-Agent": "PawMind/1.7"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw_bytes = resp.read(256 * 1024 + 1)

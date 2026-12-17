@@ -130,7 +130,11 @@ public class PetStudioActivity extends Activity {
                     Characters.invalidateCache();
                     JSONObject obj = new JSONObject(res);
                     if (PetService.running) {
-                        startService(new Intent(this, PetService.class).setAction("plus:pet_created"));
+                        ui.post(() -> {
+                            try {
+                                startService(new Intent(this, PetService.class).setAction("plus:pet_created"));
+                            } catch (Throwable ignored) {}
+                        });
                     } else {
                         PythonBridge.module(this).callAttr("progression_event", memDir.getAbsolutePath(), "pet_created", nome);
                     }

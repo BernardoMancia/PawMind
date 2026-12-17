@@ -9,6 +9,7 @@ from pathlib import Path
 import random
 import re
 import statistics
+import sys
 import threading
 import time
 import types
@@ -77,7 +78,71 @@ ALLOWED_DUNDERS = frozenset({"__init__", "__repr__", "__str__", "__len__"})
 _MAX_RANGE_LEN = 20_000
 _MAX_POW_EXP = 64
 _MAX_STR_LEN = 240
+_MAX_FMT_WIDTH = 64
+_MAX_TRACE_STEPS = 40_000
+_MAX_TRACE_DEPTH = 32
 _SAFE_FILE_RE = re.compile(r"^[a-z0-9_]{1,40}\.py$")
+_FMT_WIDTH_RE = re.compile(r"\d+")
+_BLOCKED_NODE_NAMES = (
+    "AsyncFunctionDef",
+    "AsyncFor",
+    "AsyncWith",
+    "Await",
+    "Global",
+    "Nonlocal",
+    "Yield",
+    "YieldFrom",
+    "GeneratorExp",
+    "Match",
+    "match_case",
+    "MatchClass",
+    "MatchAs",
+    "MatchStar",
+    "MatchMapping",
+    "MatchSequence",
+    "MatchSingleton",
+    "MatchValue",
+    "MatchOr",
+    "TryStar",
+)
+_BLOCKED_NODE_TYPES = tuple(
+    t for n in _BLOCKED_NODE_NAMES if (t := getattr(ast, n, None)) is not None
+)
+
+
+class _SandboxLimitError(RuntimeError):
+    pass
+
+
+def _run_with_guard(fn, *, max_steps: int = _MAX_TRACE_STEPS, max_depth: int = _MAX_TRACE_DEPTH, budget_ms: float = 120.0):
+    deadline = time.perf_counter() + max(0.01, float(budget_ms) / 1000.0)
+    state = {"steps": 0, "depth": 0}
+
+    def _trace(frame, event, arg):
+        if frame.f_code.co_filename != "<self_module>":
+            return None
+        if event == "call":
+            state["depth"] += 1
+            if state["depth"] > max_depth:
+                raise _SandboxLimitError("Profundidade máxima de chamadas excedida na sandbox.")
+            return _trace
+        if event == "return":
+            state["depth"] = max(0, state["depth"] - 1)
+            return _trace
+        if event == "line":
+            state["steps"] += 1
+            if state["steps"] > max_steps:
+                raise _SandboxLimitError("Limite máximo de instruções excedido na sandbox.")
+            if (state["steps"] & 255) == 0 and time.perf_counter() > deadline:
+                raise _SandboxLimitError("Tempo máximo de execução excedido na sandbox.")
+        return _trace
+
+    prev = sys.gettrace()
+    sys.settrace(_trace)
+    try:
+        return fn()
+    finally:
+        sys.settrace(prev)
 
 
 def _safe_range(*args):
@@ -325,28 +390,27 @@ class SafeModuleValidator:
             elif isinstance(node, ast.AugAssign) and isinstance(node.op, (ast.Mult, ast.Pow, ast.LShift, ast.RShift)):
                 errors.append("Atribuição composta potencialmente explosiva proibida na sandbox.")
             elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+                if isinstance(node.left, ast.BinOp) and isinstance(node.left.op, ast.Pow):
+                    errors.append("Potenciação encadeada proibida na sandbox.")
                 if not isinstance(node.right, ast.Constant) or not isinstance(node.right.value, (int, float)):
                     errors.append("Expoente variável proibido na sandbox; use pow() com limite seguro.")
                 elif not math.isfinite(node.right.value) or abs(node.right.value) > _MAX_POW_EXP:
                     errors.append(f"Expoente literal excede limite seguro ({_MAX_POW_EXP}).")
+            elif isinstance(node, ast.FormattedValue) and node.format_spec is not None:
+                if isinstance(node.format_spec, ast.JoinedStr):
+                    for part in node.format_spec.values:
+                        if isinstance(part, ast.FormattedValue):
+                            errors.append("Especificador de formato dinâmico proibido na sandbox.")
+                        elif isinstance(part, ast.Constant) and isinstance(part.value, str):
+                            if any(int(m.group(0)) > _MAX_FMT_WIDTH for m in _FMT_WIDTH_RE.finditer(part.value)):
+                                errors.append(f"Largura de formatação excede limite seguro ({_MAX_FMT_WIDTH}).")
+                else:
+                    errors.append("Especificador de formato não suportado na sandbox.")
             elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
                 for side in (node.left, node.right):
                     if isinstance(side, ast.Constant) and isinstance(side.value, int) and abs(side.value) > _MAX_RANGE_LEN:
                         errors.append(f"Multiplicação de sequência excede limite seguro ({_MAX_RANGE_LEN}).")
-            elif isinstance(
-                node,
-                (
-                    ast.AsyncFunctionDef,
-                    ast.AsyncFor,
-                    ast.AsyncWith,
-                    ast.Await,
-                    ast.Global,
-                    ast.Nonlocal,
-                    ast.Yield,
-                    ast.YieldFrom,
-                    ast.GeneratorExp,
-                ),
-            ):
+            elif isinstance(node, _BLOCKED_NODE_TYPES):
                 errors.append(f"Construção não permitida na sandbox: {type(node).__name__}")
             elif isinstance(node, ast.ClassDef) and node.name == "LearnedModule":
                 has_class = True
@@ -359,6 +423,14 @@ class SafeModuleValidator:
             if nxt > 2:
                 errors.append("Profundidade máxima de loops 'for' excedida (máx. 2).")
                 return
+            if depth > 0 and isinstance(curr, ast.AugAssign) and isinstance(curr.op, ast.Add):
+                if isinstance(curr.target, ast.Name) and isinstance(curr.value, ast.Name) and curr.target.id == curr.value.id:
+                    errors.append("Duplicação acumulativa (x += x) dentro de loop proibida na sandbox.")
+            if depth > 0 and isinstance(curr, ast.Assign):
+                val = curr.value
+                if isinstance(val, ast.BinOp) and isinstance(val.op, ast.Mult) and isinstance(val.left, ast.Name) and isinstance(val.right, ast.Name):
+                    if any(isinstance(t, ast.Name) and t.id in (val.left.id, val.right.id) for t in curr.targets):
+                        errors.append("Auto-multiplicação dentro de loop proibida na sandbox.")
             for child in ast.iter_child_nodes(curr):
                 _check_loop_depth(child, nxt)
 
@@ -638,11 +710,12 @@ class SelfModuleForge:
             },
             "__name__": "pawmind_self_module",
         }
-        exec(compile(code, "<self_module>", "exec"), ns, ns)
+        compiled = compile(code, "<self_module>", "exec")
+        _run_with_guard(lambda: exec(compiled, ns, ns), budget_ms=120.0)
         cls = ns.get("LearnedModule")
         if cls is None:
             raise ValueError("LearnedModule não encontrado.")
-        return cls()
+        return _run_with_guard(cls, budget_ms=80.0)
 
     def forge_from_code(
         self,
@@ -671,7 +744,7 @@ class SelfModuleForge:
                 hour=21,
             )
             entry = getattr(inst, "on_tick", None) or getattr(inst, "learn", None)
-            entry(mock_api)
+            _run_with_guard(lambda: entry(mock_api), budget_ms=max(20.0, float(test_budget_ms)))
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
         except Exception as exc:
             return {"ok": False, "errors": [str(exc)], "message": f"Auto-teste falhou na sandbox: {exc}"}
@@ -807,7 +880,8 @@ class SelfModuleForge:
                     state_ref = meta.setdefault("state", {})
                     api = api_factory(state_ref)
                     entry = getattr(inst, "on_tick", None) or getattr(inst, "learn", None)
-                    entry(api)
+                    rem_ms = max(10.0, float(budget_ms) - (time.perf_counter() - t_start) * 1000.0)
+                    _run_with_guard(lambda: entry(api), max_steps=15_000, budget_ms=rem_ms)
                     meta["runs"] = int(meta.get("runs", 0)) + 1
                     meta["errors"] = 0
                     meta["last_error"] = ""

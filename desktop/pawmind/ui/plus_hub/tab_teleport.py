@@ -25,7 +25,7 @@ from ...core.lan_sync import (
     send_bundle_to_peer,
     sync_bundle_with_peer,
 )
-from ...core.unified_backup import validate_bundle
+from ...core.unified_backup import MAX_BUNDLE_BYTES, validate_bundle
 from ...store import write_json
 from .widgets import QrCodeWidget
 
@@ -60,7 +60,7 @@ class TeleportBackupTabMixin:
         row_srv.addWidget(self.btn_srv_recv)
         ctrl.addLayout(row_srv)
 
-        self.lbl_lan_info = QLabel("Servidor parado. Escaneie o QR no app Android na mesma rede Wi-Fi (tráfego cifrado).")
+        self.lbl_lan_info = QLabel("Servidor parado. Prefira escanear o QR (chave de 128 bits, mais segura que o PIN de 6 dígitos) na mesma rede Wi-Fi.")
         self.lbl_lan_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.lbl_lan_info.setWordWrap(True)
         ctrl.addWidget(self.lbl_lan_info)
@@ -263,7 +263,10 @@ class TeleportBackupTabMixin:
         if not path_str:
             return
         try:
-            raw = Path(path_str).read_text(encoding="utf-8")
+            fp = Path(path_str)
+            if fp.stat().st_size > MAX_BUNDLE_BYTES:
+                raise ValueError(f"Arquivo excede o limite máximo de {MAX_BUNDLE_BYTES // (1024 * 1024)} MB.")
+            raw = fp.read_text(encoding="utf-8")
             bundle = validate_bundle(raw)
             self.app.restore_unified_bundle(bundle)
             QMessageBox.information(self, "Backup Restaurado", f"Dados de '{bundle['pet_id']}' restaurados com sucesso!")

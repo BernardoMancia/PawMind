@@ -104,8 +104,11 @@ class PlusHubDialog(
 
         raw_ai = read_json(self.app.paths.ai_config, default={})
         if isinstance(raw_ai, dict):
-            raw_key = str(raw_ai.get("gemini_api_key", "") or "").strip()
-            if raw_key and not raw_key.startswith(DPAPI_PREFIX):
+            needs_mig = any(
+                str(raw_ai.get(f, "") or "").strip() and not str(raw_ai.get(f, "") or "").strip().startswith(DPAPI_PREFIX)
+                for f in ("gemini_api_key", "ollama_api_key")
+            )
+            if needs_mig:
                 try:
                     write_json(self.app.paths.ai_config, protect_ai_config(raw_ai))
                 except Exception:
@@ -154,6 +157,10 @@ class PlusHubDialog(
         self.btn_theme = QPushButton("Tema")
         self.btn_theme.clicked.connect(self._toggle_theme)
         row_top.addWidget(self.btn_theme)
+
+        self.btn_about = QPushButton("Sobre / Apoiar")
+        self.btn_about.clicked.connect(self._on_about_support)
+        row_top.addWidget(self.btn_about)
         hero_lay.addLayout(row_top)
 
         row_quick = QHBoxLayout()
@@ -412,6 +419,30 @@ class PlusHubDialog(
         self._refresh_news_tab()
         self._refresh_backpack_shop_tab()
         self._refresh_reminders_tab()
+
+    def _on_about_support(self):
+        box = QMessageBox(self)
+        box.setWindowTitle(f"Sobre • {config.APP_NOME} v{config.APP_VERSAO}")
+        box.setIcon(QMessageBox.Information)
+        box.setTextFormat(Qt.RichText)
+        box.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        box.setText(
+            f"<b>{config.APP_NOME} v{config.APP_VERSAO}</b> — Mascote Neural Autônomo<br>"
+            "Desenvolvido por <b>Mancia Studios</b> · Licença <b>GPL-3.0-or-later</b>.<br>"
+            "100% gratuito, local-first e open source (todos os 40 brinquedos e temas liberados).<br><br>"
+            "<b>Política de Privacidade:</b> "
+            "<a href='https://manciastudios.com/policies/pawmind/'>manciastudios.com/policies/pawmind/</a><br><br>"
+            "<b>Apoie o desenvolvimento:</b><br>"
+            "• <b>APOIA.se (Brasil · PT-BR):</b> <a href='https://apoia.se/manciastudios'>apoia.se/manciastudios</a><br>"
+            "• <b>Ko-fi (Internacional · EN):</b> <a href='https://ko-fi.com/manciastudios'>ko-fi.com/manciastudios</a><br>"
+            "• <b>Site &amp; Comunidade Discord:</b> <a href='https://manciastudios.com'>manciastudios.com</a><br><br>"
+            "<b>Hall de Créditos (Tier 2+ Beta Tester):</b><br>"
+            "<i>Em aberto — torne-se o primeiro apoiador a aparecer aqui!</i><br><br>"
+            "<b>Sponsors (Tier 4+ Studio Sponsor):</b><br>"
+            "<i>Em aberto — destaque oficial no app, site e GitHub.</i>"
+        )
+        box.setStandardButtons(QMessageBox.Ok)
+        box.exec()
 
     def _cleanup_resources(self):
         self._pomo_timer.stop()

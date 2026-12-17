@@ -281,7 +281,10 @@ public class TeleportActivity extends Activity {
         if (PetService.busy && !PetService.running) {
             throw new IllegalStateException("Serviço ocupando a memória; tente em instantes.");
         }
-        String targetId = bundle.getString("pet_id");
+        String targetId = bundle.optString("pet_id", bundle.optString("pet", "")).trim();
+        if (!Characters.validId(targetId)) {
+            throw new IllegalArgumentException("Identificador de personagem inválido no pacote.");
+        }
         File dest = new File(getFilesDir(), "memory/" + targetId);
         PythonBridge.module(this).callAttr(
                 "validate_and_apply_unified",
@@ -305,7 +308,9 @@ public class TeleportActivity extends Activity {
                     ? "Sincronização 2 Vias concluída! '" + Characters.name(this, targetId) + "' atualizado no PC e no celular."
                     : "Pet '" + Characters.name(this, targetId) + "' puxado e restaurado (" + mode + ")!";
             statusLabel.setText(msg);
-            if (PetService.running) startService(new Intent(this, PetService.class).setAction("portal_in"));
+            if (PetService.running) {
+                try { startService(new Intent(this, PetService.class).setAction("reload_pet")); } catch (Throwable ignored) {}
+            }
             PetWidgetProvider.refreshAll(this);
         });
     }

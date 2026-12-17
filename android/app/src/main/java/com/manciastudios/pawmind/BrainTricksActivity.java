@@ -82,7 +82,7 @@ public class BrainTricksActivity extends Activity {
         factKeyInput.setHint("Chave (ex: apelido, hobby)");
         fCard.addView(factKeyInput);
         factValInput = new EditText(this);
-        factValInput.setHint("Valor (ex: Bernardo, música)");
+        factValInput.setHint("Valor (ex: Alex, música)");
         fCard.addView(factValInput);
         Design.iconButton(fCard, "memory", "Memorizar Fato", "secondary", this::saveFact);
         factsView = Design.text(this, "", 13, Design.MUTED);

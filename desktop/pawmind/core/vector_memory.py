@@ -58,9 +58,11 @@ class SemanticVectorMemory:
         self.max_entries = max(500, int(max_entries))
         self._lock = threading.RLock()
         self._mem_conn: sqlite3.Connection | None = None
+        self._schema_ready = False
         if self.db_path is None:
             self._mem_conn = sqlite3.connect(":memory:", check_same_thread=False)
             self._ensure_schema(self._mem_conn)
+            self._schema_ready = True
 
     @staticmethod
     def _ensure_schema(conn: sqlite3.Connection):
@@ -92,7 +94,14 @@ class SemanticVectorMemory:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path), timeout=5.0)
         try:
-            self._ensure_schema(conn)
+            if not self._schema_ready:
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    conn.execute("PRAGMA synchronous=NORMAL")
+                except sqlite3.Error:
+                    pass
+                self._ensure_schema(conn)
+                self._schema_ready = True
             yield conn
         finally:
             conn.close()

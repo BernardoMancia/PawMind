@@ -1,6 +1,6 @@
-# PawMind Android — Desenvolvimento e Build (`v3.3.1`)
+# PawMind Android — Desenvolvimento e Build (`v1.7.0`)
 
-Interface nativa Java/Canvas (`com.manciastudios.pawmind`, Android 8.0 / API 26–35) integrada ao núcleo Python LIF v4 compartilhado com o PC via **Chaquopy 17.2.0**.
+Interface nativa Java/Canvas (`com.manciastudios.pawmind`, Android 8.0 / API 26–35) integrada ao núcleo Python LIF v7 compartilhado com o PC via **Chaquopy 17.2.0**.
 
 ## Requisitos de Build
 
@@ -12,11 +12,11 @@ Interface nativa Java/Canvas (`com.manciastudios.pawmind`, Android 8.0 / API 26�
 
 ## Versionamento e Núcleo Compartilhado
 
-- A versão (`3.3.1`) é lida automaticamente de [`../VERSION`](../VERSION) pelo `android/app/build.gradle` (`BuildConfig.VERSION_NAME`, `versionCode = 303010 + offset_abi`).
-- Os 31 módulos Python compartilhados são listados em [`../shared-core.txt`](../shared-core.txt). Antes de compilar, garanta sincronização com:
+- A versão (`1.7.0`) é lida automaticamente de [`../VERSION`](../VERSION) pelo `android/app/build.gradle` (`BuildConfig.VERSION_NAME`, `versionCode = 107000 + offset_abi`).
+- Os 47 módulos Python compartilhados são listados em [`../shared-core.txt`](../shared-core.txt). Antes de compilar, garanta sincronização com:
 
 ```powershell
-..\pc\.venv\Scripts\python.exe ..\tools\sync_shared_core.py --check
+..\desktop\.venv\Scripts\python.exe ..\tools\sync_shared_core.py --check
 ```
 
 ## Comandos de Teste e Compilação
@@ -24,7 +24,7 @@ Interface nativa Java/Canvas (`com.manciastudios.pawmind`, Android 8.0 / API 26�
 ```powershell
 # 1. Testes Python do adaptador Android (single-writer + LAN sync)
 $env:PYTHONPATH='.;app\src\main\python'
-..\pc\.venv\Scripts\python.exe -m pytest tests -q
+..\desktop\.venv\Scripts\python.exe -m pytest tests -q
 
 # 2. Testes unitários JVM + Robolectric (98+ testes)
 .\gradlew.bat testUniversalDebugUnitTest --warning-mode all
@@ -42,10 +42,10 @@ Para reduzir o tamanho dos APKs individuais removendo wheels Python/NumPy de out
 
 | Flavor | ABI(s) | `versionCode` | Saída Release |
 |---|---|---|---|
-| `universal` (padrão) | `armeabi-v7a`, `arm64-v8a`, `x86_64` | `303010` | `app/build/outputs/apk/universal/release/app-universal-release.apk` |
-| `arm64` | `arm64-v8a` | `303011` | `app/build/outputs/apk/arm64/release/app-arm64-release.apk` |
-| `armeabi` | `armeabi-v7a` | `303012` | `app/build/outputs/apk/armeabi/release/app-armeabi-release.apk` |
-| `x86_64` | `x86_64` | `303013` | `app/build/outputs/apk/x86_64/release/app-x86_64-release.apk` |
+| `universal` (padrão) | `armeabi-v7a`, `arm64-v8a`, `x86_64` | `107000` | `app/build/outputs/apk/universal/release/app-universal-release.apk` |
+| `arm64` | `arm64-v8a` | `107001` | `app/build/outputs/apk/arm64/release/app-arm64-release.apk` |
+| `armeabi` | `armeabi-v7a` | `107002` | `app/build/outputs/apk/armeabi/release/app-armeabi-release.apk` |
+| `x86_64` | `x86_64` | `107003` | `app/build/outputs/apk/x86_64/release/app-x86_64-release.apk` |
 
 ## Assinatura Release
 
@@ -55,8 +55,8 @@ Configure via `android/local.properties` (ignorado pelo Git) ou variáveis de am
 - `RELEASE_STORE_PASSWORD`
 - `RELEASE_KEY_PASSWORD`
 
-A keystore pública em `debug-signing.keystore.b64` é usada exclusivamente para builds `debug`.
+Builds `assemble*Release` falham automaticamente se a assinatura não estiver configurada (use `-PallowUnsignedRelease=true` apenas para testes locais).
 
 ## Links
 
-- [Apresentação do App](README.md) · [Privacidade](../PRIVACIDADE.md) · [Changelog](../CHANGELOG.md) · [Arquivo histórico upstream (`0.13`–`0.22`)](../docs/upstream-archive/android-versions/)
+- [Apresentação do App](README.md) · [Privacidade](../PRIVACIDADE.md) · [Changelog](../CHANGELOG.md)

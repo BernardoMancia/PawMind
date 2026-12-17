@@ -13,15 +13,27 @@ ROOT = Path(__file__).resolve().parent.parent
 FORBIDDEN_PATH_PARTS = (
     "/memory/",
     "memory/",
+    "memory_backup_",
     "dados_portateis/",
     "cuda_runtime/",
     "voices/",
-    "Treinamento de Voz/",
+    "treinamento de voz/",
+    ".venv_voice_ai/",
+    ".hf_cache/",
     "custom_pets/",
     "self_modules/",
     "releases/",
+    "backups/",
+    "backup/",
+    "dist/",
+    "build/",
+    ".gradle/",
+    "executáveis/",
+    "executaveis/",
+    "models/",
     "build_v",
     ".venv/",
+    "venv/",
     "__pycache__/",
 )
 
@@ -36,6 +48,8 @@ FORBIDDEN_BASENAMES = {
     "inventory.json",
     "plus_prefs.json",
     "permissions.json",
+    "preferences.json",
+    "registry.json",
     "reminders.json",
     "assistant_state.json",
     "routine.json",
@@ -58,15 +72,31 @@ FORBIDDEN_BASENAMES = {
     ".env",
 }
 
-FORBIDDEN_EXTS = {".jks", ".keystore", ".pem", ".key", ".p12", ".pfx", ".exe", ".apk", ".aab", ".zip", ".rar", ".7z", ".db", ".sqlite", ".sqlite3", ".log"}
+FORBIDDEN_EXTS = {
+    ".jks", ".keystore", ".pem", ".key", ".p12", ".pfx", ".crt", ".cer", ".b64",
+    ".kdbx", ".secret", ".secrets", ".bak", ".exe", ".msi", ".apk", ".aab",
+    ".zip", ".rar", ".7z", ".tar", ".gz", ".db", ".sqlite", ".sqlite3", ".log",
+    ".safetensors", ".onnx", ".ckpt", ".pt", ".pth", ".bin", ".wav", ".mp3", ".ogg",
+}
+
+FORBIDDEN_SUFFIXES = (
+    ".db-wal", ".db-shm", ".db-journal",
+    ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
+    ".corrompido",
+)
 
 SECRET_PATTERNS = (
     re.compile(r"ghp_[A-Za-z0-9]{20,}"),
     re.compile(r"gho_[A-Za-z0-9]{20,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"sk-[A-Za-z0-9]{20,}"),
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
     re.compile(r"AIza[0-9A-Za-z_-]{30,}"),
-    re.compile(r"BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"dpapi:[A-Za-z0-9+/=]{24,}"),
+    re.compile(r"cm_app_[A-Za-z0-9_-]{16,}"),
+    re.compile(r"CENTRAL_APP_TOKEN[ \t]*=[ \t]*[^\s#\"']{8,}"),
+    re.compile(r"BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY"),
 )
 
 
@@ -86,8 +116,10 @@ def _active_secret_patterns() -> tuple[re.Pattern, ...]:
 
 
 def _git_files(repo: Path) -> list[str]:
-    tracked = subprocess.check_output(["git", "ls-files"], cwd=repo, text=True).splitlines()
-    untracked = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], cwd=repo, text=True).splitlines()
+    raw_t = subprocess.check_output(["git", "-c", "core.quotepath=false", "ls-files", "-z"], cwd=repo)
+    raw_u = subprocess.check_output(["git", "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "-z"], cwd=repo)
+    tracked = raw_t.decode("utf-8", errors="surrogateescape").split("\0")
+    untracked = raw_u.decode("utf-8", errors="surrogateescape").split("\0")
     seen: set[str] = set()
     out: list[str] = []
     for p in tracked + untracked:
@@ -107,13 +139,14 @@ def audit_repository(repo: Path = ROOT, *, check_comments: bool = True) -> list[
         base = Path(rel).name.lower()
         ext = Path(rel).suffix.lower()
 
-        if any(part in low for part in FORBIDDEN_PATH_PARTS):
+        if any(part.lower() in low for part in FORBIDDEN_PATH_PARTS):
             issues.append(f"MEMORIA_OU_BUILD_PROIBIDO: {rel}")
             continue
-        if base in FORBIDDEN_BASENAMES or base.startswith("cognitive_v") and base.endswith(".json") or base.endswith("_nervous.json"):
+        is_env_secret = (base == ".env") or (base.startswith(".env.") and base != ".env.example")
+        if is_env_secret or base in FORBIDDEN_BASENAMES or (base.startswith("cognitive_v") and base.endswith(".json")) or base.endswith("_nervous.json"):
             issues.append(f"ARQUIVO_DE_MEMORIA_PROIBIDO: {rel}")
             continue
-        if ext in FORBIDDEN_EXTS:
+        if ext in FORBIDDEN_EXTS or any(base.endswith(sfx) for sfx in FORBIDDEN_SUFFIXES) or ".corrompido" in base:
             issues.append(f"BINARIO_OU_SEGREDO_PROIBIDO: {rel}")
             continue
 

@@ -519,7 +519,7 @@ final class PetWorld {
                 Bitmap bmp = decodeDownsampled(f, dp(220), dp(190));
                 if (bmp != null) {
                     ui.post(() -> {
-                        if (!closed && bubble == view) view.setImageBitmap(bmp);
+                        if (!closed && bubble != null && (bubble == view || view.getParent() == bubble)) view.setImageBitmap(bmp);
                         else bmp.recycle();
                     });
                 }
@@ -616,9 +616,7 @@ final class PetWorld {
     }
 
     void clearMessage() {
-        ui.removeCallbacksAndMessages(null);
         if (bubble != null) { remove(bubble); bubble = null; }
-        if (sparks != null) { remove(sparks); sparks = null; }
     }
 
     void fireworks(int x, int y) {
@@ -659,6 +657,7 @@ final class PetWorld {
     }
 
     private boolean safeAdd(View v, WindowManager.LayoutParams lp) {
+        if (closed) return false;
         try {
             wm.addView(v, lp);
             return true;

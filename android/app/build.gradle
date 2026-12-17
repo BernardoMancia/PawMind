@@ -20,7 +20,8 @@ def releaseStorePath = localProps.getProperty('RELEASE_STORE_FILE') ?: System.ge
 def releaseKeyAlias = localProps.getProperty('RELEASE_KEY_ALIAS') ?: System.getenv('RELEASE_KEY_ALIAS')
 def releaseStorePassword = localProps.getProperty('RELEASE_STORE_PASSWORD') ?: System.getenv('RELEASE_STORE_PASSWORD')
 def releaseKeyPassword = localProps.getProperty('RELEASE_KEY_PASSWORD') ?: System.getenv('RELEASE_KEY_PASSWORD')
-def hasReleaseKey = releaseStorePath && new File(releaseStorePath).isFile() && releaseKeyAlias && releaseStorePassword && releaseKeyPassword
+def releaseStoreFileObj = releaseStorePath ? file(releaseStorePath) : null
+def hasReleaseKey = releaseStoreFileObj != null && releaseStoreFileObj.isFile() && releaseKeyAlias && releaseStorePassword && releaseKeyPassword
 
 def generatedPythonDir = layout.buildDirectory.dir('generated-python')
 def generatedAssetsDir = layout.buildDirectory.dir('generated-pet-assets')
@@ -133,6 +134,14 @@ def syncBrain = tasks.register('syncBrain', Sync) {
 def syncPetAssets = tasks.register('syncPetAssets', Sync) {
     def rootLicense = rootProject.file('../LICENSE')
     from(rootLicense.exists() ? rootLicense : rootProject.file('LICENSE'))
+    def rootPrivacy = rootProject.file('../PRIVACIDADE.md')
+    if (rootPrivacy.exists()) {
+        from(rootPrivacy)
+    }
+    def rootNotice = rootProject.file('../NOTICE.md')
+    if (rootNotice.exists()) {
+        from(rootNotice)
+    }
     from(rootProject.file('pets')) {
         into 'pets'
         include '*.json'
@@ -150,6 +159,11 @@ tasks.configureEach {
     }
     if (name.startsWith('merge') && name.endsWith('Assets')) {
         dependsOn syncPetAssets
+    }
+    if (name.startsWith('assemble') && name.endsWith('Release') && !hasReleaseKey && !project.hasProperty('allowUnsignedRelease')) {
+        doFirst {
+            throw new GradleException('Release signing key missing in local.properties/env. Pass -PallowUnsignedRelease=true only for local testing.')
+        }
     }
 }
 

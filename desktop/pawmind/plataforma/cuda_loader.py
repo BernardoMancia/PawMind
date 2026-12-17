@@ -80,16 +80,18 @@ class _NvmlUtilization(ctypes.Structure):
 _NVML_LOCK = threading.Lock()
 _NVML_LIB = None
 _NVML_INITED = False
+_NVML_PROBED = False
 _SMI_CACHE_LOCK = threading.Lock()
 _SMI_CACHE_TS = 0.0
 _SMI_CACHE_VAL: dict | None = None
 
 
 def _get_nvml():
-    global _NVML_LIB, _NVML_INITED
+    global _NVML_LIB, _NVML_INITED, _NVML_PROBED
     with _NVML_LOCK:
-        if _NVML_LIB is not None:
+        if _NVML_PROBED:
             return _NVML_LIB if _NVML_INITED else None
+        _NVML_PROBED = True
         if os.name != "nt":
             return None
         search = [
@@ -113,6 +115,16 @@ def _get_nvml():
         if lib is None:
             return None
         try:
+            lib.nvmlInit_v2.argtypes = []
+            lib.nvmlInit_v2.restype = ctypes.c_int
+            lib.nvmlDeviceGetHandleByIndex_v2.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p)]
+            lib.nvmlDeviceGetHandleByIndex_v2.restype = ctypes.c_int
+            lib.nvmlDeviceGetName.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint]
+            lib.nvmlDeviceGetName.restype = ctypes.c_int
+            lib.nvmlDeviceGetMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.POINTER(_NvmlMemory)]
+            lib.nvmlDeviceGetMemoryInfo.restype = ctypes.c_int
+            lib.nvmlDeviceGetUtilizationRates.argtypes = [ctypes.c_void_p, ctypes.POINTER(_NvmlUtilization)]
+            lib.nvmlDeviceGetUtilizationRates.restype = ctypes.c_int
             rc = lib.nvmlInit_v2()
             _NVML_INITED = rc == 0
         except Exception:

@@ -100,7 +100,6 @@ public class MemoryActivity extends Activity {
         File memDir = new File(c.getFilesDir(),"memory/"+norm);
         for(String name:FILES) { File f=new File(memDir,name); if(f.isFile()) entries.put(name,read(f)); }
         root.put("brain_files",entries);
-        root.put("files",entries);
         try { root.put("pet_definition", Characters.definition(c, norm)); } catch (Exception ignored) {}
         try { root.put("appearance", Characters.appearance(c, norm)); } catch (Exception ignored) {}
         root.put("routine", collectRoutineJson(c));
@@ -153,14 +152,20 @@ public class MemoryActivity extends Activity {
         body=new TextView(this); body.setTextColor(Design.textColor(this)); body.setTextSize(15); body.setTextIsSelectable(true); body.setPadding(Design.dp(this,16),Design.dp(this,18),Design.dp(this,16),Design.dp(this,18));body.setBackground(Design.shape(this,Design.cardColor(this),20,Design.border(this)));LinearLayout.LayoutParams bodyParams=new LinearLayout.LayoutParams(-1,-2);bodyParams.topMargin=Design.dp(this,18);layout.addView(body,bodyParams);
         body.setVisibility(android.view.View.GONE);setContentView(scroll);Design.install(this,scroll);
     }
-    private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
+    private volatile boolean ioBusy = false;
+    private void toast(String s) { if (!isFinishing() && !isDestroyed()) Toast.makeText(this,s,Toast.LENGTH_LONG).show(); }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data); if(result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();if(pendingPet!=null)inspected=pendingPet;
         if(request==20) {
             if(PetService.running&&inspected.equals(petId(this))) startService(new Intent(this,PetService.class).setAction("export").putExtra("uri",uri.toString()));
             else if(PetService.busy) toast("Aguarde o salvamento e tente novamente.");
-            else {String exportedPet=inspected;new Thread(()->{ try { backupFor(this,uri,exportedPet); ui.post(()->toast("Backup salvo.")); } catch(Exception e){ui.post(()->toast("Erro: "+e.getMessage()));} }).start();}
+            else {
+                if (ioBusy) { toast("Operação já em andamento."); return; }
+                ioBusy = true;
+                String exportedPet=inspected;
+                new Thread(()->{ try { backupFor(this,uri,exportedPet); ui.post(()->toast("Backup salvo.")); } catch(Exception e){ui.post(()->toast("Erro: "+e.getMessage()));} finally { ioBusy = false; } }).start();
+            }
         } else if(request==21) {
             if(PetService.busy){toast("Guarde o pet antes de restaurar.");return;}
             new AlertDialog.Builder(this).setTitle("Substituir a memória de "+inspected+"?")
@@ -170,9 +175,12 @@ public class MemoryActivity extends Activity {
     }
     private void restore(Uri uri) {
         if(PetService.busy){toast("Guarde o pet primeiro.");return;}
+        if(ioBusy){toast("Operação já em andamento.");return;}
+        ioBusy = true;
         final String targetPet = inspected;
         final File dest = inspectedDirectory();
         new Thread(() -> {
+            File stage = null;
             try(InputStream in=getContentResolver().openInputStream(uri)) {
                 if(in==null) throw new IOException("Arquivo indisponível");
                 JSONObject data=new JSONObject(read(in));
@@ -195,7 +203,7 @@ public class MemoryActivity extends Activity {
                 JSONObject neural=new JSONObject(files.getString("nervous.json"));
                 if(neural.optInt("seed")!=Characters.definition(this,targetPet).getInt("seed")||neural.optInt("version",1)<1)throw new IOException("Rede incompatível");
                 File parent=dest.getParentFile(); if(!parent.exists()&&!parent.mkdirs())throw new IOException("Falha ao preparar pasta");
-                File stage=new File(parent,"restore-"+System.nanoTime()); if(!stage.mkdir())throw new IOException("Falha ao preparar backup");
+                stage=new File(parent,"restore-"+System.nanoTime()); if(!stage.mkdir())throw new IOException("Falha ao preparar backup");
                 if(dest.isDirectory()) {
                     File[] existing = dest.listFiles();
                     if(existing!=null) {
@@ -207,9 +215,11 @@ public class MemoryActivity extends Activity {
                     }
                 }
                 for(String key:allowed) if(files.has(key))write(new File(stage,key),files.getString(key));
+                if(PetService.busy) throw new IOException("Pet foi aberto durante a restauração; operação cancelada.");
                 File previous=new File(parent,"previous-"+System.nanoTime());
                 boolean existed=dest.exists(); if(existed&&!dest.renameTo(previous))throw new IOException("Falha ao guardar memória atual");
                 if(!stage.renameTo(dest)) { if(existed)previous.renameTo(dest); throw new IOException("Falha ao restaurar"); }
+                stage = null;
                 if(existed) deleteRecursive(previous);
                 if(isV2) {
                     if(data.has("appearance")) Characters.saveAppearanceFromJson(this, targetPet, data.optJSONObject("appearance"));
@@ -227,6 +237,9 @@ public class MemoryActivity extends Activity {
                 ui.post(() -> { if(!isDestroyed()) { toast("Backup unificado restaurado. Pode soltar o pet."); render(); } });
             } catch(Exception e){
                 ui.post(() -> { if(!isDestroyed()) toast("Não restaurado: "+e.getMessage()); });
+            } finally {
+                if (stage != null) deleteRecursive(stage);
+                ioBusy = false;
             }
         }).start();
     }

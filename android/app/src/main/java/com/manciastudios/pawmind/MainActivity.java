@@ -155,11 +155,13 @@ public class MainActivity extends Activity {
         characterDescription=text(appearance,"",14,Design.MUTED);
         slider(appearance,"Tamanho","size",60,160);slider(appearance,"Velocidade","speed",25,200);
         String curMob=getSharedPreferences("pet",0).getString("mobility_mode","ativo");
-        iconButton(appearance,"speed","Ritmo de mobilidade: "+curMob.toUpperCase(java.util.Locale.ROOT)+" (Calmo / Ativo / Hiperativo)",()->new AlertDialog.Builder(this)
+        Button[] mobRef=new Button[1];
+        mobRef[0]=Design.iconButton(appearance,"speed","Ritmo de mobilidade: "+curMob.toUpperCase(java.util.Locale.ROOT)+" (Calmo / Ativo / Hiperativo)","secondary",()->new AlertDialog.Builder(this)
                 .setTitle("Ritmo de mobilidade")
                 .setItems(new String[]{"Calmo","Ativo (Recomendado)","Hiperativo"},(d,which)->{
                     String val=new String[]{"calmo","ativo","hiperativo"}[which];
                     getSharedPreferences("pet",0).edit().putString("mobility_mode",val).apply();
+                    if(mobRef[0]!=null)mobRef[0].setText("Ritmo de mobilidade: "+val.toUpperCase(java.util.Locale.ROOT)+" (Calmo / Ativo / Hiperativo)");
                     if(PetService.running)send("settings");
                     Toast.makeText(this,"Mobilidade ajustada para "+val.toUpperCase(java.util.Locale.ROOT),Toast.LENGTH_SHORT).show();
                 }).show());
@@ -172,19 +174,23 @@ public class MainActivity extends Activity {
         LinearLayout bootLockBox=Design.fold(this,settings,"boot_lock","lock","Iniciar com o Celular & Tela Bloqueada","Inicialização automática, Tela Viva, Protetor de Tela e Card na tela bloqueada",true);
         CheckBox autoBoot=check(bootLockBox,"Iniciar pet automaticamente ao ligar o celular","autostart",false);
         autoBoot.setOnCheckedChangeListener((b,v)->getSharedPreferences("pet",0).edit().putBoolean("autostart",v).apply());
-        CheckBox lockNotif=check(bootLockBox,"Mostrar Card Rico interativo na Tela Bloqueada (Carinho/Piada/Tela Viva)","lockscreen_notif",true);
-        lockNotif.setOnCheckedChangeListener((b,v)->getSharedPreferences("pet",0).edit().putBoolean("lockscreen_notif",v).apply());
+        CheckBox lockNotif=check(bootLockBox,"Mostrar Card Rico interativo na Tela Bloqueada (Carinho/Tela Viva)","lockscreen_notif",true);
+        lockNotif.setOnCheckedChangeListener((b,v)->{getSharedPreferences("pet",0).edit().putBoolean("lockscreen_notif",v).apply();if(PetService.running)send("settings");});
         iconButton(bootLockBox,"lock","Abrir Tela Viva sobre Bloqueio agora",()->startActivity(new Intent(this,LockScreenActivity.class)));
         iconButton(bootLockBox,"settings","Ativar Protetor de Tela do Android (PawMind)",()->{
             try{startActivity(new Intent(Settings.ACTION_DREAM_SETTINGS));}
             catch(Exception ex){Toast.makeText(this,"Abra Configurações > Tela > Protetor de tela > PawMind",Toast.LENGTH_LONG).show();}
         });
         text(bootLockBox,"Dica: você também pode adicionar o bloco 'PawMind Tela Viva' nas Configurações Rápidas da barra de notificações.",13,Design.MUTED);
-        LinearLayout audioBox=Design.fold(this,settings,"audio","audio","Áudio Retrô & Ambiente","Efeitos sonoros chiptune e volume",false);
+        LinearLayout audioBox=Design.fold(this,settings,"audio","audio","Áudio Retrô, Voz & Ambiente","Efeitos sonoros chiptune, voz TTS e volume",false);
         CheckBox soundToggle=check(audioBox,"Ativar efeitos sonoros retrô","sound_enabled",true);
         soundToggle.setOnCheckedChangeListener((b,v)->SoundEngine.setEnabled(this,v));
         slider(audioBox,"Volume dos efeitos","sound_volume",0,100);
         iconButton(audioBox,"audio","Testar som retrô",()->SoundEngine.play(this,"caress"));
+        CheckBox voiceToggle=check(audioBox,"Ativar voz falada (TTS PT-BR)","voice_enabled",true);
+        voiceToggle.setOnCheckedChangeListener((b,v)->{getSharedPreferences("pet",0).edit().putBoolean("voice_enabled",v).apply();if(PetService.running)send("settings");});
+        CheckBox voiceDynToggle=check(audioBox,"Ajustar volume em sussurro/grito","voice_dynamic_vol",true);
+        voiceDynToggle.setOnCheckedChangeListener((b,v)->{getSharedPreferences("pet",0).edit().putBoolean("voice_dynamic_vol",v).apply();if(PetService.running)send("settings");});
         LinearLayout physics=Design.fold(this,settings,"motion","speed","Movimento e inclinação","Sensibilidade e calibração",false);
         text(physics,"Segure o pet → Fixar no lugar. Ele fica onde você soltar ao arrastar. Use Soltar posição para voltar ao movimento normal.",14,Design.MUTED);
         android.hardware.SensorManager sensors=getSystemService(android.hardware.SensorManager.class);
@@ -195,10 +201,17 @@ public class MainActivity extends Activity {
         slider(physics,"Sensibilidade","sensitivity",25,200);
         iconButton(physics,"speed","Calibrar nesta posição",()->send("calibrate"));iconButton(physics,"sync","Restaurar gravidade natural",()->send("reset_tilt"));
         LinearLayout about=Design.fold(this,settings,"privacy","shield","Privacidade e informações","Dados locais, permissões e licença",false);
-        text(about,"A memória fica no aparelho. A internet consulta somente os feeds escolhidos ou o provedor de IA que você ativar. A sincronização Wi-Fi com o PC usa criptografia local ponto a ponto. Sem leitura de tela ou da agenda. Sensores desligam com a tela apagada.",14,Design.MUTED);
+        text(about,"A memória fica no aparelho. A internet consulta somente os feeds RSS escolhidos, clima (Open-Meteo), cotações (quando consultadas no PawOS) ou o provedor de IA que você ativar. A câmera é usada apenas para ler o QR Code de sincronização Wi-Fi criptografada com o PC; o acesso de uso de apps (PACKAGE_USAGE_STATS) é opcional para pausas conscientes; a voz usa o motor Android TTS do aparelho. Sem leitura de tela ou da agenda. Sensores desligam com a tela apagada.",14,Design.MUTED);
         text(about,"PawMind Android • v"+BuildConfig.VERSION_NAME+" (com.manciastudios.pawmind) • Super Cérebro LIF v7 (152 núcleos / 1,1M–3,3M+ sinapses / 14 neuromoduladores / 10 camadas cognitivas) + Autonomia + Enquetes\nMancia Studios • Licença GPL-3.0-or-later.",14,Design.MUTED);
         iconButton(about,"speed","Modo de teste • tempos curtos",()->send("fast"));
-        iconButton(about,"shield","Licença e créditos",()->new AlertDialog.Builder(this).setTitle("PawMind • GPL-3.0-or-later").setMessage("PawMind — Mascote Neural Autônomo (Mancia Studios).\nSoftware livre sob GNU GPL-3.0-or-later.\n\n"+license()).setPositiveButton("Fechar",null).show());
+        iconButton(about,"shield","Política de Privacidade Online",()->openExternalUrl("https://manciastudios.com/policies/pawmind/"));
+        iconButton(about,"caress","Apoiar o PawMind (APOIA.se / Ko-fi)",()->new AlertDialog.Builder(this)
+                .setTitle("Apoiar a Mancia Studios")
+                .setMessage("O PawMind é 100% gratuito e open source (todos os brinquedos e temas liberados).\n\nSe quiser apoiar o desenvolvimento contínuo, acesse:\n• APOIA.se (Brasil): apoia.se/manciastudios\n• Ko-fi (Internacional): ko-fi.com/manciastudios\n• Site oficial: manciastudios.com")
+                .setPositiveButton("APOIA.se",(d,w)->openExternalUrl("https://apoia.se/manciastudios"))
+                .setNeutralButton("Ko-fi",(d,w)->openExternalUrl("https://ko-fi.com/manciastudios"))
+                .setNegativeButton("Fechar",null).show());
+        iconButton(about,"shield","Licença e créditos",()->new AlertDialog.Builder(this).setTitle("PawMind • GPL-3.0-or-later").setMessage("PawMind — Mascote Neural Autônomo (Mancia Studios).\nSoftware livre sob GNU GPL-3.0-or-later.\n\nHall de Créditos (Tier 2+ Beta Tester):\n• Em aberto — apoie em apoia.se/manciastudios ou ko-fi.com/manciastudios.\n\nSponsors (Tier 4+ Studio Sponsor):\n• Em aberto — seja o primeiro patrocinador!\n\n"+license()).setPositiveButton("Fechar",null).show());
         setContentView(scroll);Design.install(this,scroll);loadAppearance();updateStatus();
         if (getIntent() != null && getIntent().getBooleanExtra("auto_launch", false) && !PetService.running && Settings.canDrawOverlays(this)) {
             startPet();
@@ -347,6 +360,13 @@ public class MainActivity extends Activity {
             if(!temp.renameTo(new java.io.File(targetDir,"custom-meme.png")))throw new java.io.IOException("Falha ao guardar imagem");
             handler.post(()->{if(!isFinishing()&&!isDestroyed())Toast.makeText(this,"Imagem guardada para este personagem.",android.widget.Toast.LENGTH_LONG).show();});
         }catch(Exception e){handler.post(()->{if(!isFinishing()&&!isDestroyed())Toast.makeText(this,"Erro na imagem: "+e.getMessage(),android.widget.Toast.LENGTH_LONG).show();});}});
+    }
+    private void openExternalUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Não foi possível abrir o link.", Toast.LENGTH_SHORT).show();
+        }
     }
     private String license() {
         try (java.io.InputStream in = getAssets().open("LICENSE")) {

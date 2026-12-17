@@ -20,8 +20,8 @@ public class AssistantReceiver extends BroadcastReceiver {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             if (nm == null) return;
             nm.createNotificationChannel(new NotificationChannel("boot_wake", "Inicialização do pet", NotificationManager.IMPORTANCE_DEFAULT));
-            PendingIntent open = PendingIntent.getActivity(c, 91, new Intent(c, MainActivity.class).putExtra("auto_launch", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            PendingIntent lockView = PendingIntent.getActivity(c, 92, new Intent(c, LockScreenActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent open = PendingIntent.getActivity(c, 91, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("auto_launch", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent lockView = PendingIntent.getActivity(c, 92, new Intent(c, LockScreenActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             String name = Characters.name(c, MemoryActivity.petId(c));
             Notification n = new Notification.Builder(c, "boot_wake")
                     .setSmallIcon(com.manciastudios.pawmind.R.drawable.ic_notification)

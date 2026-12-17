@@ -111,7 +111,17 @@ def _copy_psf_python_runtime(dst_py: Path):
                 shutil.copy2(Path(root) / fname, out_dir / fname)
 
 
-def _copy_venv_packages(dst_site: Path, exe_path: Path | None):
+def _copy_venv_packages(dst_site: Path):
+    pyvenv_cfg = DESKTOP_DIR / ".venv" / "pyvenv.cfg"
+    if pyvenv_cfg.is_file():
+        for raw_ln in pyvenv_cfg.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if raw_ln.strip().lower().startswith("version"):
+                parts = raw_ln.split("=", 1)
+                if len(parts) == 2:
+                    ver_bits = parts[1].strip().split(".")
+                    if len(ver_bits) >= 2 and (ver_bits[0], ver_bits[1]) != (str(sys.version_info.major), str(sys.version_info.minor)):
+                        raise RuntimeError(f"Python version mismatch: host {sys.version_info.major}.{sys.version_info.minor} vs venv {ver_bits[0]}.{ver_bits[1]}")
+                    break
     venv_site = DESKTOP_DIR / ".venv" / "Lib" / "site-packages"
     if not venv_site.is_dir():
         raise FileNotFoundError(f"Missing venv site-packages: {venv_site}")
@@ -274,7 +284,7 @@ def _verify_isolated_boot(zip_path: Path):
             names = zf.namelist()
             for n in names:
                 nl = n.lower().replace("\\", "/")
-                if "/memory/" in nl or nl.endswith(("nervous.json", "episodes.jsonl", "reminders.json", "cognitive_v3.json")):
+                if "/memory/" in nl or nl.endswith(("nervous.json", "episodes.jsonl", "reminders.json", "cognitive_v3.json", "cognitive_v7.json")):
                     raise RuntimeError(f"Forbidden memory file found in portable ZIP: {n}")
             zf.extractall(extract_dir)
 
@@ -352,10 +362,11 @@ def build_portable_zip() -> Path:
             shutil.copy2(REPO_ROOT / "LICENSE", stage_root / "LICENSE")
         if (REPO_ROOT / "NOTICE.md").is_file():
             shutil.copy2(REPO_ROOT / "NOTICE.md", stage_root / "NOTICE.md")
+        if (REPO_ROOT / "PRIVACIDADE.md").is_file():
+            shutil.copy2(REPO_ROOT / "PRIVACIDADE.md", stage_root / "PRIVACIDADE.md")
 
         _copy_psf_python_runtime(py_dir)
-        exe_cand = RELEASES_DIR / f"PawMind_v{version}.exe"
-        _copy_venv_packages(site_dir, exe_cand if exe_cand.is_file() else None)
+        _copy_venv_packages(site_dir)
         _write_launchers(stage_root, version)
 
         if zip_path.exists():

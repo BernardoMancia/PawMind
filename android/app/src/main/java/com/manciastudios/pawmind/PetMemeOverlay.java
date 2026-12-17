@@ -34,8 +34,10 @@ public final class PetMemeOverlay {
     private final ExecutorService imgExec = Executors.newSingleThreadExecutor();
     private View rootView;
     private JSONObject currentSpec;
+    private Listener currentListener;
     private int showGen = 0;
     private volatile boolean attached = false;
+    private volatile boolean closed = false;
     private final Runnable autoHide = () -> dismiss(true);
 
     public PetMemeOverlay(Context context, WindowManager windowManager) {
@@ -48,9 +50,10 @@ public final class PetMemeOverlay {
     }
 
     public void show(JSONObject spec, int anchorX, int anchorY, Listener listener) {
-        if (spec == null || wm == null) return;
+        if (closed || spec == null || wm == null) return;
         dismiss(false);
         currentSpec = spec;
+        currentListener = listener;
         final int gen = ++showGen;
 
         LinearLayout box = new LinearLayout(ctx);
@@ -80,18 +83,22 @@ public final class PetMemeOverlay {
         ivLp.topMargin = Design.dp(ctx, 6);
         ivLp.bottomMargin = Design.dp(ctx, 6);
         box.addView(iv, ivLp);
-        imgExec.execute(() -> {
-            Bitmap bmp = loadMemeBitmap(spec);
-            if (bmp == null) return;
-            ui.post(() -> {
-                if (showGen == gen && attached && rootView == box) {
-                    iv.setImageBitmap(bmp);
-                    iv.setVisibility(View.VISIBLE);
-                } else {
-                    bmp.recycle();
-                }
-            });
-        });
+        if (!closed && !imgExec.isShutdown()) {
+            try {
+                imgExec.execute(() -> {
+                    Bitmap bmp = loadMemeBitmap(spec);
+                    if (bmp == null) return;
+                    ui.post(() -> {
+                        if (!closed && showGen == gen && attached && rootView == box) {
+                            iv.setImageBitmap(bmp);
+                            iv.setVisibility(View.VISIBLE);
+                        } else {
+                            bmp.recycle();
+                        }
+                    });
+                });
+            } catch (Throwable ignored) {}
+        }
 
         String topTxt = spec.optString("top", "");
         if (!topTxt.isEmpty()) {
@@ -213,26 +220,38 @@ public final class PetMemeOverlay {
         }
         String filePath = spec.optString("image_path", "");
         if (!filePath.isEmpty()) {
-            File f = new File(filePath);
-            if (f.isFile()) {
-                return decodeSampledFile(f.getAbsolutePath(), reqW, reqH);
-            }
+            try {
+                File f = new File(filePath).getCanonicalFile();
+                File memRoot = new File(ctx.getFilesDir(), "memory").getCanonicalFile();
+                String rootPrefix = memRoot.getPath() + File.separator;
+                if (f.isFile() && f.getPath().startsWith(rootPrefix)) {
+                    return decodeSampledFile(f.getAbsolutePath(), reqW, reqH);
+                }
+            } catch (Throwable ignored) {}
         }
         return null;
     }
 
     public void dismiss(boolean notify) {
         showGen++;
+        boolean wasAttached = attached;
         attached = false;
         ui.removeCallbacks(autoHide);
         if (rootView != null && wm != null) {
             try { wm.removeView(rootView); } catch (Throwable ignored) {}
             rootView = null;
         }
+        JSONObject specSnap = currentSpec;
+        Listener lSnap = currentListener;
         currentSpec = null;
+        currentListener = null;
+        if (notify && wasAttached && lSnap != null && specSnap != null) {
+            try { lSnap.onClosed(specSnap); } catch (Throwable ignored) {}
+        }
     }
 
     public void close() {
+        closed = true;
         dismiss(false);
         imgExec.shutdownNow();
     }

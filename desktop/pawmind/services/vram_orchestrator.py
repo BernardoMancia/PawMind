@@ -103,9 +103,10 @@ class VRAMOrchestrator:
             return True, f"Processo 3D/Jogo ativo ({proc})"
         tel = telemetry or self._last_telemetry or {}
         if tel.get("available"):
+            total_mb = float(tel.get("total_mb", 0.0) or 0.0)
             free_mb = float(tel.get("free_mb", 0.0) or 0.0)
             gpu_pct = float(tel.get("gpu_util_pct", 0.0) or 0.0)
-            if free_mb > 0.0 and free_mb < self.pressure_vram_mb:
+            if total_mb > 0.0 and free_mb < self.pressure_vram_mb:
                 return True, f"VRAM livre baixa ({free_mb:.0f} MB < {self.pressure_vram_mb:.0f} MB)"
             if gpu_pct > self.game_gpu_util_pct and not self.backend.gpu_active:
                 return True, f"Uso de GPU elevado ({gpu_pct:.0f}%)"

@@ -354,6 +354,7 @@ def test_paths_frozen_onefile_localappdata_and_legacy_migration(tmp_path, monkey
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
     monkeypatch.setattr(sys, "executable", str(fake_exe))
+    monkeypatch.delenv("PAWMIND_DATA_DIR", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(local_app))
 
     p = Paths()

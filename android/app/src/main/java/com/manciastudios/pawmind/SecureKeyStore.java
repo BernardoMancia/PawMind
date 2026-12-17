@@ -55,7 +55,7 @@ final class SecureKeyStore {
             System.arraycopy(ct, 0, combined, iv.length, ct.length);
             return PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
         } catch (Throwable ignored) {
-            return plaintext;
+            return null;
         }
     }
 
@@ -83,7 +83,7 @@ final class SecureKeyStore {
         if (raw == null || raw.isEmpty()) return "";
         if (!raw.startsWith(PREFIX)) {
             String enc = encrypt(raw);
-            if (enc.startsWith(PREFIX)) {
+            if (enc != null && enc.startsWith(PREFIX)) {
                 prefs.edit().putString("gemini_api_key", enc).apply();
             }
             return raw;
@@ -91,9 +91,18 @@ final class SecureKeyStore {
         return decrypt(raw);
     }
 
-    static void saveGeminiKey(Context context, String plaintext) {
+    static boolean saveGeminiKey(Context context, String plaintext) {
         SharedPreferences prefs = context.getSharedPreferences("ai_chat", 0);
         String clean = plaintext == null ? "" : plaintext.trim();
-        prefs.edit().putString("gemini_api_key", clean.isEmpty() ? "" : encrypt(clean)).apply();
+        if (clean.isEmpty()) {
+            prefs.edit().putString("gemini_api_key", "").apply();
+            return true;
+        }
+        String enc = encrypt(clean);
+        if (enc == null || !enc.startsWith(PREFIX)) {
+            return false;
+        }
+        prefs.edit().putString("gemini_api_key", enc).apply();
+        return true;
     }
 }

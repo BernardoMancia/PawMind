@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versão-1.6.3-38bdf8?style=for-the-badge" alt="Versão 1.6.3" />
+  <img src="https://img.shields.io/badge/Versão-1.7.0-38bdf8?style=for-the-badge" alt="Versão 1.7.0" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Android-22c55e?style=for-the-badge" alt="Windows e Android" />
   <img src="https://img.shields.io/badge/Visual-Corpo%20Inteiro%20Furry%20Animado-f472b6?style=for-the-badge" alt="Corpo Inteiro Furry Animado" />
   <img src="https://img.shields.io/badge/Privacidade-Zero%20Memória%20no%20Git-a855f7?style=for-the-badge" alt="Zero Memória no Git" />
@@ -34,7 +34,7 @@
 
 ---
 
-## 📸 Screenshots Reais (PawMind v1.6.3 em Execução)
+## 📸 Screenshots Reais (PawMind v1.7.0 em Execução)
 
 ### 1. Mascote Furry de Corpo Inteiro na Área de Trabalho (Assistente + Jetpack)
 <p align="center">
@@ -102,7 +102,7 @@ O PawMind nasce com **política estrita zero-memória no repositório**:
 
 - **100% Local por Padrão:** memórias neurais, fatos aprendidos, histórico de rotina e lembretes ficam **apenas** no computador do usuário (`%LOCALAPPDATA%\PawMind\memory\`) ou no armazenamento interno do Android — jamais no código-fonte.
 - **Repositório e Pacotes Portáteis Sempre Limpos:** `.gitignore` endurecido + auditor automático `tools/audit_clean_repo.py` + teste de regressão `test_repo_clean_zero_memory_and_zero_secrets` bloqueiam qualquer arquivo de memória (`nervous.json`, `episodes.jsonl`, `reminders.json`, `cognitive_v*.json`, `timeline.csv`) ou segredo antes de qualquer commit ou build portátil.
-- Veja mais detalhes em [PRIVACIDADE.md](PRIVACIDADE.md).
+- Veja mais detalhes em [PRIVACIDADE.md](PRIVACIDADE.md) ou na página online em [manciastudios.com/policies/pawmind/](https://manciastudios.com/policies/pawmind/).
 
 ---
 
@@ -125,7 +125,7 @@ pawmind/
 ├── tools/                       # Scripts de sincronização, auditoria, screenshots, build EXE e ZIP portátil
 ├── docs/                        # Banner, elenco e screenshots reais do app em funcionamento
 ├── shared-core.txt              # Manifesto dos 47 módulos compartilhados PC <-> Android
-├── VERSION                      # Versão oficial (1.6.3)
+├── VERSION                      # Versão oficial (1.7.0)
 ├── CHANGELOG.md                 # Histórico de versões
 ├── PRIVACIDADE.md               # Política de privacidade local
 ├── NOTICE.md                    # Créditos e histórico de licenciamento GPL-3.0
@@ -137,7 +137,7 @@ pawmind/
 ## 🚀 Como Instalar e Executar
 
 ### Opção 1 — Pacote Portátil para Windows (Recomendado / Compatível com Smart App Control)
-1. Baixe `PawMind_v1.6.3_Portatil.zip` na aba **Releases**.
+1. Baixe `PawMind_v1.7.0_Portatil.zip` na aba **Releases**.
 2. Extraia em qualquer pasta e clique em:
    - **`Iniciar_PawMind.bat`** (salva suas memórias em `%LOCALAPPDATA%\PawMind`), ou
    - **`Iniciar_PawMind_Portatil.bat`** (modo 100% portátil: salva tudo em `dados_locais/` ao lado do app), ou
@@ -145,15 +145,15 @@ pawmind/
 
 ### Opção 2 — Executar a partir do Código-Fonte (Windows / Python 3.11+)
 ```powershell
-git clone https://github.com/BernardoMancia/pawmind.git
-cd pawmind\desktop
+git clone https://github.com/BernardoMancia/PawMind.git
+cd PawMind\desktop
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe main.py --direto
 ```
 *(Opcional)* Para ativar **CUDA NVRTC nativo (GPU NVIDIA) + Piper TTS Neural + Whisper**:
 ```powershell
-.\tools\install_cuda_accelerator.ps1
+..\tools\install_cuda_accelerator.ps1
 ```
 
 ### Opção 3 — Android (APK)
@@ -179,6 +179,22 @@ cd desktop
 $env:QT_QPA_PLATFORM = "offscreen"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+---
+
+## 💖 Apoie o Projeto & Créditos
+
+O **PawMind** é 100% gratuito, sem paywall e de código aberto. Se você curte o projeto e quer apoiar novas versões, modelos de voz e recursos:
+
+- **APOIA.se (Brasil · `PT-BR` · Pix/Cartão):** [apoia.se/manciastudios](https://apoia.se/manciastudios)
+- **Ko-fi (Internacional · `EN` · Tips & Memberships):** [ko-fi.com/manciastudios](https://ko-fi.com/manciastudios)
+- **Comunidade & Discord Oficial:** [manciastudios.com](https://manciastudios.com) *(convite oficial e Portal Beta em `beta.manciastudios.com`)*
+
+### 🏅 Hall de Créditos (`Tier 2+ — Beta Tester`)
+- *Em aberto — seja um dos primeiros apoiadores listados no README, no Desktop e no Android!*
+
+### 🏆 Sponsors (`Tier 4+ — Studio Sponsor`)
+- *Em aberto — destaque oficial no app, no site e no repositório.*
 
 ---
 

@@ -413,7 +413,7 @@ class LanSyncServer:
                                 with outer._lock:
                                     outer._in_progress = False
                                 return
-                            wire = json.loads(raw.decode("utf-8"))
+                            wire = json.loads(raw.decode("utf-8"), parse_constant=_sem_nan)
                             envelope = decrypt_payload(secret, outer.nonce, cnonce, "/transfer", wire)
                             mode = "sync" if envelope.get("mode") == "sync" else "teleport"
                             bundle = validate_bundle(envelope.get("bundle", envelope))

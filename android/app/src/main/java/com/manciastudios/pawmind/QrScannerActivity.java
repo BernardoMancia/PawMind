@@ -243,18 +243,24 @@ public class QrScannerActivity extends Activity {
 
     private static Size chooseBestSize(Size[] sizes, int maxW, int maxH) {
         if (sizes == null || sizes.length == 0) return new Size(640, 480);
-        Size best = sizes[0];
+        Size best = null;
         int bestArea = 0;
+        Size smallest = sizes[0];
+        int smallestArea = smallest.getWidth() * smallest.getHeight();
         for (Size s : sizes) {
+            int area = s.getWidth() * s.getHeight();
+            if (area > 0 && area < smallestArea) {
+                smallest = s;
+                smallestArea = area;
+            }
             if (s.getWidth() <= maxW && s.getHeight() <= maxH) {
-                int area = s.getWidth() * s.getHeight();
                 if (area > bestArea) {
                     best = s;
                     bestArea = area;
                 }
             }
         }
-        return best;
+        return best != null ? best : smallest;
     }
 
     private final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
@@ -323,13 +329,16 @@ public class QrScannerActivity extends Activity {
     }
 
     private void toggleFlash() {
-        if (!hasFlash || captureSession == null || previewBuilder == null) return;
-        flashOn = !flashOn;
-        flashBtn.setText(flashOn ? "Lanterna: ON" : "Lanterna: OFF");
-        try {
-            previewBuilder.set(CaptureRequest.FLASH_MODE, flashOn ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
-            captureSession.setRepeatingRequest(previewBuilder.build(), null, camHandler);
-        } catch (CameraAccessException ignored) {}
+        synchronized (camStateLock) {
+            if (!hasFlash || captureSession == null || previewBuilder == null) return;
+            flashOn = !flashOn;
+            boolean on = flashOn;
+            try {
+                previewBuilder.set(CaptureRequest.FLASH_MODE, on ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
+                captureSession.setRepeatingRequest(previewBuilder.build(), null, camHandler);
+            } catch (CameraAccessException ignored) {}
+            flashBtn.setText(on ? "Lanterna: ON" : "Lanterna: OFF");
+        }
     }
 
     private void onFrameAvailable(ImageReader reader) {

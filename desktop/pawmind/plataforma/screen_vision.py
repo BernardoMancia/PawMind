@@ -42,7 +42,7 @@ def has_sensitive_visible_window(
     if is_sensitive_window(fg_proc, fg_title, extra_blocked=extra_blocked):
         return True, fg_proc or fg_title
     if sys.platform != "win32":
-        return False, ""
+        return True, "unsupported_platform_window_check"
     try:
         infos = screen_infos()
         for _hwnd, phys_rect, proc, title in janelas_com_titulo():

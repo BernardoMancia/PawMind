@@ -3,7 +3,7 @@ package com.manciastudios.pawmind;
 import android.app.ActivityManager;
 import android.content.ComponentCallbacks2;
 import android.content.Context;
-import android.os.Build;
+import android.os.Process;
 
 public final class DeviceRamGuard {
     public static final long STRICT_MAX_RAM_MB = 8192L;
@@ -41,7 +41,7 @@ public final class DeviceRamGuard {
 
     public static boolean is64Bit() {
         try {
-            return Build.SUPPORTED_64_BIT_ABIS != null && Build.SUPPORTED_64_BIT_ABIS.length > 0;
+            return Process.is64Bit();
         } catch (Throwable ignored) {
             return false;
         }
@@ -54,7 +54,16 @@ public final class DeviceRamGuard {
     }
 
     public static boolean shouldDowngradeOnTrim(int level) {
-        return level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW;
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return false;
+        return level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+                || level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE;
+    }
+
+    public static boolean shouldDropSecondaryOnTrim(int level) {
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return false;
+        return level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+                || level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE;
     }
 
     public static String describe(Context ctx) {

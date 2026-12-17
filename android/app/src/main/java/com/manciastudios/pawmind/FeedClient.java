@@ -12,7 +12,7 @@ final class FeedClient {
             if(Thread.currentThread().isInterrupted())throw new InterruptedException();
             HttpURLConnection c=(HttpURLConnection)uri.toURL().openConnection();
             c.setConnectTimeout(10000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("User-Agent","PawMind/3.3 (RSS PT-BR reader)");
+            c.setRequestProperty("User-Agent","PawMind/1.7 (RSS PT-BR reader)");
             c.setRequestProperty("Accept-Encoding","gzip");
             c.setRequestProperty("Accept","application/rss+xml, application/atom+xml, application/xml, text/xml");
             try{

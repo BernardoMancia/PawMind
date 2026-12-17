@@ -47,7 +47,7 @@ def test_android_v33_inventory_shop_petos_and_unified_sync(tmp_path: Path):
         cmd_help = json.loads(android_brain.pet_computer_api(str(mem), "command", json.dumps({"line": "/ajuda"})))
         assert cmd_help["ok"] and "/noticias" in cmd_help["output"]
         cmd_coins = json.loads(android_brain.pet_computer_api(str(mem), "command", json.dumps({"line": "/moedas"})))
-        assert cmd_coins["ok"] and "PawCoins" in cmd_coins["output"]
+        assert cmd_coins["ok"] and "liberados" in cmd_coins["output"].lower()
         cmd_stow = json.loads(android_brain.pet_computer_api(str(mem), "command", json.dumps({"line": "/guardar bolinha"})))
         assert cmd_stow["ok"] and cmd_stow["side_actions"] == [{"op": "stow", "item": "ball"}]
 

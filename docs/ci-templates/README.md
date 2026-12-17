@@ -2,7 +2,7 @@
 
 Estes 3 workflows prontos validam automaticamente o repositório **PawMind** no GitHub Actions:
 
-- [`shared-core-drift.yml`](shared-core-drift.yml) — executa `python tools/sync_shared_core.py --check` garantindo que os 27 módulos Python compartilhados entre `pc/` e `android/` permaneçam idênticos.
+- [`shared-core-drift.yml`](shared-core-drift.yml) — executa `python tools/sync_shared_core.py --check` garantindo que os 47 módulos Python compartilhados entre `desktop/` e `android/` permaneçam idênticos.
 - [`pc-tests.yml`](pc-tests.yml) — executa `pyflakes`, `pytest -q` (Qt headless) e build opcional do `.exe` portátil via `tools/build_exe.ps1`.
 - [`android.yml`](android.yml) — executa testes da ponte Python Android, física de inclinação, `testUniversalDebugUnitTest` (Gradle 9) e `verifyDebugPayload`.
 

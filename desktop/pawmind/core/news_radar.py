@@ -310,7 +310,7 @@ def fetch_feed(url: str, *, publisher: str = "", category: str = "Brasil", timeo
     req = urllib.request.Request(
         clean_url,
         headers={
-            "User-Agent": "PawMind/3.4 (+https://github.com/BernardoMancia/pawmind)",
+            "User-Agent": "PawMind/1.7 (+https://github.com/BernardoMancia/PawMind)",
             "Accept-Encoding": "gzip",
             "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9",
         },

@@ -69,7 +69,13 @@ class PersistenceService:
             log(f"[plus] erro ao preparar salvamento assíncrono: {err}")
             return
         with self._plus_lock:
-            self._plus_pending_tasks = tasks
+            if self._plus_pending_tasks:
+                merged = {str(item[0]): item for item in self._plus_pending_tasks}
+                for item in tasks:
+                    merged[str(item[0])] = item
+                self._plus_pending_tasks = list(merged.values())
+            else:
+                self._plus_pending_tasks = tasks
             if self._plus_inflight:
                 return
             self._plus_inflight = True

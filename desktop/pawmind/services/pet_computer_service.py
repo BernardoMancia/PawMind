@@ -354,7 +354,12 @@ class PetComputerService(QObject):
             if hasattr(cog, "observe_attention"):
                 cog.observe_attention(True, weight=1.5)
             if hasattr(self.app, "brain"):
-                self.app.brain.learn(0.30, 1.0, self.app.prof["learn_rate"])
+                nw = getattr(self.app, "neural_worker", None)
+                lr = self.app.prof["learn_rate"]
+                if nw is not None and getattr(nw, "active", False):
+                    nw.enqueue_call(lambda: self.app.brain.learn(0.30, 1.0, lr))
+                else:
+                    self.app.brain.learn(0.30, 1.0, lr)
 
     def refresh_weather_async(self, city_query: str = "", announce: bool = False):
         if self._closed or self._busy_weather or not self.app.perms.get("clima_tempo_real", True):

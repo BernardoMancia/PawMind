@@ -6,6 +6,7 @@ import time
 import webbrowser
 from datetime import datetime
 
+import shiboken6
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QSystemTrayIcon
@@ -153,6 +154,17 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         self.perms = store.perms
         self.paths = paths or Paths()
         log_module.setup(self.paths.log)
+        self.central_bridge = None
+        try:
+            from .services.central_bridge import maybe_create_central_bridge
+            self.central_bridge = maybe_create_central_bridge(
+                bundle_root=getattr(self.paths, "_bundle", None),
+                data_root=getattr(self.paths, "data_root", None) or getattr(self.paths, "_data", None),
+            )
+            if self.central_bridge is not None:
+                log_module.set_sink(self.central_bridge.record_log)
+        except Exception:
+            self.central_bridge = None
         recover_interrupted_atomic_apply(self.paths.memoria_dos_pets)
         self.prof = config.profile(self.perms)
         self.debugging = lambda: self.perms["modo_teste"]
@@ -405,7 +417,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             on_utterance=self._on_mic_utterance,
         )
         if bool(self.plus_prefs.get("mic_enabled", False)) and self.perms.get("ativo", True):
-            self.mic_listener.start()
+            self.mic_listener.start(preferred_name=str(self.plus_prefs.get("mic_device", "") or ""))
         self.voice_engine = PetVoiceEngine(
             audio_snapshot_fn=self.audio_listener.snapshot,
             on_speaking_changed=self._tts_speaking_sig.emit,
@@ -1142,22 +1154,44 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 and not self.keyboard_active
             ):
                 self._last_forge_tick_t = now
-                props = self.module_forge.tick_active_modules(
-                    lambda st: PetSandboxAPI(
-                        state_store=st,
-                        owner_name=self.owner_name(),
-                        emotion=self.pet_state.emotion,
-                        activity=self.activity,
-                        energy=self.drives.energy,
-                        neuromodulators=self.brain.neuromodulator_rates(),
-                        search_fn=lambda q, top_k=4: self.hybrid_cortex.retrieve_semantic(q, top_k=top_k, allow_remote_embed=False),
-                        remember_fn=lambda txt, tags="self_module": self.hybrid_cortex.remember_semantic_async(txt, kind="forged_mod", tags=tags),
-                    ),
-                    budget_ms=15.0,
-                )
-                for p in props[:1]:
-                    if p.get("action") in ("speak_free", "send_meme", "play_or_compose", "use_toy"):
-                        self.execute_free_intent(p)
+                if not getattr(self, "_forge_tick_inflight", False):
+                    self._forge_tick_inflight = True
+                    snap_owner = self.owner_name()
+                    snap_emo = self.pet_state.emotion
+                    snap_act = self.activity
+                    snap_eng = self.drives.energy
+                    snap_nm = self.brain.neuromodulator_rates()
+
+                    def _run_forge():
+                        return self.module_forge.tick_active_modules(
+                            lambda st: PetSandboxAPI(
+                                state_store=st,
+                                owner_name=snap_owner,
+                                emotion=snap_emo,
+                                activity=snap_act,
+                                energy=snap_eng,
+                                neuromodulators=snap_nm,
+                                search_fn=lambda q, top_k=4: self.hybrid_cortex.retrieve_semantic(q, top_k=top_k, allow_remote_embed=False),
+                                remember_fn=lambda txt, tags="self_module": self.hybrid_cortex.remember_semantic_async(txt, kind="forged_mod", tags=tags),
+                            ),
+                            budget_ms=15.0,
+                        )
+
+                    def _done_forge(props):
+                        self._forge_tick_inflight = False
+                        if not shiboken6.isValid(self) or not isinstance(props, list):
+                            return
+                        for p in props[:1]:
+                            if isinstance(p, dict) and p.get("action") in ("speak_free", "send_meme", "play_or_compose", "use_toy"):
+                                self.free_intent_ready.emit(p)
+
+                    if hasattr(self, "neural_worker") and self.neural_worker.active:
+                        self.neural_worker.enqueue_call(_run_forge, on_done=_done_forge)
+                    else:
+                        try:
+                            _done_forge(_run_forge())
+                        except Exception:
+                            self._forge_tick_inflight = False
             return
         if sp["kind"] == "eat_treat":
             self.inventory_ctl.request_take("treat", auto=True, announce=True)
@@ -1395,6 +1429,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         direct = bool(user_request) or bool(user_initiated)
 
         def _emit(intent):
+            if not shiboken6.isValid(self):
+                return
             if isinstance(intent, dict) and direct:
                 intent = dict(intent, _user_initiated=True)
             self.free_intent_ready.emit(intent)
@@ -1460,15 +1496,15 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
                 )
                 if getattr(self, "wiping", False):
                     return
-                if isinstance(res, dict):
+                if isinstance(res, dict) and shiboken6.isValid(self):
                     self.module_forged_ready.emit(res)
             except Exception as err:
                 log(f"[forge] erro ao criar módulo em segundo plano: {err}")
 
         threading.Thread(target=_worker, name="PawMindForge", daemon=True).start()
 
-    def execute_free_intent(self, intent: dict):
-        if not isinstance(intent, dict):
+    def execute_free_intent(self, intent: dict, *, _depth: int = 0):
+        if not isinstance(intent, dict) or _depth > 2:
             return
         act = str(intent.get("action") or "")
         em = str(intent.get("emotion") or self.pet_state.emotion)
@@ -1504,10 +1540,12 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             )
 
         if act == "compose_combo":
+            if _depth >= 2:
+                return
             for sub in list(intent.get("steps") or [])[:3]:
                 if isinstance(sub, dict) and is_direct:
                     sub = dict(sub, _user_initiated=True)
-                self.execute_free_intent(sub)
+                self.execute_free_intent(sub, _depth=_depth + 1)
             return
         if act == "speak_free":
             if text:
@@ -1628,7 +1666,7 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
         )
         if speak_voice and hasattr(self, "voice_engine") and self.voice_engine.enabled:
             em = emotion_override or self.pet_state.emotion
-            ok_v = self.voice_engine.speak(text, emotion=em, delivery=delivery)
+            ok_v = self.voice_engine.speak(text, emotion=em, delivery=delivery, priority=(not ambient))
             if ok_v:
                 self.record_plus_event("voice_spoken", detail=f"Voz ({em}/{delivery})")
                 if delivery in ("whisper", "shout"):
@@ -1798,8 +1836,8 @@ class PawMindApp(SessaoMixin, InteracaoMixin, QObject):
             def _on_evolved(res):
                 if isinstance(res, dict) and self.debugging():
                     log(f"[evolução] ciclo #{res.get('evolution_cycles')} · QI {res.get('iq')} · DNA {res.get('dna')}")
-                if not getattr(self, "wiping", False):
-                    self.save_async()
+                if not getattr(self, "wiping", False) and not getattr(self, "_quitting", False) and shiboken6.isValid(self):
+                    QTimer.singleShot(0, self, self.save_async)
 
             self.neural_worker.enqueue_call(
                 lambda: self.cognitive.periodic_evolve(self.brain, elapsed_min=EVOLVE_EVERY_MS / 60_000.0),

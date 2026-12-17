@@ -247,7 +247,7 @@ class BrainV3TabMixin:
         self.txt_fact_key = QLineEdit()
         self.txt_fact_key.setPlaceholderText("Chave (ex: apelido, hobby)")
         self.txt_fact_val = QLineEdit()
-        self.txt_fact_val.setPlaceholderText("Valor (ex: Bernardo, café)")
+        self.txt_fact_val.setPlaceholderText("Valor (ex: Alex, café)")
         b_fact = QPushButton("Memorizar")
         b_fact.clicked.connect(self._save_fact)
         row_f.addWidget(self.txt_fact_key, 1)
@@ -493,7 +493,11 @@ class BrainV3TabMixin:
     def _on_install_cuda_accelerator(self):
         candidates: list[Path] = []
         paths_obj = getattr(self.app, "paths", None)
-        bundle_root = getattr(paths_obj, "bundle_root", None) if paths_obj is not None else None
+        bundle_root = (
+            getattr(paths_obj, "_bundle", None) or getattr(paths_obj, "bundle_root", None)
+            if paths_obj is not None
+            else None
+        )
         if bundle_root is not None:
             br = Path(bundle_root).resolve()
             candidates.append(br / "tools" / "install_cuda_accelerator.ps1")
@@ -501,9 +505,7 @@ class BrainV3TabMixin:
         exe_dir = Path(sys.executable).resolve().parent
         candidates.append(exe_dir / "tools" / "install_cuda_accelerator.ps1")
         candidates.append(exe_dir.parent / "tools" / "install_cuda_accelerator.ps1")
-        for parent in Path(__file__).resolve().parents:
-            candidates.append(parent / "tools" / "install_cuda_accelerator.ps1")
-        script = next((c for c in candidates if c.is_file()), None)
+        script = next((c.resolve() for c in candidates if c.is_file()), None)
         if script is None:
             QMessageBox.information(
                 self,

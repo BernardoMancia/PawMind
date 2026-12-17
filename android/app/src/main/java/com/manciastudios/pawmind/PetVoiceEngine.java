@@ -25,6 +25,7 @@ public final class PetVoiceEngine {
     private volatile float maxShoutCap = 0.85f;
     private volatile String activePetId = "palacio";
     private volatile SpeakingListener speakingListener = null;
+    private String activeUtteranceId = null;
     private Integer savedStreamVol = null;
     private final Runnable restoreWatchdog = () -> {
         restoreVolumeLocked();
@@ -34,32 +35,78 @@ public final class PetVoiceEngine {
     public PetVoiceEngine(Context context) {
         this.ctx = context.getApplicationContext();
         this.audioManager = (AudioManager) this.ctx.getSystemService(Context.AUDIO_SERVICE);
-        this.tts = new TextToSpeech(this.ctx, status -> {
+        final TextToSpeech[] holder = new TextToSpeech[1];
+        TextToSpeech created = new TextToSpeech(this.ctx, status -> {
             synchronized (PetVoiceEngine.this) {
+                TextToSpeech cur = this.tts != null ? this.tts : holder[0];
                 if (released) {
-                    if (tts != null) {
-                        try { tts.stop(); } catch (Throwable ignored) {}
-                        try { tts.shutdown(); } catch (Throwable ignored) {}
-                        tts = null;
+                    if (cur != null) {
+                        try { cur.stop(); } catch (Throwable ignored) {}
+                        try { cur.shutdown(); } catch (Throwable ignored) {}
                     }
+                    this.tts = null;
                     ready = false;
                     return;
                 }
-                if (status == TextToSpeech.SUCCESS && tts != null) {
-                    int rc = tts.setLanguage(new Locale("pt", "BR"));
+                if (status == TextToSpeech.SUCCESS && cur != null) {
+                    this.tts = cur;
+                    int rc = cur.setLanguage(new Locale("pt", "BR"));
+                    if (rc == TextToSpeech.LANG_MISSING_DATA || rc == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        rc = cur.setLanguage(new Locale("pt"));
+                    }
                     ready = rc != TextToSpeech.LANG_MISSING_DATA && rc != TextToSpeech.LANG_NOT_SUPPORTED;
-                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                        @Override public void onStart(String utteranceId) { notifySpeaking(true); }
-                        @Override public void onDone(String utteranceId) { restoreVolumeLocked(); notifySpeaking(false); }
-                        @Override public void onError(String utteranceId) { restoreVolumeLocked(); notifySpeaking(false); }
-                        @Override public void onStop(String utteranceId, boolean interrupted) { restoreVolumeLocked(); notifySpeaking(false); }
+                    cur.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String utteranceId) {
+                            synchronized (PetVoiceEngine.this) {
+                                if (activeUtteranceId != null && !activeUtteranceId.equals(utteranceId)) return;
+                            }
+                            notifySpeaking(true);
+                        }
+                        @Override public void onDone(String utteranceId) { onUtteranceFinished(utteranceId); }
+                        @Override public void onError(String utteranceId) { onUtteranceFinished(utteranceId); }
+                        @Override public void onError(String utteranceId, int errorCode) { onUtteranceFinished(utteranceId); }
+                        @Override public void onStop(String utteranceId, boolean interrupted) { onUtteranceFinished(utteranceId); }
                     });
                 }
             }
         });
+        synchronized (this) {
+            holder[0] = created;
+            if (released) {
+                try { created.stop(); } catch (Throwable ignored) {}
+                try { created.shutdown(); } catch (Throwable ignored) {}
+                this.tts = null;
+            } else if (this.tts == null) {
+                this.tts = created;
+            }
+        }
     }
 
-    public void setEnabled(boolean on) { this.enabled = on; }
+    public synchronized void setEnabled(boolean on) {
+        this.enabled = on;
+        if (!on) {
+            activeUtteranceId = null;
+            if (tts != null) {
+                try { tts.stop(); } catch (Throwable ignored) {}
+            }
+            restoreVolumeLocked();
+            notifySpeaking(false);
+        }
+    }
+
+    private void onUtteranceFinished(String utteranceId) {
+        boolean mine;
+        synchronized (this) {
+            mine = utteranceId == null || activeUtteranceId == null || activeUtteranceId.equals(utteranceId);
+            if (mine) {
+                activeUtteranceId = null;
+                restoreVolumeLocked();
+            }
+        }
+        if (mine) {
+            notifySpeaking(false);
+        }
+    }
     public void setAllowDynamicVolume(boolean on) { this.allowDynamicVolume = on; }
     public void setMaxShoutCap(float cap) { this.maxShoutCap = Math.max(0.35f, Math.min(1.0f, cap)); }
     public void setPetId(String petId) { this.activePetId = petId == null ? "palacio" : petId.trim().toLowerCase(Locale.ROOT); }
@@ -136,10 +183,12 @@ public final class PetVoiceEngine {
                 int targetV = curV;
                 if ("whisper".equals(dlv)) {
                     targetV = curV <= 0 ? 0 : Math.max(1, Math.min(curV, Math.round(curV * 0.45f)));
-                } else {
+                } else if (curV > 0) {
                     int capV = Math.max(1, Math.round(maxV * maxShoutCap));
                     int boostV = Math.min(capV, curV + Math.max(1, Math.round(maxV * 0.18f)));
                     targetV = Math.max(curV, boostV);
+                } else {
+                    targetV = 0;
                 }
                 if (targetV != curV) {
                     try { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetV, 0); } catch (Throwable ignored) {}
@@ -153,6 +202,7 @@ public final class PetVoiceEngine {
         tts.setPitch(pr[0]);
         tts.setSpeechRate(pr[1]);
         String uttId = "pet_" + UUID.randomUUID().toString();
+        activeUtteranceId = uttId;
         tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, uttId);
     }
 

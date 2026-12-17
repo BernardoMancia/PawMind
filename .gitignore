@@ -3,6 +3,10 @@
 !.env.example
 *.secret
 *.secrets
+*.kdbx
+*.bak
+*.corrompido
+*.corrompido*
 *credentials*.json
 *token*.json
 *secret*.json
@@ -21,6 +25,10 @@ android/local.properties
 
 memory/
 **/memory/
+memory_backup_*/
+**/memory_backup_*/
+backups/
+**/backups/
 dados_portateis/
 **/dados_portateis/
 cuda_runtime/
@@ -29,6 +37,13 @@ voices/
 **/voices/
 Treinamento de Voz/
 **/Treinamento de Voz/
+.venv_voice_ai/
+.hf_cache/
+*.safetensors
+*.onnx
+*.ckpt
+executáveis/
+**/executáveis/
 custom_pets/
 **/custom_pets/
 self_modules/
@@ -68,7 +83,13 @@ custom-meme.png
 **/panels.json
 **/lockscreen_pet.png
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
 *.sqlite3
 *.log
 logs/

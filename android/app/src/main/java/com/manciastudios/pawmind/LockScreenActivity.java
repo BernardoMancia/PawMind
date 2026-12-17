@@ -234,9 +234,9 @@ public class LockScreenActivity extends Activity {
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     quoteView.setText(res.optString("quote", quoteView.getText().toString()));
-                    int neurons = res.optInt("neurons", 4266);
-                    int syn = res.optInt("synapses", 1075663);
-                    statusView.setText(petName + " • QI " + res.optInt("iq", 90) + "/360 (" + res.optString("stage", "Esperto") + ") • " + neurons + "n / " + (syn / 1000) + "k sin.");
+                    int neurons = res.optInt("neurons", 5125);
+                    int syn = res.optInt("synapses", 1148066);
+                    statusView.setText(petName + " • QI " + res.optInt("iq", 90) + "/600 (" + res.optString("stage", "Esperto") + ") • " + neurons + "n / " + (syn / 1000) + "k sin.");
                 });
             } catch (Exception ignored) {}
         });

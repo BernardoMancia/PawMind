@@ -493,10 +493,22 @@ def resolve_active_audio_output(
     }
 
 
-def _with_endpoint_volume(wasapi_device_id: str, fn):
+def _with_endpoint_volume(wasapi_device_id: str, fn, *, allow_default_fallback: bool = True):
     if sys.platform != "win32":
         return None
     ole32 = ctypes.windll.ole32
+    ole32.CoInitializeEx.argtypes = [c_void_p, c_uint32]
+    ole32.CoInitializeEx.restype = c_long
+    ole32.CoCreateInstance.argtypes = [
+        POINTER(_GUID),
+        c_void_p,
+        c_uint32,
+        POINTER(_GUID),
+        POINTER(c_void_p),
+    ]
+    ole32.CoCreateInstance.restype = c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
     hr_init = ole32.CoInitializeEx(None, 0x0)
     co_inited = hr_init in (0, 1)
     enum_ptr = c_void_p()
@@ -516,7 +528,7 @@ def _with_endpoint_volume(wasapi_device_id: str, fn):
             hr_dev = _vtbl_call(enum_ptr, 5, c_long, (c_wchar_p, wasapi_device_id), (POINTER(c_void_p), byref(dev_ptr)))
         else:
             hr_dev = -1
-        if hr_dev != 0 or not dev_ptr.value:
+        if (hr_dev != 0 or not dev_ptr.value) and allow_default_fallback:
             hr_dev = _vtbl_call(enum_ptr, 4, c_long, (c_uint, 0), (c_uint, 0), (POINTER(c_void_p), byref(dev_ptr)))
         if hr_dev != 0 or not dev_ptr.value:
             return None
@@ -602,8 +614,10 @@ class VolumeGuard:
         self.max_hold_s = max(2.0, hold) if math.isfinite(hold) else 18.0
         self._guard_lock = threading.RLock()
         self._lock = threading.Lock()
+        self._depth = 0
         self._saved: tuple[str, float] | None = None
         self._watchdog: threading.Timer | None = None
+        self._wd_fired = False
         self.last_record: dict = {}
         atexit.register(_atexit_volume_restore, weakref.ref(self))
 
@@ -632,6 +646,7 @@ class VolumeGuard:
             wd = self._watchdog
             self._saved = None
             self._watchdog = None
+            self._wd_fired = True
         if wd is not None:
             try:
                 wd.cancel()
@@ -666,16 +681,32 @@ class VolumeGuard:
         *,
         wasapi_device_id: str = "",
         allow_volume_shift: bool = True,
+        is_default_output: bool = True,
     ):
         mode = str(delivery or "normal").strip().lower()
         if not allow_volume_shift or mode not in ("whisper", "shout"):
             self.last_record = {"delivery": mode, "changed": False}
             yield self.last_record
             return
+        if not wasapi_device_id and not is_default_output:
+            self.last_record = {"delivery": mode, "changed": False, "reason": "unknown_non_default_endpoint"}
+            yield self.last_record
+            return
 
         with self._guard_lock:
+            if self._depth > 0:
+                self._depth += 1
+                nested_rec = dict(self.last_record)
+                nested_rec["nested"] = True
+                try:
+                    yield nested_rec
+                finally:
+                    self._depth = max(0, self._depth - 1)
+                return
+            self._depth = 1
             orig = self._get_vol(wasapi_device_id)
             if orig is None:
+                self._depth = 0
                 self.last_record = {"delivery": mode, "changed": False, "reason": "endpoint_unavailable"}
                 yield self.last_record
                 return
@@ -694,6 +725,7 @@ class VolumeGuard:
             if want_change:
                 with self._lock:
                     self._saved = (wasapi_device_id, orig)
+                    self._wd_fired = False
                     if self._watchdog is not None:
                         try:
                             self._watchdog.cancel()
@@ -706,6 +738,11 @@ class VolumeGuard:
                 try:
                     applied = bool(self._set_vol(target, wasapi_device_id))
                 except Exception:
+                    applied = False
+                with self._lock:
+                    fired_during_set = bool(self._wd_fired)
+                if applied and fired_during_set:
+                    self._restore_with_retry(orig, wasapi_device_id)
                     applied = False
                 rec["changed"] = applied
                 if not applied:
@@ -727,6 +764,7 @@ class VolumeGuard:
                     wd_cur = self._watchdog
                     self._watchdog = None
                     self._saved = None
+                self._depth = 0
                 if wd_cur is not None:
                     try:
                         wd_cur.cancel()
@@ -737,6 +775,6 @@ class VolumeGuard:
                 elif saved is not None:
                     restored = self._restore_with_retry(saved[1], saved[0])
                 else:
-                    restored = True
+                    restored = self._restore_with_retry(orig, wasapi_device_id)
                 rec["restored"] = restored
                 self.last_record = rec

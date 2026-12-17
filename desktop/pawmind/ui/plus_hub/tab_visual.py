@@ -607,7 +607,11 @@ class VisualAudioTabMixin:
                 self.btn_jetpack_fly.setText("Turbo Afterburner! ⚡" if self.app.jetpack.flying else "Decolar Agora! 🚀")
         if hasattr(self, "lbl_voice_output") and hasattr(self.app, "voice_engine"):
             vst = self.app.voice_engine.status()
-            if vst.get("neural_voice_ready"):
+            if vst.get("neural_voice_warm"):
+                eng_tag = f"Voz IA {self.app.nome} ativa na GPU ✓"
+            elif vst.get("neural_voice_warming"):
+                eng_tag = f"⏳ Carregando Voz IA {self.app.nome} na GPU (sem voz robótica)..."
+            elif vst.get("neural_voice_ready"):
                 eng_tag = f"Voz IA {self.app.nome} treinada pronta ✓"
             elif vst.get("piper_voice_ready"):
                 eng_tag = "Piper PT-BR pronto"
@@ -635,13 +639,13 @@ class VisualAudioTabMixin:
                 self.lbl_music_status.setText(f"Pasta local: {fld} ({cnt} faixas)")
 
     def _on_voice_enabled_toggle(self, on: bool):
-        self.app.voice_engine.enabled = bool(on)
+        self.app.voice_engine.configure(enabled=bool(on))
         self.app.plus_prefs["voice_enabled"] = bool(on)
         self.app.save_plus_state()
 
     def _on_voice_engine_changed(self):
         eng = str(self.cmb_voice_engine.currentData() or "auto")
-        self.app.voice_engine.engine_preference = eng
+        self.app.voice_engine.configure(engine_preference=eng)
         self.app.plus_prefs["voice_engine"] = eng
         self.app.save_plus_state()
 
@@ -699,7 +703,7 @@ class VisualAudioTabMixin:
 
     def _on_mic_enabled_toggle(self, on: bool):
         if on:
-            ok = self.app.mic_listener.start()
+            ok = self.app.mic_listener.start(preferred_name=str(self.app.plus_prefs.get("mic_device", "") or ""))
             if not ok:
                 self.chk_mic_enabled.blockSignals(True)
                 self.chk_mic_enabled.setChecked(False)

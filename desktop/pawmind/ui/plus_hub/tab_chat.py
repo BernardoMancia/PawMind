@@ -264,7 +264,16 @@ class ChatTabMixin:
 
     def _save_ai_config(self):
         cfg = self._sync_chat_session_config()
-        write_json(self.app.paths.ai_config, protect_ai_config(cfg))
+        try:
+            protected = protect_ai_config(cfg)
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                "Erro ao Proteger Chave",
+                f"Não foi possível proteger sua chave no cofre do sistema (nada foi salvo em texto plano):\n{exc}",
+            )
+            return
+        write_json(self.app.paths.ai_config, protected)
         QMessageBox.information(self, "Chat IA", "Configuração salva com chave protegida localmente (DPAPI).")
 
     def _send_chat(self):
@@ -287,7 +296,7 @@ class ChatTabMixin:
             reply = f"Anotado! Lembrete agendado: {rem.title} ({format_due_ptbr(rem.due_ts)})."
             self.txt_chat_log.appendPlainText(f"{self.app.nome} [assistente]: {reply}")
             if hasattr(self.app, "voice_engine") and self.app.voice_engine.enabled:
-                self.app.voice_engine.speak(reply, emotion="feliz", delivery="normal")
+                self.app.voice_engine.speak(reply, emotion="feliz", delivery="normal", priority=True)
             self.app.sound.play("pickup")
             if hasattr(self, "_refresh_reminders_tab"):
                 self._refresh_reminders_tab()
@@ -367,7 +376,7 @@ class ChatTabMixin:
         self.app.record_plus_event("chat", detail="Conversou no Chat")
         reply_txt = str(res.get("reply", "") or "").strip()
         if reply_txt and hasattr(self.app, "voice_engine") and self.app.voice_engine.enabled:
-            self.app.voice_engine.speak(reply_txt, emotion=self.app.pet_state.emotion, delivery="normal")
+            self.app.voice_engine.speak(reply_txt, emotion=self.app.pet_state.emotion, delivery="normal", priority=True)
         self.app.sound.play("caress")
         self.refresh_header()
 

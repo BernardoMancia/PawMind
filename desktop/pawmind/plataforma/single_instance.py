@@ -15,6 +15,7 @@ class SingleInstanceGuard:
         self.key = str(key or DEFAULT_INSTANCE_KEY)
         self._server: QLocalServer | None = None
         self._mutex_handle = None
+        self._acquired = False
         self._callback = None
 
     def set_activate_callback(self, callback):
@@ -85,6 +86,7 @@ class SingleInstanceGuard:
             return False
         srv.newConnection.connect(self._on_new_connection)
         self._server = srv
+        self._acquired = True
         return True
 
     def _on_new_connection(self):
@@ -124,14 +126,17 @@ class SingleInstanceGuard:
                 sock.disconnected.connect(_finish)
 
     def release(self):
+        was_acquired = bool(self._acquired or self._server is not None)
+        self._acquired = False
         if self._server is not None:
             try:
                 self._server.close()
             except Exception:
                 pass
             self._server = None
-        try:
-            QLocalServer.removeServer(self.key)
-        except Exception:
-            pass
+        if was_acquired:
+            try:
+                QLocalServer.removeServer(self.key)
+            except Exception:
+                pass
         self._release_os_mutex()

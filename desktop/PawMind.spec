@@ -27,7 +27,7 @@ datas = [
 ]
 if version_file.is_file():
     datas.append((str(version_file), "."))
-for legal_name in ("LICENSE", "NOTICE.md"):
+for legal_name in ("LICENSE", "NOTICE.md", "PRIVACIDADE.md"):
     legal_file = repo_root / legal_name
     if legal_file.is_file():
         datas.append((str(legal_file), "."))
@@ -66,13 +66,13 @@ a = Analysis(
         "pawmind.plataforma.mic_listener",
         "pawmind.plataforma.single_instance",
         "pawmind.plataforma.user_identity",
+        "pawmind.services.central_bridge",
         "pawmind.services.hybrid_cortex",
         "pawmind.services.music_player",
         "pawmind.services.neural_worker",
         "pawmind.services.speech_recognition_svc",
         "pawmind.services.voice_engine",
         "pawmind.services.voice_neural_client",
-        "pawmind.services.voice_neural_worker",
         "pawmind.services.vram_orchestrator",
         "pawmind.ui.emotion_debug_dialog",
         "pawmind.ui.plus_hub.tab_reminders",

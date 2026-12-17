@@ -136,13 +136,21 @@ def test_single_instance_guard_blocks_duplicate_and_notifies_primary():
     g2 = SingleInstanceGuard(key)
     pinged = []
     g1.set_activate_callback(lambda: pinged.append(True))
+    res_box: list[bool] = []
     try:
         assert g1.try_acquire() is True
-        assert g2.try_acquire(timeout_ms=250) is False
-        deadline = time.monotonic() + 1.0
-        while not pinged and time.monotonic() < deadline:
+
+        def _probe():
+            res_box.append(bool(g2.try_acquire(timeout_ms=400)))
+
+        t = threading.Thread(target=_probe, daemon=True)
+        t.start()
+        deadline = time.monotonic() + 2.0
+        while (t.is_alive() or not pinged) and time.monotonic() < deadline:
             app.processEvents()
             time.sleep(0.01)
+        t.join(timeout=1.0)
+        assert res_box == [False]
         assert len(pinged) == 1
     finally:
         g2.release()

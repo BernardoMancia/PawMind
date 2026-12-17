@@ -115,7 +115,9 @@ def apply_windows_lockscreen_wallpaper(image_path: Path, runner=None) -> tuple[b
         return False, "Imagem da tela de bloqueio não encontrada."
     if runner is None and sys.platform != "win32":
         return False, "Aplicação de tela de bloqueio nativa disponível apenas no Windows."
-    escaped = str(image_path).replace("'", "''")
+    escaped = str(image_path)
+    for qch in ("'", "\u2018", "\u2019", "\u201a", "\u201b"):
+        escaped = escaped.replace(qch, qch + qch)
     ps_script = (
         "$ErrorActionPreference='Stop';"
         "[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] | Out-Null;"

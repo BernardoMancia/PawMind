@@ -15,18 +15,23 @@ from ..plataforma.audio_router import play_pcm_winmm, resolve_active_audio_outpu
 SUPPORTED_AUDIO_EXTS = (".mp3", ".wav", ".ogg", ".flac", ".m4a")
 
 
-def scan_music_folder(folder: Path | str | None) -> list[Path]:
+def scan_music_folder(folder: Path | str | None, *, limit: int = 400) -> list[Path]:
     if not folder:
         return []
     root = Path(folder)
     if not root.is_dir():
         return []
     found: list[Path] = []
-    for p in sorted(root.rglob("*")):
-        if p.is_file() and p.suffix.lower() in SUPPORTED_AUDIO_EXTS:
-            found.append(p)
-            if len(found) >= 400:
-                break
+    cap = max(1, int(limit))
+    try:
+        for p in root.rglob("*"):
+            if p.suffix.lower() in SUPPORTED_AUDIO_EXTS and p.is_file():
+                found.append(p)
+                if len(found) >= cap:
+                    break
+    except OSError:
+        pass
+    found.sort()
     return found
 
 
@@ -59,6 +64,7 @@ class PetMusicPlayer:
         self._tracks_cache: list[Path] = []
         self._tracks_cache_folder: str = ""
         self._tracks_cache_ts: float = -1e9
+        self._scan_inflight = False
         self._offscreen = os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen"
 
     def set_music_folder(self, folder: str):
@@ -72,13 +78,37 @@ class PetMusicPlayer:
         self._tracks_cache_ts = time.monotonic()
         return list(files)
 
-    def _get_cached_tracks(self) -> list[Path]:
+    def _refresh_library_async(self):
+        target = self.music_folder
+        with self._lock:
+            if self._scan_inflight:
+                return
+            self._scan_inflight = True
+
+        def _bg():
+            try:
+                files = scan_music_folder(target)
+                with self._lock:
+                    if self.music_folder == target:
+                        self._tracks_cache = files
+                        self._tracks_cache_folder = target
+                        self._tracks_cache_ts = time.monotonic()
+            finally:
+                with self._lock:
+                    self._scan_inflight = False
+
+        threading.Thread(target=_bg, name="PawMindMusicScan", daemon=True).start()
+
+    def _get_cached_tracks(self, *, allow_async: bool = False) -> list[Path]:
         now = time.monotonic()
-        if (
-            self._tracks_cache_folder == self.music_folder
-            and (now - self._tracks_cache_ts) < 60.0
-        ):
-            return list(self._tracks_cache)
+        with self._lock:
+            fresh = self._tracks_cache_folder == self.music_folder and (now - self._tracks_cache_ts) < 60.0
+            snap = list(self._tracks_cache)
+        if fresh:
+            return snap
+        if allow_async:
+            self._refresh_library_async()
+            return snap
         return self.refresh_library()
 
     def set_volume(self, volume: float):
@@ -160,15 +190,16 @@ class PetMusicPlayer:
                 "output": route["name"],
                 "notes": track["notes"],
             }
-        self._stop_ev.clear()
+        ev = threading.Event()
         with self._lock:
+            self._stop_ev = ev
             self._play_gen += 1
             gen = self._play_gen
         pcm = track["pcm_i16"]
         sr = int(track["sample_rate"])
         self._thread = threading.Thread(
             target=self._play_pcm_worker,
-            args=(pcm, sr, route, gen),
+            args=(pcm, sr, route, gen, ev),
             name="PawMindMusicSynth",
             daemon=True,
         )
@@ -184,14 +215,15 @@ class PetMusicPlayer:
         }
 
     def play_local_file(self, path: str | Path | None = None) -> dict:
-        files = self._get_cached_tracks()
         target: Path | None = None
         if path:
             cand = Path(path)
             if cand.is_file() and cand.suffix.lower() in SUPPORTED_AUDIO_EXTS:
                 target = cand
-        elif files:
-            target = random.choice(files)
+        else:
+            files = self._get_cached_tracks()
+            if files:
+                target = random.choice(files)
         if target is None:
             return {"ok": False, "message": "Nenhuma música encontrada na pasta configurada."}
         self.stop()
@@ -247,7 +279,8 @@ class PetMusicPlayer:
             self._release_qt_player()
             return {"ok": False, "message": f"Erro ao tocar música: {err}"}
 
-    def _play_pcm_worker(self, pcm_i16: np.ndarray, sample_rate: int, route, gen: int = 0):
+    def _play_pcm_worker(self, pcm_i16: np.ndarray, sample_rate: int, route, gen: int = 0, stop_ev: threading.Event | None = None):
+        ev = stop_ev if stop_ev is not None else self._stop_ev
         self._notify(True)
         try:
             arr = np.clip(pcm_i16.astype(np.float32) * self.volume, -32768.0, 32767.0).astype(np.int16)
@@ -259,7 +292,7 @@ class PetMusicPlayer:
                     sample_rate,
                     device_name=dev_name,
                     use_default=use_default,
-                    stop_events=self._stop_ev,
+                    stop_events=ev,
                 )
                 return
 
@@ -295,7 +328,7 @@ class PetMusicPlayer:
             sink.start(buf)
             dur_s = max(0.2, arr.size / float(max(1, sample_rate * fmt.channelCount())))
             deadline = time.monotonic() + dur_s + 0.35
-            while time.monotonic() < deadline and not self._stop_ev.is_set():
+            while time.monotonic() < deadline and not ev.is_set():
                 if buf.atEnd():
                     time.sleep(0.08)
                     break
@@ -318,7 +351,7 @@ class PetMusicPlayer:
             "kind": self.current_kind,
             "output": self.current_output,
             "music_folder": self.music_folder,
-            "local_tracks_count": len(self._get_cached_tracks()),
+            "local_tracks_count": len(self._get_cached_tracks(allow_async=True)),
             "styles": {k: v["nome"] for k, v in MUSIC_STYLES.items()},
             "volume": round(self.volume, 2),
         }

@@ -4,6 +4,7 @@ import math
 import random
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -126,6 +127,8 @@ class AndroidBrain:
         self.next_mischief = 120.0
         self.action_id = 0
         self.action = None
+        self._actions: deque[dict] = deque(maxlen=16)
+        self._last_delivered_action_id = 0
         self.last_sign = 0
         self.last_result = ""
         self.last_activity = {}
@@ -289,6 +292,9 @@ class AndroidBrain:
                     pass
                 self.vector_memory = None
             self._load_subsystems()
+            self._actions.clear()
+            self.action = None
+            self._last_delivered_action_id = self.action_id
             self._android_dirty = False
             self._build_full_snapshot()
             return json.dumps(self.snapshot)
@@ -298,15 +304,15 @@ class AndroidBrain:
             if self.ram_profile == "android_low":
                 return False
             rt = self.brain.export_runtime_state()
-            self.ram_profile = "android_low"
-            self.brain = None
-            gc.collect()
-            self.brain = LIFBrain(
+            new_brain = LIFBrain(
                 seed=self.definition["seed"],
                 temperament=self.definition.get("temperamento", {}),
                 scale_profile="android_low",
             )
-            self.brain.import_runtime_state(rt)
+            new_brain.import_runtime_state(rt)
+            self.brain = new_brain
+            self.ram_profile = "android_low"
+            gc.collect()
             return True
 
     def close(self):
@@ -321,7 +327,14 @@ class AndroidBrain:
 
     def _action(self, kind, text="", **details):
         self.action_id += 1
-        self.action = dict(id=self.action_id, kind=kind, text=text, **details)
+        item = dict(id=self.action_id, kind=kind, text=text, **details)
+        self._actions.append(item)
+        if self.action is None or int(self.action.get("id", 0) or 0) <= self._last_delivered_action_id:
+            self.action = self._actions.popleft()
+
+    def _advance_action(self):
+        if self._actions and (self.action is None or int(self.action.get("id", 0) or 0) <= self._last_delivered_action_id):
+            self.action = self._actions.popleft()
 
     def _record_xp(self, event_name, detail=""):
         res = self.progression.record_event(event_name, detail=detail)
@@ -439,7 +452,7 @@ class AndroidBrain:
             self.protest.relieve(0.10)
             self.inventory.set_out("treat", False, auto=True)
             self._record_xp("treat_caught", detail="Petisco pego")
-            self._action("care", "Nhac! Petisco delicioso! +5 PawCoins!")
+            self._action("care", "Nhac! Petisco delicioso!")
             return
         if kind.startswith("extra_toy_play:"):
             tid = kind.split(":", 1)[1].strip()
@@ -899,10 +912,33 @@ class AndroidBrain:
                 pool_rates=self.brain.pool_rates(),
                 cards_enabled=self.cards_enabled,
                 card_active=False,
+                memes_enabled=bool(getattr(self, "memes_enabled", True)),
+                notes_enabled=bool(self.mischief),
                 cognitive=self.cognitive,
             )
+            if not sp and self.autonomy.should_trigger_free_expression(
+                self.elapsed,
+                level=self.autonomy_level,
+                initiative_mode=self.initiative_mode,
+                asleep=self.asleep,
+                blocked=(self.corner or self.gaming),
+                focus_active=self._focus_active,
+                receptivity=self.cognitive.attention_receptivity(),
+                agency_hz=float(self.brain.pool_rates().get("MOTOR_AGENCY", 0.0)),
+            ):
+                sp = {"kind": "free_expression", "reason": "autonomous_voice"}
             if sp:
-                if sp["kind"] == "share_dream":
+                if sp["kind"] == "eat_treat":
+                    if self.shop.consume_treat():
+                        self.care.act("snack")
+                        self.drives.touched("snack")
+                        self.drives.stimulate("snack")
+                        self.sad.relieve(0.25)
+                        self._record_xp("treat_caught", detail="Auto-petisco")
+                        self._action("auto_backpack", "Hora de um petisco!", item="treat", op="take")
+                elif sp["kind"] == "petos_check":
+                    self._action("living_anim", "", anim="curious_tilt", duration=1.8)
+                elif sp["kind"] == "share_dream":
                     dream = sp.get("dream") or {}
                     if dream.get("story"):
                         self.events["DREAM_ECHO"] = 1.6
@@ -911,7 +947,7 @@ class AndroidBrain:
                 elif sp["kind"] == "living_anim":
                     self._action("living_anim", "", anim=sp["anim"], duration=sp.get("duration", 1.8))
                 elif sp["kind"] == "interactive_card":
-                    unlocked = ["oculos", "gravata", "laco", "barba", "faixa", "elmo_viking"] + self.progression.unlocked_accessories()
+                    unlocked = ["oculos", "gravata", "laco", "barba", "faixa", "elmo_viking", "jetpack"] + self.progression.unlocked_accessories()
                     owned_themes = self.shop.owned_notebook_themes()
                     card = generate_interactive_card(
                         owner_name=self.cognitive.get_owner_name(),
@@ -1016,12 +1052,17 @@ class AndroidBrain:
     def tick(self, dt):
         with _LIVE_LOCK:
             self._step_core(dt)
+            self._advance_action()
             self._build_full_snapshot()
-            return json.dumps(self.snapshot)
+            out = json.dumps(self.snapshot)
+            if self.action is not None:
+                self._last_delivered_action_id = int(self.action.get("id", 0) or 0)
+            return out
 
     def tick_light(self, dt):
         with _LIVE_LOCK:
             self._step_core(dt)
+            self._advance_action()
             em = self._last_emotion
             light = {
                 "emotion": em,
@@ -1043,7 +1084,10 @@ class AndroidBrain:
                 "has_stars": self.shop.has_item("efeito_estelar"),
                 "action": self.action,
             }
-            return json.dumps(light)
+            out = json.dumps(light)
+            if self.action is not None:
+                self._last_delivered_action_id = int(self.action.get("id", 0) or 0)
+            return out
 
     def full_snapshot_json(self):
         with _LIVE_LOCK:
@@ -1412,8 +1456,9 @@ def jokenpo_catch_api(memory_dir, pet_id):
 
 
 def quiz_next_api(pet_id="palacio"):
-    qr = _QUIZ_SESSIONS.setdefault(pet_id, QuizReflexModel())
-    return json.dumps(qr.next_question(), ensure_ascii=False)
+    with _LIVE_LOCK:
+        qr = _QUIZ_SESSIONS.setdefault(pet_id, QuizReflexModel())
+        return json.dumps(qr.next_question(), ensure_ascii=False)
 
 
 def quiz_answer_api(memory_dir, pet_id, option_index):
@@ -1475,6 +1520,13 @@ def export_unified_v2(pet_id, memory_dir, pet_def_json="{}", appearance_json="{}
 def validate_and_apply_unified(raw_json, dest_dir, custom_dir="", expected_pet_id=""):
     bundle = validate_bundle(raw_json, expected_pet_id=expected_pet_id or None)
     with _LIVE_LOCK:
+        live = _live_for(dest_dir)
+        if live is not None and getattr(live, "vector_memory", None) is not None:
+            try:
+                live.vector_memory.close()
+            except Exception:
+                pass
+            live.vector_memory = None
         if custom_dir and bundle.get("custom_pets"):
             for cid, cdef in bundle["custom_pets"].items():
                 try:
@@ -1491,7 +1543,6 @@ def validate_and_apply_unified(raw_json, dest_dir, custom_dir="", expected_pet_i
                 ad = {}
             ad["care"] = bundle["care"]
             write_json(Path(dest_dir) / "android.json", ad)
-        live = _live_for(dest_dir)
         if live is not None:
             live.reload_from_disk()
     return json.dumps(bundle, ensure_ascii=False)
@@ -1507,15 +1558,18 @@ def start_lan_server_api(mode, role, bundle_json=""):
 
         def _on_recv(bundle, recv_mode):
             global _LAN_LAST_RECEIVED
-            _LAN_LAST_RECEIVED = {"event": "received", "bundle": bundle, "mode": recv_mode}
+            with _LAN_LOCK:
+                _LAN_LAST_RECEIVED = {"event": "received", "bundle": bundle, "mode": recv_mode}
 
         def _on_pulled(pull_mode):
             global _LAN_LAST_RECEIVED
-            _LAN_LAST_RECEIVED = {"event": "pulled", "mode": pull_mode}
+            with _LAN_LOCK:
+                _LAN_LAST_RECEIVED = {"event": "pulled", "mode": pull_mode}
 
         def _on_synced(merged):
             global _LAN_LAST_RECEIVED
-            _LAN_LAST_RECEIVED = {"event": "synced", "bundle": merged, "mode": "sync"}
+            with _LAN_LOCK:
+                _LAN_LAST_RECEIVED = {"event": "synced", "bundle": merged, "mode": "sync"}
 
         _LAN_SERVER = LanSyncServer(
             device_name="PawMind Android",
@@ -1664,9 +1718,10 @@ def inventory_api(memory_dir, action="status", payload_json="{}"):
             locked = bool(data.get("locked", False))
             inv.set_locked(item_id, locked)
             msg = "Item travado." if locked else "Item destravado."
-        inv.save()
-        shop.save()
-        prog.save()
+        if action != "status":
+            inv.save()
+            shop.save()
+            prog.save()
         return json.dumps({
             "ok": ok,
             "message": msg,
@@ -1695,7 +1750,7 @@ def shop_api(memory_dir, action="status", payload_json="{}"):
         elif action == "equip_theme":
             th = str(data.get("theme", "classic"))
             ok = shop.equip_notebook_theme(th)
-            res = {"ok": ok, "message": f"Tema '{th}' aplicado!" if ok else "Compre este tema na loja primeiro."}
+            res = {"ok": ok, "message": f"Tema '{th}' aplicado!" if ok else "Tema indisponível."}
         elif action == "toggle_extra":
             iid = str(data.get("item", "") or "")
             new_state = not shop.has_item(iid)
@@ -1703,10 +1758,11 @@ def shop_api(memory_dir, action="status", payload_json="{}"):
             res = {"ok": True, "enabled": new_state, "message": f"{iid}: {'Ativado' if new_state else 'Desativado'}!"}
         elif action == "earn":
             g = shop.earn(str(data.get("event", "")), bonus=int(data.get("bonus", 0) or 0))
-            res = {"ok": True, "gained": g, "message": f"+{g} PawCoins"}
-        inv.save()
-        shop.save()
-        prog.save()
+            res = {"ok": True, "gained": g, "message": "Todos os itens estão liberados!"}
+        if action != "status":
+            inv.save()
+            shop.save()
+            prog.save()
         return json.dumps({
             **res,
             "coins": shop.coins,
@@ -1798,7 +1854,7 @@ def pet_computer_api(memory_dir, action="health", payload_json="{}"):
 
             def _bp(_a):
                 return "\n".join(
-                    f"- {r['nome']} ({r['id']}): {'Bloqueado' if not r['owned'] else ('Na tela' if r['out'] else 'Na mochila')}"
+                    f"- {r['nome']} ({r['id']}): {'Na tela' if r['out'] else 'Na mochila'}"
                     for r in inv.catalog_status()
                 )
 
@@ -1825,7 +1881,7 @@ def pet_computer_api(memory_dir, action="health", payload_json="{}"):
                 "backpack": _bp,
                 "take": _take,
                 "stow": _stow,
-                "coins": lambda _a: f"Saldo: {shop.coins} PawCoins (Petiscos: {shop.treats_stock})",
+                "coins": lambda _a: "Todos os brinquedos, temas e petiscos estão liberados gratuitamente!",
             }
             out = parse_and_run_command(line, handlers)
             out["side_actions"] = side_actions
@@ -1844,7 +1900,7 @@ def interactive_card_api(memory_dir, action, payload_json="{}"):
         shop = live.shop if live is not None else PetShopState(mem / "shop.json")
         me = live.meme_engine if live is not None else MemeEngine(mem / "meme_state.json", memes_dir=mem / "memes", pet_id=pet_id)
         if action == "generate":
-            unlocked = ["oculos", "gravata", "laco", "barba", "faixa", "elmo_viking"] + prog.unlocked_accessories()
+            unlocked = ["oculos", "gravata", "laco", "barba", "faixa", "elmo_viking", "jetpack"] + prog.unlocked_accessories()
             owned_themes = shop.owned_notebook_themes()
             card = generate_interactive_card(
                 kind=data.get("kind") or None,
@@ -1981,6 +2037,8 @@ def free_expression_api(memory_dir, action="trigger", payload_json="{}"):
                     owner_name=owner_name,
                     template=str(data.get("template", "")),
                 )
+                if not spec.get("image_path") and not spec.get("asset_image") and pet_id in ("palacio", "lupy", "dokkie", "delphy", "luke"):
+                    spec["asset_image"] = f"art/{pet_id}-furry.png"
                 me.save()
                 return json.dumps({"ok": True, "meme": spec, **me.summary_stats()}, ensure_ascii=False)
             if action == "invent_meme":
@@ -1992,6 +2050,8 @@ def free_expression_api(memory_dir, action="trigger", payload_json="{}"):
                     topic_hint=str(data.get("topic_hint", "")),
                     save_to_catalog=True,
                 )
+                if not spec.get("image_path") and not spec.get("asset_image") and pet_id in ("palacio", "lupy", "dokkie", "delphy", "luke"):
+                    spec["asset_image"] = f"art/{pet_id}-furry.png"
                 return json.dumps({"ok": True, "meme": spec, **me.summary_stats()}, ensure_ascii=False)
             if action == "create_meme":
                 spec = me.create_meme(
@@ -2105,59 +2165,61 @@ def self_modules_api(memory_dir, action="list", payload_json="{}"):
 
 def reminders_api(memory_dir, action="list", payload_json="{}"):
     data = json.loads(payload_json) if payload_json else {}
-    mem = Path(memory_dir)
-    mgr = ReminderManager(mem / "reminders.json")
-    if action == "add":
-        rem = mgr.add(
-            str(data.get("title", "")),
-            float(data.get("due_ts", time.time() + 1800)),
-            recurrence=str(data.get("recurrence", "once")),
-            interval_min=int(data.get("interval_min", 0) or 0),
-            notes=str(data.get("notes", "")),
-        )
-        return json.dumps({"ok": True, "item": rem.to_dict(), "active_count": mgr.active_count()}, ensure_ascii=False)
-    if action == "parse":
-        parsed = parse_reminder_command(str(data.get("text", "")))
-        if parsed is None:
-            return json.dumps({"ok": False, "parsed": None}, ensure_ascii=False)
-        if data.get("create"):
+    with _LIVE_LOCK:
+        mem = Path(memory_dir)
+        mgr = ReminderManager(mem / "reminders.json")
+        if action == "add":
             rem = mgr.add(
-                parsed["title"],
-                parsed["due_ts"],
-                recurrence=parsed["recurrence"],
-                interval_min=parsed["interval_min"],
+                str(data.get("title", "")),
+                float(data.get("due_ts", time.time() + 1800)),
+                recurrence=str(data.get("recurrence", "once")),
+                interval_min=int(data.get("interval_min", 0) or 0),
+                notes=str(data.get("notes", "")),
             )
-            return json.dumps({"ok": True, "parsed": parsed, "item": rem.to_dict(), "active_count": mgr.active_count()}, ensure_ascii=False)
-        return json.dumps({"ok": True, "parsed": parsed}, ensure_ascii=False)
-    if action == "complete":
-        rem = mgr.complete(str(data.get("id", "")))
-        return json.dumps({"ok": rem is not None, "item": rem.to_dict() if rem else None}, ensure_ascii=False)
-    if action == "snooze":
-        rem = mgr.snooze(str(data.get("id", "")), minutes=int(data.get("minutes", 10) or 10))
-        return json.dumps({"ok": rem is not None, "item": rem.to_dict() if rem else None}, ensure_ascii=False)
-    if action == "delete":
-        ok = mgr.remove(str(data.get("id", "")))
-        return json.dumps({"ok": ok}, ensure_ascii=False)
-    if action == "pop_due":
-        due = mgr.pop_due()
-        return json.dumps({"ok": True, "due": [r.to_dict() for r in due]}, ensure_ascii=False)
-    return json.dumps({
-        "ok": True,
-        "active_count": mgr.active_count(),
-        "items": [dict(r.to_dict(), due_label=format_due_ptbr(r.due_ts)) for r in mgr.upcoming()],
-    }, ensure_ascii=False)
+            return json.dumps({"ok": True, "item": rem.to_dict(), "active_count": mgr.active_count()}, ensure_ascii=False)
+        if action == "parse":
+            parsed = parse_reminder_command(str(data.get("text", "")))
+            if parsed is None:
+                return json.dumps({"ok": False, "parsed": None}, ensure_ascii=False)
+            if data.get("create"):
+                rem = mgr.add(
+                    parsed["title"],
+                    parsed["due_ts"],
+                    recurrence=parsed["recurrence"],
+                    interval_min=parsed["interval_min"],
+                )
+                return json.dumps({"ok": True, "parsed": parsed, "item": rem.to_dict(), "active_count": mgr.active_count()}, ensure_ascii=False)
+            return json.dumps({"ok": True, "parsed": parsed}, ensure_ascii=False)
+        if action == "complete":
+            rem = mgr.complete(str(data.get("id", "")))
+            return json.dumps({"ok": rem is not None, "item": rem.to_dict() if rem else None}, ensure_ascii=False)
+        if action == "snooze":
+            rem = mgr.snooze(str(data.get("id", "")), minutes=int(data.get("minutes", 10) or 10))
+            return json.dumps({"ok": rem is not None, "item": rem.to_dict() if rem else None}, ensure_ascii=False)
+        if action == "delete":
+            ok = mgr.remove(str(data.get("id", "")))
+            return json.dumps({"ok": ok}, ensure_ascii=False)
+        if action == "pop_due":
+            due = mgr.pop_due()
+            return json.dumps({"ok": True, "due": [r.to_dict() for r in due]}, ensure_ascii=False)
+        return json.dumps({
+            "ok": True,
+            "active_count": mgr.active_count(),
+            "items": [dict(r.to_dict(), due_label=format_due_ptbr(r.due_ts)) for r in mgr.upcoming()],
+        }, ensure_ascii=False)
 
 
 def assistant_mode_api(memory_dir, action="get", payload_json="{}"):
     data = json.loads(payload_json) if payload_json else {}
-    mem = Path(memory_dir)
-    asst = AssistantDirector(mem / "assistant_state.json")
-    if action == "set":
-        if "enabled" in data:
-            asst.set_enabled(bool(data["enabled"]))
-        asst.configure(
-            hydrate_interval_min=data.get("hydrate_interval_min"),
-            save_nudge_min=data.get("save_nudge_min"),
-            break_nudge_min=data.get("break_nudge_min"),
-        )
-    return json.dumps({"ok": True, "state": asst.to_dict()}, ensure_ascii=False)
+    with _LIVE_LOCK:
+        mem = Path(memory_dir)
+        asst = AssistantDirector(mem / "assistant_state.json")
+        if action == "set":
+            if "enabled" in data:
+                asst.set_enabled(bool(data["enabled"]))
+            asst.configure(
+                hydrate_interval_min=data.get("hydrate_interval_min"),
+                save_nudge_min=data.get("save_nudge_min"),
+                break_nudge_min=data.get("break_nudge_min"),
+            )
+        return json.dumps({"ok": True, "state": asst.to_dict()}, ensure_ascii=False)

@@ -208,7 +208,14 @@ class MediaVisionService:
         if scene_changed and hasattr(app.pet, "trigger_anim") and not app.asleep and not app.hide_ctl.hidden:
             app.pet.trigger_anim("curious_tilt", 1.4)
         if need_grab and grabbed is not None:
-            app._ai_vision_busy = True
+            vlock = getattr(app, "_ai_vision_lock", None)
+            if vlock is None:
+                vlock = threading.Lock()
+                app._ai_vision_lock = vlock
+            with vlock:
+                if getattr(app, "_ai_vision_busy", False):
+                    return res
+                app._ai_vision_busy = True
             is_local_ollama = ai_cfg.get("mode") == "ollama" and _is_loopback_url(str(ai_cfg.get("ollama_url", "")))
             inc_mem = bool(app.perms.get("enviar_memorias_nuvem", False)) or is_local_ollama
             sys_p = build_system_prompt(
@@ -221,7 +228,13 @@ class MediaVisionService:
             prompt = build_vision_prompt(app.pet_id, app.nome, proc, title, cognitive=app.cognitive)
 
             def _vision_worker():
+                slot_acquired = False
+                vram = getattr(app, "vram_orchestrator", None) if is_local_ollama else None
                 try:
+                    if vram is not None and hasattr(vram, "acquire_llm_slot"):
+                        slot_acquired = bool(vram.acquire_llm_slot(timeout_s=2.0))
+                        if not slot_acquired:
+                            return
                     img_b64 = encode_jpeg_b64_from_image(grabbed)
                     if not img_b64:
                         return
@@ -235,9 +248,20 @@ class MediaVisionService:
                 except Exception:
                     pass
                 finally:
-                    app._ai_vision_busy = False
+                    if slot_acquired and vram is not None and hasattr(vram, "release_llm_slot"):
+                        try:
+                            vram.release_llm_slot()
+                        except Exception:
+                            pass
+                    with vlock:
+                        app._ai_vision_busy = False
 
-            threading.Thread(target=_vision_worker, daemon=True).start()
+            try:
+                threading.Thread(target=_vision_worker, daemon=True).start()
+            except Exception:
+                with vlock:
+                    app._ai_vision_busy = False
+                return res
             return dict(res, ai_requested=True)
         visual_shift = stats["delta"] >= 0.10 or scene_changed
         if (not silent_if_unchanged or visual_shift) and res["comment"]:

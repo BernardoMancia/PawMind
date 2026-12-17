@@ -27,6 +27,10 @@ if (-not $SkipChecks) {
     if ($LASTEXITCODE -ne 0) {
         throw "Shared core drift detected. Run tools/sync_shared_core.py first."
     }
+    & $PythonExe (Join-Path $RepoRoot "tools\audit_clean_repo.py")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Repository hygiene audit failed."
+    }
 }
 
 $SpecFile = Join-Path $PcDir "PawMind.spec"
@@ -51,7 +55,7 @@ if (-not (Test-Path $BuiltExe)) {
 $DestExe = Join-Path $OutDir ("PawMind_v{0}.exe" -f $Version)
 Copy-Item -Force $BuiltExe $DestExe
 
-& $PythonExe -c "import sys; from PyInstaller.archive.readers import CArchiveReader; r = CArchiveReader(sys.argv[1]); names = {n.replace(chr(92), '/') for n in r.toc.keys()}; req = ['VERSION', 'LICENSE', 'NOTICE.md', 'assets/art/palacio-furry.png', 'assets/art/lupy-furry.png', 'assets/art/dokkie-furry.png', 'assets/art/delphy-furry.png', 'assets/art/luke-furry.png', 'assets/art/rig/palacio/head.png', 'assets/art/rig/palacio/torso.png', 'assets/art/rig/luke/lwing.png', 'assets/art/rig/luke/rwing.png', 'assets/comum/pawmind.ico', 'pets/palacio.json', 'pets/lupy.json', 'pets/dokkie.json', 'pets/delphy.json', 'pets/luke.json']; missing = [k for k in req if k not in names]; memes_bad = {c: sum(1 for n in names if n.startswith(f'pets/{c}/memes/') and n.endswith('.webp')) for c in ('palacio','lupy','dokkie','delphy','luke')}; memes_bad = {k: v for k, v in memes_bad.items() if v < 100}; has_mm = any('qtmultimedia' in n.lower() or 'qt6multimedia' in n.lower() for n in names); has_winrt = any('winrt' in n.lower() for n in names); print('ARCHIVE_ENTRIES=', len(names), 'MISSING=', missing, 'MEMES_BAD=', memes_bad, 'HAS_MM=', has_mm, 'HAS_WINRT=', has_winrt); sys.exit(1 if (missing or memes_bad or not has_mm or not has_winrt) else 0)" $DestExe
+& $PythonExe -c "import sys; from PyInstaller.archive.readers import CArchiveReader; r = CArchiveReader(sys.argv[1]); names = {n.replace(chr(92), '/') for n in r.toc.keys()}; req = ['VERSION', 'LICENSE', 'NOTICE.md', 'PRIVACIDADE.md', 'assets/art/palacio-furry.png', 'assets/art/lupy-furry.png', 'assets/art/dokkie-furry.png', 'assets/art/delphy-furry.png', 'assets/art/luke-furry.png', 'assets/art/rig/palacio/head.png', 'assets/art/rig/palacio/torso.png', 'assets/art/rig/luke/lwing.png', 'assets/art/rig/luke/rwing.png', 'assets/comum/pawmind.ico', 'pets/palacio.json', 'pets/lupy.json', 'pets/dokkie.json', 'pets/delphy.json', 'pets/luke.json']; missing = [k for k in req if k not in names]; memes_bad = {c: sum(1 for n in names if n.startswith(f'pets/{c}/memes/') and n.endswith('.webp')) for c in ('palacio','lupy','dokkie','delphy','luke')}; memes_bad = {k: v for k, v in memes_bad.items() if v < 100}; has_mm = any('qtmultimedia' in n.lower() or 'qt6multimedia' in n.lower() for n in names); has_winrt = any('winrt' in n.lower() for n in names); print('ARCHIVE_ENTRIES=', len(names), 'MISSING=', missing, 'MEMES_BAD=', memes_bad, 'HAS_MM=', has_mm, 'HAS_WINRT=', has_winrt); sys.exit(1 if (missing or memes_bad or not has_mm or not has_winrt) else 0)" $DestExe
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller archive verification failed!"
 }

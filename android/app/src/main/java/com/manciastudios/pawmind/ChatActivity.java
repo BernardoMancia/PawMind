@@ -129,13 +129,18 @@ public class ChatActivity extends Activity {
 
         Design.iconButton(cfgBox, "shield", "Salvar configuração de IA", "secondary", () -> {
             String[] keys = {"off", "gemini", "ollama"};
+            String keyVal = geminiKeyInput.getText().toString().trim();
+            boolean keyOk = SecureKeyStore.saveGeminiKey(this, keyVal);
+            if (!keyOk) {
+                Toast.makeText(this, "Erro ao proteger chave no Android Keystore. Nada foi salvo em texto plano.", Toast.LENGTH_LONG).show();
+                return;
+            }
             prefs.edit()
                     .putString("mode", keys[Math.max(0, Math.min(2, modeSpinner.getSelectedItemPosition()))])
                     .putString("gemini_model", geminiModelInput.getText().toString().trim())
                     .putString("ollama_url", ollamaUrlInput.getText().toString().trim())
                     .putString("ollama_model", ollamaModelInput.getText().toString().trim())
                     .apply();
-            SecureKeyStore.saveGeminiKey(this, geminiKeyInput.getText().toString().trim());
             Toast.makeText(this, "Configuração salva com chave protegida no Keystore.", Toast.LENGTH_SHORT).show();
         });
 
@@ -200,16 +205,15 @@ public class ChatActivity extends Activity {
                 ).toString();
                 JSONObject res = new JSONObject(raw);
                 String trigAct = res.optString("triggered_action", "");
-                if (!trigAct.isEmpty() && PetService.running) {
-                    if ("dance".equals(trigAct) || "ninja".equals(trigAct) || "drama".equals(trigAct)
-                            || "fireworks".equals(trigAct) || "joke".equals(trigAct)
-                            || "note".equals(trigAct) || "spin".equals(trigAct) || "caress".equals(trigAct)) {
-                        startService(new Intent(this, PetService.class).setAction(trigAct));
-                    }
-                }
-
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
+                    if (!trigAct.isEmpty() && PetService.running) {
+                        if ("dance".equals(trigAct) || "ninja".equals(trigAct) || "drama".equals(trigAct)
+                                || "fireworks".equals(trigAct) || "joke".equals(trigAct)
+                                || "note".equals(trigAct) || "spin".equals(trigAct) || "caress".equals(trigAct)) {
+                            try { startService(new Intent(this, PetService.class).setAction(trigAct)); } catch (Throwable ignored) {}
+                        }
+                    }
                     sendBtn.setEnabled(true);
                     SoundEngine.play(this, "caress");
                     String tag = " [" + res.optString("provider", "offline") + "]";

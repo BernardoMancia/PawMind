@@ -681,7 +681,7 @@ public class PetView extends View {
         boolean weatherAnimated = weatherFxEnabled && ("rain".equals(weatherFx) || "storm".equals(weatherFx)
                 || "hot".equals(weatherFx) || "cold".equals(weatherFx));
         boolean activeAnim = now < portalUntil || now < danceUntil || now < ninjaUntil || now < dramaUntil
-                || hasLiving || jetpackThrust > 0.05f || weatherAnimated || starFxEnabled;
+                || hasLiving || jetpackThrust > 0.05f || weatherAnimated;
         if ((autoAnimate || !particles.isEmpty() || activeAnim) && isShown()) {
             long delay = (!particles.isEmpty() || activeAnim) ? 33 : (emotion.equals("dormindo") ? 180 : 66);
             postInvalidateDelayed(delay);

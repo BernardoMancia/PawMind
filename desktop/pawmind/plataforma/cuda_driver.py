@@ -11,6 +11,7 @@ import time
 from .cuda_loader import attach_runtime_paths, default_runtime_dir
 
 _DLL_DIR_HANDLES: list = []
+_DLL_DIRS_ADDED: set[str] = set()
 
 _CUDA_KERNEL_SRC = r"""
 extern "C" __global__
@@ -210,9 +211,10 @@ class NativeCUDACortex:
         bin_dir = str(nvrtc_path.parent)
         if bin_dir not in os.environ.get("PATH", ""):
             os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
-        if hasattr(os, "add_dll_directory"):
+        if hasattr(os, "add_dll_directory") and bin_dir not in _DLL_DIRS_ADDED:
             try:
                 _DLL_DIR_HANDLES.append(os.add_dll_directory(bin_dir))
+                _DLL_DIRS_ADDED.add(bin_dir)
             except Exception:
                 pass
         nvrtc = ctypes.WinDLL(str(nvrtc_path))

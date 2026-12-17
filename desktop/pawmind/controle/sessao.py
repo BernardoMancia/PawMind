@@ -241,6 +241,16 @@ class SessaoMixin:
         if self.settings:
             self.settings.set_active(False)
         self.update_visibility()
+        for timer in list(getattr(self, "_timers", ())):
+            try:
+                timer.stop()
+            except Exception:
+                pass
+        if hasattr(self, "focus_timer"):
+            try:
+                self.focus_timer.stop()
+            except Exception:
+                pass
         ft = getattr(self, "frame_timer", None)
         if ft is not None:
             ft.stop()
@@ -272,7 +282,7 @@ class SessaoMixin:
                 pass
         if hasattr(self, "hybrid_cortex"):
             try:
-                self.hybrid_cortex.shutdown(wait=bool(self.wiping))
+                self.hybrid_cortex.shutdown(wait=True)
             except Exception:
                 pass
         if hasattr(self, "pet_computer_svc"):
@@ -295,6 +305,12 @@ class SessaoMixin:
         if hasattr(self, "vector_memory"):
             try:
                 self.vector_memory.close()
+            except Exception:
+                pass
+        if hasattr(self, "central_bridge") and self.central_bridge is not None:
+            try:
+                log_module.set_sink(None)
+                self.central_bridge.stop()
             except Exception:
                 pass
         if hasattr(self, "sound"):
@@ -324,6 +340,9 @@ class SessaoMixin:
         self.persistence.save()
 
     def quit(self):
+        if getattr(self, "_quitting", False):
+            return
+        self._quitting = True
         try:
             for timer in list(getattr(self, "_timers", ())):
                 try:

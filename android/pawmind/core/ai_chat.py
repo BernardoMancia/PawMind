@@ -123,7 +123,7 @@ def fetch_local_embedding(
     if not clean:
         return None
     try:
-        base = _validate_http_url(base_url or DEFAULT_OLLAMA_URL)
+        base = _validate_http_url(base_url or DEFAULT_OLLAMA_URL, has_api_key=bool(api_key))
     except ValueError:
         return None
     if _is_ollama_circuit_open(base):
@@ -185,7 +185,7 @@ def call_local_freeform_json(
     api_key: str = "",
 ) -> dict | None:
     try:
-        base = _validate_http_url(base_url or DEFAULT_OLLAMA_URL)
+        base = _validate_http_url(base_url or DEFAULT_OLLAMA_URL, has_api_key=bool(api_key))
     except ValueError:
         return None
     if _is_ollama_circuit_open(base):
@@ -262,11 +262,24 @@ def _is_android_runtime() -> bool:
     return bool(os.environ.get("ANDROID_ROOT") or os.environ.get("ANDROID_ARGUMENT"))
 
 
-def _validate_http_url(url: str) -> str:
+def _validate_http_url(url: str, *, has_api_key: bool = False) -> str:
     clean = str(url or "").strip().rstrip("/")
     parsed = urllib.parse.urlparse(clean)
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").strip().lower()
+    if scheme not in ("http", "https") or not host:
         raise ValueError("URL do provedor de IA deve usar http:// ou https://.")
+    if parsed.username or parsed.password:
+        raise ValueError("Credenciais embutidas na URL (user:pass@) não são permitidas.")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if ip_obj.is_link_local and not ip_obj.is_loopback:
+            raise ValueError("Endereços link-local/metadata não são permitidos como provedor de IA.")
+    except ValueError as exc:
+        if "link-local" in str(exc):
+            raise
+    if has_api_key and scheme == "http" and not _is_loopback_url(clean):
+        raise ValueError("Use HTTPS ao enviar chave de API para um servidor de IA remoto.")
     return clean
 
 
@@ -1087,7 +1100,7 @@ class PetChatSession:
         with self._lock:
             cfg = dict(self.config)
             hist_snap = list(self.history[-6:]) if use_history else []
-        base = _validate_http_url(cfg["ollama_url"])
+        base = _validate_http_url(cfg["ollama_url"], has_api_key=bool(cfg.get("ollama_api_key")))
         if not auto_start and _is_ollama_circuit_open(base):
             raise ConnectionRefusedError(f"Servidor local em cooldown de reconexão ({base}).")
         model = cfg["ollama_model"]
